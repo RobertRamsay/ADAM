@@ -602,6 +602,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     ui_heading(_fx2 + _half + 12, _y, "Visible at start");
     set_val(_s, "visible", ui_toggle("act_vis", _fx2 + _half + 12, _y + 22, "Shown", _s.visible, "Visible at start|Hidden actors can be shown later with the 'Show actor' action in Logic."), "actvis");
     _y += 62;
+    if (_s.role == 6)
+    {
+        ui_heading(_fx2, _y, "Jump strength");
+        set_val(_s, "jump_strength", ui_stepper("act_jump", _fx2, _y + 18, _half, _s.jump_strength, 1, 15, "Jump strength|How high the platform player jumps. 1 is lowest, 5 is the usual jump, and 15 is highest."), "actjump");
+        _y += 62;
+    }
     // a diagonal patrol uses both start directions: they pick which diagonal it moves along
     var _diag = (_s.diagonal && (_s.role == 2 || _s.role == 3));
     if (_s.role == 2 || _s.role == 3)
@@ -762,7 +768,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         _y += 34;
         if (!proj.tiles_on)
         {
-            set_val(_s, "column", ui_toggle("act_column", _fx2, _y, "Reaches the floor (a column)", _s.column, "Reaches the floor|A pillar, piston or tree trunk: the bottom row of its picture goes on down to the bottom of the screen, and its sides are walls a platform player cannot walk through (a step of up to 12 pixels it climbs). Always a BOB. Make it Patrol up-down to rise and sink, and 'Can be stood on' to stand on its top. A column that is stopped (DO 'Stop actor where it is') is drawn into the backdrop and costs nothing; moving ones take blitter time, so keep a few moving at once on an A500. Not in tile worlds or scrolling games."), "actcolumn");
+            set_val(_s, "column", ui_toggle("act_column", _fx2, _y, "Reaches the floor (a column)", _s.column, "Reaches the floor|A pillar, piston or tree trunk: the bottom row of its picture goes on down to the bottom of the screen. The platform player must jump over its side. Always a BOB. Make it Patrol up-down to rise and sink, and 'Can be stood on' to stand on its top. A column that is stopped (DO 'Stop actor where it is') is drawn into the backdrop and costs nothing; moving ones take blitter time, so keep a few moving at once on an A500. For backdrop games with a fixed screen."), "actcolumn");
             _y += 34;
         }
     }

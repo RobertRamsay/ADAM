@@ -96,7 +96,7 @@ single byte the game crashes or behaves strangely, usually with no message.
 | No sound | Only sounds a rule or a dug tile plays go on the disk (`sfx_used_on_disk`); ADAM Lite plays the first 8. A song that could not become a MOD is a Build warning. |
 | 'PLEASE INSERT DISK 2' never goes away | Disk 2 does not match the game disk (its id, `D2_ID`, comes from the songs and maps on it). Rebuild and use both new disks together; FS-UAE gets disk 2 in DF1. |
 | A level plays on the wrong tile map | `level_maps` (Tiles page, Map for), written as a table when `T_FLAGS` bit 2 is set; the engine picks the entry in `tiles_start` / `lmap_entry`, a disk 2 map is read by `map_fetch`. |
-| The player falls through a moving platform | The platform needs 'Can be stood on'; its top is the top row of its drawn pixels (`plat_stand`); a faller more than `PLAT_GRAB` pixels below the top passes through. |
+| The player falls through a moving platform | The platform needs 'Can be stood on'; its top is the top row of its drawn pixels (`plat_stand`); a faller whose feet were already below the top at the start of the frame passes through. |
 | A patroller goes too far or not far enough | `patrol` x 8 pixels from where it starts, the way it starts moving (`pat_lim` in the engine, `act_patrol_range` draws the same on the Actors page). |
 | A control on a page does nothing when clicked | Two controls overlapping: the last one registered wins `ui_hot`, and a click is used up by `ui_take_click`. Inside a scrolling panel, the control must be drawn between `ui_scroll_begin` and `ui_scroll_end`. |
 | A tutorial step points at nothing | Its control id is wrong or the control is not on screen in that state (`tut_show_step` opens the right tab for most steps). |

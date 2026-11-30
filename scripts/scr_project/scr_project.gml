@@ -145,6 +145,7 @@ function actor_new(_name)
         sprite : 0,
         role : 5,
         speed : 2,
+        jump_strength : 5,      // platform player's jump, on a scale from 1 to 15
         x : 152,
         y : 116,
         visible : true,
@@ -881,6 +882,7 @@ function project_new()
         map : map_starter(64, 32),               // map_w x map_h tile numbers (level 1's, and every level without its own)
         level_maps : level_maps_new(),           // [l] = level l + 1's own map (map_w x map_h), [] = level 1's; [0] is always []
         tile_dig : true,                         // the player digs (fire + direction) and places (fire)
+        tile_fixed : false,                      // keep the tile map camera at the top-left
         tools : [],                              // space bar menu tools (Tools tab), [] = none
         scroll_dir : 0,                          // the backdrop scrolls: 0 no, the ship flies 1 up, 2 right, 3 down, 4 left (Levels page)
         scroll_speed : 4,                        // quarter pixels per frame, 1..16
@@ -1056,6 +1058,8 @@ function project_from_loaded(_raw)
                 if (is_numeric(_lact.stand_on)) { _so = (_lact.stand_on != 0); }
                 _lact.stand_on = _so;
             }
+            if (!is_numeric(_lact.jump_strength)) { _lact.jump_strength = 5; }
+            _lact.jump_strength = clamp(floor(_lact.jump_strength), 1, 15);
             if (!is_numeric(_lact.patrol)) { _lact.patrol = 0; }
             _lact.patrol = clamp(floor(_lact.patrol), 0, PATROL_MAX);
             if (!is_bool(_lact.diagonal))
@@ -1852,7 +1856,7 @@ function undo_keys(_ws)
         case WS_SOUND:    return ["sfx", "sound_groups"];
         case WS_MUSIC:    return ["songs", "level_song"];
         case WS_ANIMATE:  return ["actors"];
-        case WS_TILES:    return ["tiles_on", "tile_size", "tiles", "map_w", "map_h", "map", "level_maps", "tile_dig", "tools", "actors", "shmup_map", "spawners", "stamps", "scroll_dir"];
+        case WS_TILES:    return ["tiles_on", "tile_size", "tiles", "map_w", "map_h", "map", "level_maps", "tile_dig", "tile_fixed", "tools", "actors", "shmup_map", "spawners", "stamps", "scroll_dir"];
         case WS_UI:       return ["ui", "loadscr"];
     }
     return [];

@@ -1003,7 +1003,7 @@ def to_builder(p):
     for i,a in enumerate(p['actors'][:32]):
         d=dict(x=a['x'],y=a['y'],role=a['role'],speed=a['speed'],visible=int(a['visible']),left=int(a['start_left']),up=int(a['start_up']),
                sprite=a['sprite'],chan=max(0,chan[i]),anim=a['anim_sprite'],rate=a['anim_rate'],amode=int(a['anim_moving']),anims=a.get('anims',[]),carry=a.get('carry',False),aim=a.get('aim',0),flip=a.get('anim_flip',False),dirs=a.get('anim_dirs',False),
-               pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),
+               pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
                type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),**{'from':a['from_level'],'fast':a['faster_every']})
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
@@ -1046,7 +1046,7 @@ def to_builder(p):
                       panel=(ui_ref.panel_pixels(uu,p['pixels']) if u.get('frame_on',True) else None))
     if p.get('tiles_on'):
         bp['tiles']=dict(w=p['map_w'],h=p['map_h'],dig=p['tile_dig'],tiles=p['tiles'],map=p['map'],size=p.get('tile_size',16),tools=p.get('tools',[]),
-                         level_maps=p.get('level_maps') if p.get('levels_on') else None)
+                         level_maps=p.get('level_maps') if p.get('levels_on') else None,fixed=p.get('tile_fixed',False))
         if p.get('disk2_music'): bp['d2maps']=True             # the levels' own maps go on disk 2 too (version 17)
     elif p.get('shmup_map'):
         # a shoot 'em up map (version 10): map_w (12..20) x map_h tiles of 16 that scroll past once, flying up
@@ -1072,6 +1072,7 @@ def shot(p):
         if p.get('tiles_on'):
             pl=[a for a in p['actors'] if a['role'] in (0,6)][0]
             cx=max(0,min(mw*S-W,pl['x']+8-W//2)); cy=max(0,min(mh*S-H,pl['y']+12-H//2)); xo=0
+            if p.get('tile_fixed'): cx=cy=0
             dx,dy=-cx,-cy
         else:
             cx=0; cy=mh*S-H; xo=(W-mw*S)//2

@@ -249,7 +249,8 @@ F_COLOUR    equ 6
 F_SHADOW    equ 8          ; shadow colour (down and right one pixel), -1 = none
 F_DIGITS    equ 10         ; digits of the number
 F_LABEL     equ 12         ; 20 bytes: label before the value, or the text (0 ends it)
-F_SIZE      equ 32
+F_NUMCOLOUR equ 32         ; number colour, -1 uses F_COLOUR
+F_SIZE      equ 34
 
 ; tile world (version 6): a map of 16 x 16 tiles that scrolls both ways
 ; behind the actors, with a HUD strip at the top of the screen
@@ -259,6 +260,7 @@ T_NT        equ 4          ; tile types 1..512 (tile 0 is empty air: colour 0, t
 T_FLAGS     equ 6          ; bit 0 = the player digs (fire + direction) and places tiles (fire);
                            ; bit 2 = a map per level: T_MAP -> 10 longs, level n's map (0 = level 1's) (v16);
                            ; bit 1 = map cells are words (more than 256 tile types), else bytes
+                           ; bit 3 = fixed screen: play within the top-left 320 x 256 pixels
 T_IMG       equ 8          ; long offset: tile pictures, NT x depth planes x S lines x S/8 bytes
 T_MAP       equ 12         ; long offset: the map as designed, W x H cells
 T_WMAP      equ 16         ; long offset: the map as played (memory cleared at load, after the data)
@@ -362,7 +364,8 @@ A_FIRE      equ 62         ; the shot it fires by itself, -1 = none
 A_FRATE     equ 64         ; frames between its volleys
 A_FPAT      equ 66         ; its volley: 0 the shot's own aim, 1 at the player, 2 three at the
                            ; player, 3 a ring of 8, 4 three fanned the shot's own way
-ACT_SIZE    equ 68
+A_JUMP      equ 68         ; platform player launch speed, in 1/16 pixels per frame
+ACT_SIZE    equ 70
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
 CARRY_EASE  equ 4          ; bit in A_CARRY + 1: a patrol eases in and out at its ends (ease_step)
@@ -419,8 +422,6 @@ SFX_PERIOD  equ 322        ; ~11015 Hz on PAL
 SCORE_MAX   equ 99999
 GRAVITY     equ 4          ; 1/16 pixel per frame per frame
 MAX_FALL    equ 96
-PLAT_GRAB   equ 12         ; a faller this far below a platform's top still lands on it
-JUMP_V      equ 59         ; platform player jump speed (1/16 px)
 HOP_SQUAT   equ 14         ; frames a hopper crouches before it jumps
 HOP_JUMP    equ 52         ; hopper jump speed (+8 per speed step)
 HOP_GRAVITY equ 2
@@ -579,6 +580,9 @@ v_tring     rs.w 1         ; its ring size in bytes (one copy)
 v_tcell     rs.w 1         ; 1 when map cells are words
 v_tw        rs.w 1
 v_th        rs.w 1
+v_tplayw    rs.w 1         ; playable tile counts (rendering and map storage keep v_tw/v_th)
+v_tplayh    rs.w 1
+v_tfixed    rs.w 1
 v_camx      rs.w 1         ; camera: map pixel at the top left of the screen
 v_camy      rs.w 1
 v_tx0       rs.w 1         ; tiles drawn in the scrolling picture: NCOL x NROW from here
@@ -944,6 +948,18 @@ init_display:
             move.w  T_SIZE(a0),v_tsz(a5)
             move.w  T_SHIFT(a0),d2
             move.w  d2,v_tsh(a5)
+            move.w  T_W(a0),v_tplayw(a5)
+            move.w  T_H(a0),v_tplayh(a5)
+            btst    #3,T_FLAGS+1(a0)
+            beq.s   .tfollow
+            move.w  #1,v_tfixed(a5)
+            move.w  #320,d1
+            lsr.w   d2,d1
+            move.w  d1,v_tplayw(a5)
+            move.w  #256,d1
+            lsr.w   d2,d1
+            move.w  d1,v_tplayh(a5)
+.tfollow
             move.w  T_LINE(a0),v_tline(a5)
             move.w  T_NCOL(a0),v_tncol(a5)
             move.w  T_NROW(a0),v_tnrow(a5)
@@ -2319,7 +2335,9 @@ move_actors:
             moveq   #1,d3
 .jk         and.w   d3,d0
             beq.s   .pphys
-            move.w  #-JUMP_V,v_vy(a5,d5.w)
+            move.w  A_JUMP(a2),d0
+            neg.w   d0
+            move.w  d0,v_vy(a5,d5.w)
             bsr     jumped
 .pphys      bsr     col_walls               ; not into the side of a column
             bsr     physics
@@ -4285,6 +4303,8 @@ tiles_off:  tst.w   v_tmode(a5)
 ; camera on the player, kept inside the map
 cam_follow: tst.w   v_tmode(a5)
             beq     .r
+            tst.w   v_tfixed(a5)
+            bne     .r                      ; camera stays at its initial (0, 0)
             movem.l d0-d4,-(sp)
             move.w  v_tsh(a5),d4
             moveq   #0,d0
@@ -4592,10 +4612,10 @@ solid_px:   movem.l d0-d3/a0,-(sp)
             bmi.s   .yes
             move.w  v_tsh(a5),d2
             asr.w   d2,d0
-            cmp.w   v_tw(a5),d0
+            cmp.w   v_tplayw(a5),d0
             bge.s   .yes
             asr.w   d2,d1
-            cmp.w   v_th(a5),d1
+            cmp.w   v_tplayh(a5),d1
             bge.s   .yes
             bsr     map_get
             lsl.w   #3,d3
@@ -4646,8 +4666,7 @@ box_solid:  movem.l d0-d4,-(sp)
             movem.l (sp)+,d0-d4
             rts
 
-; actor d5 / a2 moved sideways into a wall: back where it was (turning
-; round); a platform player steps up onto a block one tile high
+; actor d5 / a2 moved sideways into a wall: back where it was (turning round)
 tile_hres:  movem.l d0-d1,-(sp)
             move.w  v_ax(a5,d5.w),d0
             cmp.w   v_ox(a5,d5.w),d0
@@ -4655,18 +4674,7 @@ tile_hres:  movem.l d0-d1,-(sp)
             move.w  v_ay(a5,d5.w),d1
             bsr     box_solid
             beq.s   .r
-            cmp.w   #6,A_ROLE(a2)
-            bne.s   .back
-            tst.w   v_gnd(a5,d5.w)
-            beq.s   .back
-            cmp.w   #16,v_tsz(a5)           ; tiles up to 16 high: steps up one
-            bgt.s   .back
-            sub.w   v_tsz(a5),d1
-            bsr     box_solid
-            bne.s   .back
-            move.w  d1,v_ay(a5,d5.w)        ; step up
-            bra.s   .r
-.back       move.w  v_ox(a5,d5.w),d0        ; stuck in a wall already: let it move
+            move.w  v_ox(a5,d5.w),d0        ; stuck in a wall already: let it move
             move.w  v_ay(a5,d5.w),d1
             bsr     box_solid
             bne.s   .r
@@ -4947,10 +4955,10 @@ px_cell:    tst.w   d0
             bmi.s   .off
             move.w  v_tsh(a5),d2
             asr.w   d2,d0
-            cmp.w   v_tw(a5),d0
+            cmp.w   v_tplayw(a5),d0
             bge.s   .off
             asr.w   d2,d1
-            cmp.w   v_th(a5),d1
+            cmp.w   v_tplayh(a5),d1
             bge.s   .off
             bsr     map_get
             move.w  #1,-(sp)                ; Z clear
@@ -5687,8 +5695,8 @@ col_unstamp:
             rts
 
 ; a platform player (d5, record a2) that walked or jumped across into the side of a shown
-; column, below its top by more than PLAT_GRAB, goes back to where it was: a wall. (Within
-; PLAT_GRAB of the top plat_stand steps it up; already in front of one, it walks on.)
+; column below its top goes back to where it was. An actor already overlapping
+; the column can still move out of it.
 col_walls:  move.l  v_colall(a5),d0
             beq     .r0
             move.w  v_ax(a5,d5.w),d1
@@ -5716,9 +5724,8 @@ col_walls:  move.l  v_colall(a5),d0
             move.l  0(a0,d7.w),a0           ; a0 = the column's record
             move.w  v_ay(a5,d4.w),d7
             add.w   A_BY0(a0),d7
-            add.w   #PLAT_GRAB,d7
-            cmp.w   d7,d3                   ; its feet near enough the top: not a wall
-            ble.s   .lp
+            cmp.w   d7,d3                   ; its last drawn row is above the top
+            blt.s   .lp
             move.w  v_ax(a5,d4.w),d7
             add.w   A_BX0(a0),d7            ; d7 = the column's left
             move.w  v_ax(a5,d5.w),d1
@@ -8447,7 +8454,7 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             beq     .r0
             tst.w   v_vy(a5,d5.w)           ; going up: through it
             bmi     .r0
-            movem.l d0-d7/a0,-(sp)
+            movem.l d0-d7/a0-a1,-(sp)
             move.w  v_ax(a5,d5.w),d1
             move.w  d1,d2
             add.w   A_BX0(a2),d1            ; d1 its left, d2 its right
@@ -8455,6 +8462,10 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             move.w  v_ay(a5,d5.w),d3
             add.w   A_BY1(a2),d3
             addq.w  #1,d3                   ; d3 its feet
+            move.w  v_oy(a5,d5.w),d7
+            add.w   A_BY1(a2),d7
+            addq.w  #1,d7
+            movea.w d7,a1                   ; its feet before falling
             moveq   #-1,d6
 .lp         tst.l   d0
             beq.s   .out
@@ -8482,10 +8493,9 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             add.w   A_BY0(a0),d7            ; the platform's top
             cmp.w   d7,d3
             blt.s   .lp                     ; still above it
-            add.w   #PLAT_GRAB,d7
-            cmp.w   d7,d3
-            bgt.s   .lp                     ; too far below its top
-            sub.w   #PLAT_GRAB+1,d7         ; stand on it
+            cmpa.w  d7,a1
+            bgt.s   .lp                     ; already below it before falling
+            subq.w  #1,d7                   ; stand on it
             sub.w   A_BY1(a2),d7
             move.w  d7,v_ay(a5,d5.w)
             move.w  #0,v_vy(a5,d5.w)
@@ -8493,7 +8503,7 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             move.w  #1,v_gnd(a5,d5.w)
             addq.w  #1,d6
             move.w  d6,v_onp(a5,d5.w)
-.out        movem.l (sp)+,d0-d7/a0
+.out        movem.l (sp)+,d0-d7/a0-a1
 .r0         rts
 
 ; after move_actors: each actor standing on one moves as far as it did this frame
@@ -10152,6 +10162,12 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             bra.s   .adv
 .va         tst.w   d6
             beq     .nx
+            cmp.w   #4,d6                   ; draw the tile name in the label colour
+            beq.s   .vc
+            cmp.w   #6,d6                   ; tool names have no number
+            beq.s   .vc
+            bsr     ui_numcolour
+.vc
             cmp.w   #1,d6
             bne.s   .nsc
             move.l  v_score(a5),d0          ; score: F_DIGITS digits (1..6)
@@ -10258,6 +10274,7 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             moveq   #' ',d0
             bsr     draw_char
             addq.w  #1,d1
+            bsr     ui_numcolour
             move.w  v_sel(a5),d0
             add.w   d0,d0
             lea     v_inv(a5),a0
@@ -10268,6 +10285,12 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
 .done       move.w  #-1,v_shadow(a5)
             movem.l (sp)+,d0-d7/a0-a3
             rts
+
+ui_numcolour:
+            tst.w   F_NUMCOLOUR(a2)
+            bmi.s   .r
+            move.w  F_NUMCOLOUR(a2),d3
+.r          rts
 
 ; d0 = number drawn with d4 digits (1..6, leading zeros) at d1 (d1 moves on)
 ui_number:  movem.l d0/d4-d5/a0,-(sp)
