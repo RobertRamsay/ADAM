@@ -120,7 +120,10 @@ tut_offer_rect = [0, 0, 0, 0];
 fsuae_path = "";
 kick_paths = array_create(array_length(global.MACHINES), "");  // Kickstart ROM per machine ("" = FS-UAE's AROS)
 fsuae_light = true;
-fsuae_pad = 0;              // FS-UAE joystick: 0 keyboard (cursors + right Ctrl), 1 gamepad
+fsuae_pad = 0;              // FS-UAE joystick: 0 keyboard (the game's own keys, Build page), 1 gamepad
+key_cap = -1;               // Build page Keys: the slot (0..9) waiting for a key press, -1 = none
+global.KEY_TAB = key_tab_make();   // [GML key code, Amiga raw code, name] for every key a game can use
+global.KEY_ROWS = ["Up", "Down", "Left", "Right", "Fire"];
 emu_choice = 0;             // Build and play runs in: 0 FS-UAE, 1 AMULET, 2 vAmiga (Mac only)
 amulet_path = "";           // AMULET.exe / AMULET.app the user chose ("" = look for it)
 god_mode = false;           // Build page: Build and play makes a test copy with the choices below

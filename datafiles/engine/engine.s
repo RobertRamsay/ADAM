@@ -121,7 +121,8 @@ HDR_SIZE    equ 120
 ; logic block (version 18): what a life starts with and each level's time limit
 LG_HEALTH   equ 0          ; health a life starts with, 0 = no health (DO 33 / 34)
 LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit (WHEN 22)
-LG_SIZE     equ 22
+LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
+LG_SIZE     equ 32
 
 ; a BOB frame (version 14): this header, then the mask and the planes (A_BSIZE's size);
 ; bob_draw only blits the part where something is drawn
@@ -598,6 +599,7 @@ v_digt      rs.w 1         ; frames spent digging v_digc
 v_digc      rs.l 1         ; map cell being dug, -1 = none
 v_inv       rs.w 512       ; tiles the player carries
 v_key       rs.w 1         ; key pressed this frame: $100 + raw key code, 0 = none
+v_kslots    rs.w 1         ; bit i = the key LG_KEYS[i] is down (read_key / key_note)
 v_tool      rs.w 1         ; tool in use (T_NTOOL > 0)
 v_menu      rs.w 1         ; 1 while the tool menu is open (the game waits)
 v_msel      rs.w 1         ; tool picked in the menu
@@ -1596,6 +1598,7 @@ frame:
             move.w  #0,v_hitn(a5)
             bsr     read_joy
             bsr     read_key
+            bsr     key_joy                 ; the keys count as the stick and button
             btst    #2,H_FLAGS+1(a4)        ; God mode: F8 ends the level
             beq.s   .nof8
             cmp.w   #$157,v_key(a5)
@@ -1637,26 +1640,99 @@ frame:
 
 ; keyboard: CIA-A serial port, read each frame (no interrupt). v_key = $100 + the
 ; raw code of a key pressed this frame ($140 = space), 0 = none
+; Up to 4 codes a frame (the keyboard queues the rest). Every code also goes to key_note,
+; which keeps v_kslots (which of the 10 LG_KEYS keys are down) for key_joy / fire_down.
 read_key:   move.w  #0,v_key(a5)
             btst    #3,$bfed01              ; SP: a key code came in (reading clears it)
             beq.s   .r
-            movem.l d0-d2,-(sp)
-            moveq   #0,d0
+            movem.l d0-d3,-(sp)
+            moveq   #3,d3
+.nx         moveq   #0,d0                   ; (reading the ICR above cleared SP: the code is waiting)
             move.b  $bfec01,d0
             bset    #6,$bfee01              ; handshake: hold KDAT low a moment
             not.b   d0
             ror.b   #1,d0                   ; bit 7 set = let go
-            bmi.s   .hs
-            or.w    #$100,d0
-            move.w  d0,v_key(a5)
-.hs         moveq   #3,d1                   ; 3 raster lines (the keyboard wants 85 us)
+            moveq   #3,d1                   ; 3 raster lines (the keyboard wants 85 us)
 .w1         move.b  $06(a6),d2
 .w2         cmp.b   $06(a6),d2
             beq.s   .w2
             dbf     d1,.w1
             bclr    #6,$bfee01
-            movem.l (sp)+,d0-d2
+            bsr     key_note
+            tst.b   d0
+            bmi.s   .nk
+            move.w  d0,v_key(a5)
+            or.w    #$100,v_key(a5)
+.nk         btst    #3,$bfed01              ; another one already queued?
+            beq.s   .done
+            dbf     d3,.nx
+.done       movem.l (sp)+,d0-d3
 .r          rts
+
+; one key code in d0 (bit 7 = let go): sets / clears its bits in v_kslots. Space also
+; opens the menu in a game that has one, so there it is not a fire key.
+key_note:   movem.l d0-d5/a0,-(sp)
+            move.l  v_logic(a5),d1
+            beq     .out
+            move.l  d1,a0
+            lea     LG_KEYS(a0),a0
+            moveq   #0,d4
+            tst.b   d0
+            bpl.s   .mk
+            moveq   #1,d4                   ; let go
+.mk         and.b   #$7f,d0
+            move.w  v_kslots(a5),d5
+            moveq   #0,d1
+.sl         cmp.b   0(a0,d1.w),d0
+            bne.s   .ns
+            tst.w   d4
+            bne.s   .rel
+            cmp.b   #$40,d0
+            bne.s   .set
+            cmp.w   #8,d1
+            blt.s   .set
+            bsr     menu_any
+            bne.s   .ns
+.set        bset    d1,d5
+            bra.s   .ns
+.rel        bclr    d1,d5
+.ns         addq.w  #1,d1
+            cmp.w   #10,d1
+            blt.s   .sl
+            move.w  d5,v_kslots(a5)
+.out        movem.l (sp)+,d0-d5/a0
+            rts
+
+; the keys down -> v_joy bits (0 up, 1 down, 2 left, 3 right, 4 fire): called after read_key
+key_joy:    movem.l d0-d3,-(sp)
+            move.w  v_kslots(a5),d0
+            beq.s   .r
+            moveq   #0,d1
+            moveq   #0,d2
+.l          move.w  d0,d3
+            and.w   #3,d3
+            beq.s   .n
+            bset    d2,d1
+.n          lsr.w   #2,d0
+            addq.w  #1,d2
+            cmp.w   #5,d2
+            blt.s   .l
+            or.w    d1,v_joy(a5)
+.r          movem.l (sp)+,d0-d3
+            rts
+
+; d0.w <> 0 (Z clear) when the fire button or a fire key is down
+fire_down:  moveq   #0,d0
+            btst    #7,$bfe001
+            bne.s   .k
+            moveq   #1,d0
+.k          move.w  v_kslots(a5),-(sp)
+            and.w   #$300,(sp)
+            beq.s   .nk
+            moveq   #1,d0
+.nk         addq.l  #2,sp
+            tst.w   d0
+            rts
 
 ; the space bar menu (a tile world with tools, or a game with items): space opens it in
 ; the HUD row, left / right choose, fire or space take it - a tool, an item to use (WHEN 18)
@@ -7688,8 +7764,8 @@ carry_tick:
             move.w  #-1,v_picked(a5)
             tst.w   v_fwait(a5)             ; fire used for a pick-up / throw: ignored until let go
             beq.s   .fw
-            btst    #7,$bfe001              ; the button itself (tool_menu may have masked v_joy already)
-            beq.s   .fm
+            bsr     fire_down               ; the button or a fire key itself (tool_menu may have masked v_joy already)
+            bne.s   .fm
             move.w  #0,v_fwait(a5)
             bra.s   .fw
 .fm         and.w   #$ffef,v_joy(a5)
@@ -8857,14 +8933,17 @@ end_screen:
 ; waits for fire to be released, pressed and released again
 wait_fire:
 .wr         bsr     wait_vbl
-            btst    #7,$bfe001
-            beq.s   .wr
+            bsr     read_key
+            bsr     fire_down
+            bne.s   .wr
 .wp         bsr     wait_vbl
-            btst    #7,$bfe001
-            bne.s   .wp
+            bsr     read_key
+            bsr     fire_down
+            beq.s   .wp
 .wu         bsr     wait_vbl
-            btst    #7,$bfe001
-            beq.s   .wu
+            bsr     read_key
+            bsr     fire_down
+            bne.s   .wu
             rts
 
 ; "LEVEL 3" into v_text

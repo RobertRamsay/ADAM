@@ -7,6 +7,7 @@ import os
 HERE=os.path.dirname(os.path.abspath(__file__))
 REPO=os.path.abspath(os.path.join(HERE,'..','..'))
 ENGINE_DIR=os.path.join(REPO,'datafiles','engine')
+KEYS_DEFAULT=[0x4c,0x11,0x4d,0x21,0x4f,0x20,0x4e,0x22,0x40,0x60]   # up (cursor, W), down (cursor, S), left (cursor, A), right (cursor, D), fire (space, left shift)
 ENGINE=open(os.path.join(ENGINE_DIR,'engine.bin'),'rb').read()
 BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 
@@ -525,13 +526,15 @@ def build(proj, aga):
         align(8)
     # logic block (H_LOGIC 116, version 18, engine.s LG_*; scr_adf '// logic'): proj['health'] (0 = none),
     # proj['level_time'] = 10 seconds (0 = no limit) - only when the game has one or the other
+    # version 21: always written, + LG_KEYS = proj['keys'], 10 raw key codes (up, down, left, right,
+    # fire - two keys each, $ff none); default arrows + WASD, space + left shift
     off_logic=0
     lt=(list(proj.get('level_time',[]))+[0]*10)[:10]
-    if proj.get('health',0)>0 or any(lt):
-        align(8)
-        off_logic=len(blob)
-        blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt]))
-        align(8)
+    keys=(list(proj.get('keys',KEYS_DEFAULT))+[255]*10)[:10]
+    align(8)
+    off_logic=len(blob)
+    blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys]))
+    align(8)
     # disk 2 block (H_DISK2 108, engine.s D2_*; scr_adf '// disk 2'): the buffers' offsets are filled in below
     off_d2=0
     if disk2 is not None:                       # D2_ID, raw track buffer, song buffer (fixed below)
@@ -573,7 +576,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',20,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',21,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic)

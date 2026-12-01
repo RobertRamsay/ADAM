@@ -1600,25 +1600,25 @@ function adam_data_block_raw(_p, _measure = false)
     // logic (version 18, engine.s LG_*): health a life starts with, then each level's time
     // limit in seconds (10 words) - only when the game has one or the other
     // (H_LOGIC)
+    // version 21: always written, then LG_KEYS = the 10 raw key codes of proj.keys (up, down,
+    // left, right, fire, two keys each; 255 = none)
     var _off_logic = 0;
-    var _tl_any = false;
-    for (var lq = 0; lq < LEVEL_MAX; lq++)
+    buf_align(_b, 8);
+    _off_logic = buffer_tell(_b);
+    be16(_b, clamp(_p.health, 0, HEALTH_MAX));
+    for (var lq2 = 0; lq2 < LEVEL_MAX; lq2++)
     {
-        if (_p.level_time[lq] > 0 && (lq == 0 || _p.levels_on)) { _tl_any = true; }    // no levels: only level 1's counts
+        var _lt = 0;
+        if (lq2 == 0 || _p.levels_on) { _lt = clamp(_p.level_time[lq2], 0, TIME_LIMIT_MAX); }   // no levels: level 1's
+        be16(_b, _lt);
     }
-    if (_p.health > 0 || _tl_any)
+    for (var kq = 0; kq < KEYS_COUNT; kq++)
     {
-        buf_align(_b, 8);
-        _off_logic = buffer_tell(_b);
-        be16(_b, clamp(_p.health, 0, HEALTH_MAX));
-        for (var lq2 = 0; lq2 < LEVEL_MAX; lq2++)
-        {
-            var _lt = 0;
-            if (lq2 == 0 || _p.levels_on) { _lt = clamp(_p.level_time[lq2], 0, TIME_LIMIT_MAX); }   // no levels: level 1's
-            be16(_b, _lt);
-        }
-        buf_align(_b, 8);
+        var _kc = _p.keys[kq];
+        if (_kc < 0 || _kc > 127) { _kc = 255; }
+        buffer_write(_b, buffer_u8, _kc);
     }
+    buf_align(_b, 8);
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
     // (version 17) the map buffer are
     // (H_DISK2, engine.s D2_*): D2_ID; D2_RAW, D2_BUF, D2_MAP are set with the BSS below
@@ -1695,12 +1695,13 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 21: LG_KEYS (keyboard keys for the stick and fire; the logic block is always written)
     // 20: A_JUMP, F_NUMCOLOUR, and fixed tile screen (T_FLAGS bit 3)
     // 19: DO 41..43, IF counter lines, WHEN 1 once a press; 18: H_LOGIC, WHEN 19..22, DO 32..40, IF position lines
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 20);
+    poke16(_b, 4, 21);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2672,13 +2673,14 @@ function launch_fsuae(_adf, _machine = "")
 }
 
 /// FS-UAE device for joystick port 2 (FS-UAE port 1), where ADAM games read the joystick.
-/// Keyboard: cursor keys move, right Ctrl fires (FS-UAE won't put it there by itself).
-/// Gamepad: "auto" makes FS-UAE pick the first controller it finds. Always set one or the
-/// other - some FS-UAE setups default port 1 to nothing.
+/// Keyboard: the port is left empty - the game reads the Amiga keyboard itself with the keys
+/// of proj.keys (Build page), which FS-UAE's own cursor-key joystick would swallow.
+/// Gamepad: "auto" makes FS-UAE pick the first controller it finds (the keys work too).
+/// Always set one or the other - some FS-UAE setups default port 1 to a joystick of their own.
 function fsuae_port_1()
 {
     if (fsuae_pad == 1) { return "auto"; }
-    return "keyboard";
+    return "none";
 }
 
 /// Kickstart ROM for the machine the project is for ("" = FS-UAE's free AROS ROM).

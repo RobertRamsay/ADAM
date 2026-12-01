@@ -620,6 +620,14 @@ function actor_preview_sprite(_ac)
 
 #macro RULE_DOS_MAX 5           // DO lines on one rule card: the DO and up to 4 AND DO lines
 #macro HEALTH_MAX 99            // health a life can start with (proj.health)
+#macro KEYS_COUNT 10            // keyboard keys in a game: up, down, left, right, fire - two each (proj.keys, LG_KEYS)
+
+/// The keys a new game starts with, as Amiga raw key codes (255 = none): cursor keys + WASD,
+/// space + left shift. (adf_reference.KEYS_DEFAULT)
+function keys_default()
+{
+    return [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x40, 0x60];
+}
 #macro TIME_LIMIT_MAX 999       // seconds a level's time limit can be (proj.level_time)
 #macro IF_POS_MARGIN_MAX 64     // an IF position line's margin, in pixels
 #macro IF_COUNT_MAX 9999        // an IF counter line's number (the counter stops at 9999)
@@ -873,6 +881,7 @@ function project_new()
         items : [],                              // inventory items (Logic page, Items tab): item_new
         recipes : [],                            // item + item makes an item: recipe_new
         disk2_music : false,                     // the songs levels start with, and the levels' own maps, go on disk 2 (Build page)
+        keys : keys_default(),                   // keyboard: Amiga raw key codes for up, down, left, right, fire (two each, 255 = none; Build page, LG_KEYS)
         steady25 : false,                        // every frame takes two screen frames: an even 25 a second for a busy game (Build page; H_FLAGS bit 3)
         tiles_on : false,                        // play on the tile map (Tiles page) instead of the backdrop
         tile_size : 16,                          // 8, 16, 32 or 64 pixels: every tile in the game
@@ -1244,6 +1253,20 @@ function project_from_loaded(_raw)
     _p.level_pal = _lpv;
     _p.disk2_music = (_raw[$ "disk2_music"] == true);
     _p.steady25 = (_raw[$ "steady25"] == true);
+    // keyboard keys (version 21; older files get the defaults)
+    _p.keys = keys_default();
+    var _kr = _raw[$ "keys"];
+    if (is_array(_kr))
+    {
+        for (var _ki = 0; _ki < KEYS_COUNT; _ki++)
+        {
+            if (_ki < array_length(_kr) && is_numeric(_kr[_ki]))
+            {
+                _p.keys[_ki] = clamp(floor(_kr[_ki]), 0, 255);
+                if (_p.keys[_ki] > 127) { _p.keys[_ki] = 255; }
+            }
+        }
+    }
     // health and time limits (version 18; older files have neither)
     var _hr = _raw[$ "health"];
     _p.health = 0;
