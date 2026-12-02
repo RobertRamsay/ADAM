@@ -8694,12 +8694,18 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             move.l  0(a0,d7.w),a0
             move.w  v_plx(a5,d4.w),d7
             add.w   A_BX1(a0),d7
-            cmp.w   d7,d1                   ; its left past the platform's right
-            bgt.s   .lp
+            btst    #CARRY_SOLID,A_CARRY+1(a0) ; a solid one: not on its edge pixel (where
+            beq.s   .r1                     ; solid_walls stops an actor beside it)
+            subq.w  #1,d7
+.r1         cmp.w   d7,d1                   ; its left past the platform's right
+            bgt     .lp
             move.w  v_plx(a5,d4.w),d7
             add.w   A_BX0(a0),d7
-            cmp.w   d7,d2                   ; its right before the platform's left
-            blt.s   .lp
+            btst    #CARRY_SOLID,A_CARRY+1(a0)
+            beq.s   .l1
+            addq.w  #1,d7
+.l1         cmp.w   d7,d2                   ; its right before the platform's left
+            blt     .lp
             move.w  v_ply(a5,d4.w),d7
             add.w   A_BY0(a0),d7            ; the platform's top
             cmp.w   d7,d3

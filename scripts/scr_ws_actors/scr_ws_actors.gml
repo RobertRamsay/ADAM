@@ -520,6 +520,16 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         if (d2 == sel_actor)
         {
             ui_rrect_line(_ex - 4, _ey - 4, _ex + _ed[0] * _scale + 4, _ey + _ed[1] * _scale + 4, 6, global.TH.accent, 1, 2);
+            // its collision box (what touches, walls and platforms use), dotted
+            var _hb = actor_hitbox(_ac3);
+            var _hx0 = _ex + _hb[0] * _scale;
+            var _hy0 = _ey + _hb[1] * _scale;
+            var _hx1 = _ex + (_hb[2] + 1) * _scale;
+            var _hy1 = _ey + (_hb[3] + 1) * _scale;
+            ui_dotted_line(_hx0, _hy0, _hx1, _hy0, c_white, 0.8, 4);
+            ui_dotted_line(_hx1, _hy0, _hx1, _hy1, c_white, 0.8, 4);
+            ui_dotted_line(_hx1, _hy1, _hx0, _hy1, c_white, 0.8, 4);
+            ui_dotted_line(_hx0, _hy1, _hx0, _hy0, c_white, 0.8, 4);
             ui_text(_ex, _ey - 8, _ac3.name, c_white, fa_left, fa_bottom, global.f_small, 1);
         }
         else
@@ -751,6 +761,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         }
     }
 
+    // collision box: pixels off the sides and the top of its drawn pixels (dotted on the stage)
+    ui_heading(_fx2, _y, "Collision box: trim sides / top");
+    set_val(_s, "box_side", ui_stepper("act_boxside", _fx2, _y + 18, _half, _s.box_side, 0, BOX_TRIM_MAX, "Trim sides|Pixels taken off the left and the right of its collision box (the dotted box on the stage). Touches, walls and platforms use the box, so trim arms, hair or a tail that should not count - a fairer game. 0 = every drawn pixel counts."), "actboxside");
+    set_val(_s, "box_top", ui_stepper("act_boxtop", _fx2 + _half + 8, _y + 18, _half, _s.box_top, 0, BOX_TRIM_MAX, "Trim top|Pixels taken off the top of its collision box (the dotted box on the stage), e.g. for a hat or ears. The feet always count. On something that can be stood on, this lowers where things stand."), "actboxtop");
+    _y += 62;
+
     // sprite or BOB (ADAM Pro)
     var _boblabel = "Draw as a BOB";
     if (!pro_on()) { _boblabel = "Draw as a BOB  (Pro)"; }
@@ -911,4 +927,33 @@ function actor_bob_cols(_i)
         array_push(_out, proj.pal[pal_nearest(proj, _sc[c], _ncol)]);
     }
     return _out;
+}
+/// An actor's collision box in its sprite's pixels, [x0, y0, x1, y1]: the box round the drawn
+/// pixels of its first picture, less box_side off each side and box_top off the top (as the
+/// disk writer makes A_BX0 .. A_BY1)
+function actor_hitbox(_ac)
+{
+    var _s = proj.sprites[clamp(_ac.sprite, 0, SPR_COUNT - 1)];
+    var _dd = actor_dims(_ac);
+    var _bx0 = 99;
+    var _by0 = 99;
+    var _bx1 = -1;
+    var _by1 = -1;
+    for (var qy = 0; qy < _dd[1]; qy++)
+    {
+        for (var qx = 0; qx < _dd[0]; qx++)
+        {
+            if (spr_get(_s, qx, qy) != 0)
+            {
+                _bx0 = min(_bx0, qx);
+                _bx1 = max(_bx1, qx);
+                _by0 = min(_by0, qy);
+                _by1 = max(_by1, qy);
+            }
+        }
+    }
+    if (_bx1 < 0) { return [0, 0, _dd[0] - 1, _dd[1] - 1]; }
+    var _tsd = min(clamp(_ac.box_side, 0, BOX_TRIM_MAX), max(0, (_bx1 - _bx0 - 1) div 2));
+    var _ttp = min(clamp(_ac.box_top, 0, BOX_TRIM_MAX), max(0, _by1 - _by0 - 1));
+    return [_bx0 + _tsd, _by0 + _ttp, _bx1 - _tsd, _by1];
 }

@@ -888,6 +888,12 @@ function adam_data_block_raw(_p, _measure = false)
             _bx0 = 0; _by0 = 0; _bx1 = _aw - 1; _by1 = _ah - 1;
             array_push(_warn, "Actor '" + _ac.name + "' uses an empty sprite - it will be invisible.");
         }
+        // its collision box (Actors page): pixels off each side and the top, at least 2 left
+        var _tsd = min(clamp(_ac.box_side, 0, BOX_TRIM_MAX), max(0, (_bx1 - _bx0 - 1) div 2));
+        var _ttp = min(clamp(_ac.box_top, 0, BOX_TRIM_MAX), max(0, _by1 - _by0 - 1));
+        _bx0 += _tsd;
+        _bx1 -= _tsd;
+        _by0 += _ttp;
         var _vis = 0;
         if (_ac.visible) { _vis = 1; }
         var _left = 0;

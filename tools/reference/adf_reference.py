@@ -164,6 +164,9 @@ def build(proj, aga):
         ys=[y for y in range(bh) for x in range(bw) if pix(s,x,y)]
         bx0,bx1=(min(xs),max(xs)) if xs else (0,bw-1)
         by0,by1=(min(ys),max(ys)) if ys else (0,bh-1)
+        tsd=min(max(0,min(24,a.get('box_side',0))),max(0,(bx1-bx0-1)//2))   # collision box (scr_adf): sides,
+        ttp=min(max(0,min(24,a.get('box_top',0))),max(0,by1-by0-1))          # top, at least 2 pixels left
+        bx0+=tsd; bx1-=tsd; by0+=ttp
         bsize=(bh<<6)|(bw//16+1) if a.get('bob') else 0
         ww,wh=320,256
         tiles=proj.get('tiles')

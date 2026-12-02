@@ -167,6 +167,8 @@ function actor_new(_name)
         column : false,         // reaches the floor: a BOB whose last row goes on down to the bottom; its sides are walls
         ease : false,           // a patrol (roles 1-3, not diagonal): slows down at its ends, fastest in the middle
         solid : false,          // a wall: the player cannot walk, jump or fall into it (always stood on too)
+        box_side : 0,           // collision box: pixels off the left and the right of its drawn pixels (arms, hair)
+        box_top : 0,            // collision box: pixels off the top (the feet always count)
         aim : 0,                // a shot (role 9): 0 the way the shooter moves, 1 up, 2 down, 3 left, 4 right, 5 at the player, 6 homing missile
         pattern : 0,            // a flyer (role 10): 0 straight, 1 wave, 2 zigzag, 3 homing, 4 with the scenery, 5 comes in and stays (boss)
         enter : 1,              // a flyer's edge: 0 top, 1 right, 2 bottom, 3 left
@@ -181,6 +183,7 @@ function actor_new(_name)
 
 #macro COPIES_MAX 16            // copies of one actor on the disk
 #macro PATROL_MAX 255           // a patrol's distance: up to 255 steps of 8 pixels (A_CARRY byte 0)
+#macro BOX_TRIM_MAX 24          // collision box: pixels taken off each side / the top (actor box_side / box_top)
 #macro SPAWN_MAX 128            // spawners on a shoot 'em up map
 #macro STAMP_MAX 64             // saved stamps (metatiles) on the Tiles page
 #macro SHMUP_COLS_MIN 12        // a shoot 'em up map's play area: 12 to 20 tiles of 16 across, an even
@@ -1096,6 +1099,10 @@ function project_from_loaded(_raw)
                 if (is_numeric(_lact.solid)) { _sd = (_lact.solid != 0); }
                 _lact.solid = _sd;
             }
+            if (!is_numeric(_lact.box_side)) { _lact.box_side = 0; }
+            _lact.box_side = clamp(round(_lact.box_side), 0, BOX_TRIM_MAX);
+            if (!is_numeric(_lact.box_top)) { _lact.box_top = 0; }
+            _lact.box_top = clamp(round(_lact.box_top), 0, BOX_TRIM_MAX);
             array_push(_acts, _lact);
         }
     }
