@@ -9,6 +9,18 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.3.4",
+            items : [
+                "Keyboard controls: the Build page's Keys panel sets two keys each for up, down, left, right and fire (cursor keys and WASD, Space and left Shift to start with). The game reads the Amiga keyboard itself, so they work the same on a real Amiga and in any emulator.",
+                "Tiles page: 'Fixed screen' - a tile world played on one 320 x 256 screen, with no camera panning.",
+                "Actors page: 'Solid (a wall)' - a wall, block or locked door the player cannot walk, jump or fall through, and stands on. Touch rules still work, so a key can open a door (Hide actor).",
+                "Actors page: jump strength for the platform player. UI page: a HUD field's number can have a colour of its own.",
+                "Build page: AMULET can now be the emulator for Build and play.",
+                "Platforms: a faller only lands on a platform from above, a platform player no longer steps up onto one-tile blocks, and column sides are walls right up to the top.",
+                "Levels page: in a tile world the switch now just says 'Levels' - each level can have its own map (Tiles page, 'Map for')."
+            ]
+        },
+        {
             ver : "1.3.3",
             items : [
                 "A new look: gunmetal panels with silver rims, satin metal buttons that sink when pressed and a brushed-metal background. Layouts are unchanged.",
