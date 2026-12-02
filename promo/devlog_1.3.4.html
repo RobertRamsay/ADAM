@@ -1,0 +1,27 @@
+<p>ADAM 1.3.4 is out, for Windows and macOS. Much of this one came from your comments: keyboard controls you can set yourself, a tile world on one fixed screen, and actors that work as walls. As always, everything is in ADAM Lite as well as Pro.</p>
+
+<h2>Keyboard controls</h2>
+<p>Games now read the Amiga keyboard themselves, so the keys work the same on a real Amiga, in FS-UAE and in AMULET. The Build page has a <strong>Keys</strong> panel: up, down, left, right and fire take two keys each. They start as the cursor keys and WASD, with Space and left Shift to fire. Click a key in the panel and press the one you want, or press Backspace to clear it. A joystick or joypad works as before. In a game with items or tools, Space still opens the menu.</p>
+
+<h2>One screen, no scrolling</h2>
+<p>A tile world used to follow the player around the map. The Tiles page now has <strong>Fixed screen</strong>: the game plays on the top-left 320 x 256 of the map and the camera stays put, which suits single-screen platform and puzzle games. Each level can still have a map of its own (Tiles page, <strong>Map for</strong>). In a tile world, the Levels page switch now just says <strong>Levels</strong>, since there are no hills to make.</p>
+
+<h2>Solid actors</h2>
+<p>Someone asked how to put an obstacle in a game without using solid tiles. The Actors page now has <strong>Solid (a wall)</strong>: the player can't walk, jump or fall through that actor. It stops against the side, bumps its head on the bottom and can stand on the top. Touch rules still work, so a locked door is a Solid actor with a rule <em>Player touches Door → Hide actor</em> (with an IF line for the key). Gem Hunter has a wooden crate on its first screen to try it out.</p>
+
+<h2>Collision boxes</h2>
+<p>An actor's collision box used to be every pixel it draws, so arms, ears and tails counted as hits. The Actors page now has <strong>Collision box</strong>: trim pixels off the sides and the top, and the box shows as a dotted outline on the stage. Touches, walls and platforms all use it, so you can make hits fairer. Gem Hunter's hero is trimmed to his body and feet.</p>
+
+<h2>Smaller things</h2>
+<ul>
+<li><strong>Jump strength</strong> for the platform player (Actors page).</li>
+<li><strong>A number colour of its own</strong> for a HUD field (UI page), so a score can stand out from its label.</li>
+<li>On Windows, <strong>AMULET</strong> can now be the emulator for Build and play, as it already could on a Mac.</li>
+<li>Platforms: a falling actor only lands on a platform from above, the platform player no longer steps up onto one-tile blocks in a tile world, and column sides are walls right up to the top.</li>
+</ul>
+
+<h2>Getting it</h2>
+<p>Download the Windows installer or zip, or the macOS <code>.dmg</code> or app zip, from this page. Your projects open as they are; build a game again to give it the new keyboard controls. FS-UAE still comes with ADAM on Windows.</p>
+
+<p>Thanks for the comments. Keep them coming: several things in this update started there.</p>
+<p>- Robert</p>
