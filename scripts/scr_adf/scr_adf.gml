@@ -1603,6 +1603,11 @@ function adam_data_block_raw(_p, _measure = false)
     // version 21: always written, then LG_KEYS = the 10 raw key codes of proj.keys (up, down,
     // left, right, fire, two keys each; 255 = none)
     var _off_logic = 0;
+    var _tl_any = false;            // a level has a time limit (Build page warnings below)
+    for (var lq = 0; lq < LEVEL_MAX; lq++)
+    {
+        if (_p.level_time[lq] > 0 && (lq == 0 || _p.levels_on)) { _tl_any = true; }    // no levels: only level 1's counts
+    }
     buf_align(_b, 8);
     _off_logic = buffer_tell(_b);
     be16(_b, clamp(_p.health, 0, HEALTH_MAX));
@@ -2269,7 +2274,7 @@ function dev_cli_build()
         }
         catch (_e)
         {
-            build_msg = "could not read " + _in;
+            build_msg = "could not read " + _in + " (" + string(_e.message) + ")";
         }
         var _log = "ADAM cli build: " + string(_ok) + " - " + build_msg + "\n";
         for (var w = 0; w < array_length(build_warnings); w++)
