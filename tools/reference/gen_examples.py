@@ -405,10 +405,11 @@ def gem_hunter():
     gh_stand,gh_walk,gh_idle,gh_jump,gh_fall=gh_art.hero_frames()
     art.A['gh_hero']=gh_stand; art.A['gh_hero2']=gh_walk[0]
     art.A['gh_hop']=gh_art.hopper(2); art.A['gh_hop2']=gh_art.hopper(0)
+    art.A['gh_crate']=gh_art.crate(); crate_cols=[0xb07a45,0x3a2410,0xffd890]
     # the gem shares the hero's colour pair (gold), so 4 hoppers still fit the 8 hardware sprites
     sprites=[("Hero","gh_hero",hero_cols),("Hopper","gh_hop2",hop_cols),("Gem","gem",hero_cols),("Cloud","cloud",cloud_cols),
              ("Hero walk","gh_hero2",hero_cols),("Hopper squat","gh_hop",hop_cols),("Gem sparkle","gem2",hero_cols),("Cloud puff","cloud2",cloud_cols),
-             ("Pop","pop",cloud_cols),("Pop big","pop2",cloud_cols)]
+             ("Pop","pop",cloud_cols),("Pop big","pop2",cloud_cols),("Crate","gh_crate",crate_cols)]
     # a hopper (role 7) that comes in on level frm and gets faster every 3 levels
     def hop(name,x,frm,left=False):
         a=actor(name,1,7,1,x,120,5,10,left=left); a['from_level']=frm; a['faster_every']=3; return a
@@ -417,6 +418,9 @@ def gem_hunter():
             actor("Cloud",3,2,1,60,20,7,25),
             actor("Gem",2,8,1,60,30,6,12),
             actor("Pop",8,5,1,0,0,9,4,vis=False)]
+    # a Solid crate (a BOB: the 8 sprites are taken) that drops onto the hills: walk into it,
+    # jump onto it, bump your head under it
+    crate=actor("Crate",10,8,1,96,120); crate['solid']=True; actors.append(crate)
     rules=[]
     for b in (1,2,3,4):
         rules+=[R(b=b,act=1),R(b=b,act=2,value=4),R(b=b,act=2,value=6),
