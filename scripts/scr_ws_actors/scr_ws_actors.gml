@@ -456,7 +456,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     for (var pq = 0; pq < _na; pq++)
     {
         var _pa = proj.actors[pq];
-        if (!_pa.stand_on || _pa.role == 0 || _pa.role == 6 || _pa.role == 9) { continue; }
+        if (!(_pa.stand_on || _pa.solid) || _pa.role == 0 || _pa.role == 6 || _pa.role == 9) { continue; }
         var _pd = actor_dims(_pa);
         var _ptx = _fx + (_pa.x - _ox) * _scale;
         var _pty = _fy + (_pa.y + sprite_top(_pa.sprite) - _oy) * _scale;
@@ -520,6 +520,16 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         if (d2 == sel_actor)
         {
             ui_rrect_line(_ex - 4, _ey - 4, _ex + _ed[0] * _scale + 4, _ey + _ed[1] * _scale + 4, 6, global.TH.accent, 1, 2);
+            // its collision box (what touches, walls and platforms use), dotted
+            var _hb = actor_hitbox(_ac3);
+            var _hx0 = _ex + _hb[0] * _scale;
+            var _hy0 = _ey + _hb[1] * _scale;
+            var _hx1 = _ex + (_hb[2] + 1) * _scale;
+            var _hy1 = _ey + (_hb[3] + 1) * _scale;
+            ui_dotted_line(_hx0, _hy0, _hx1, _hy0, c_white, 0.8, 4);
+            ui_dotted_line(_hx1, _hy0, _hx1, _hy1, c_white, 0.8, 4);
+            ui_dotted_line(_hx1, _hy1, _hx0, _hy1, c_white, 0.8, 4);
+            ui_dotted_line(_hx0, _hy1, _hx0, _hy0, c_white, 0.8, 4);
             ui_text(_ex, _ey - 8, _ac3.name, c_white, fa_left, fa_bottom, global.f_small, 1);
         }
         else
@@ -602,6 +612,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     ui_heading(_fx2 + _half + 12, _y, "Visible at start");
     set_val(_s, "visible", ui_toggle("act_vis", _fx2 + _half + 12, _y + 22, "Shown", _s.visible, "Visible at start|Hidden actors can be shown later with the 'Show actor' action in Logic."), "actvis");
     _y += 62;
+    if (_s.role == 6)
+    {
+        ui_heading(_fx2, _y, "Jump strength");
+        set_val(_s, "jump_strength", ui_stepper("act_jump", _fx2, _y + 18, _half, _s.jump_strength, 1, 15, "Jump strength|How high the platform player jumps. 1 is lowest, 5 is the usual jump, and 15 is highest."), "actjump");
+        _y += 62;
+    }
     // a diagonal patrol uses both start directions: they pick which diagonal it moves along
     var _diag = (_s.diagonal && (_s.role == 2 || _s.role == 3));
     if (_s.role == 2 || _s.role == 3)
@@ -745,6 +761,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         }
     }
 
+    // collision box: pixels off the sides and the top of its drawn pixels (dotted on the stage)
+    ui_heading(_fx2, _y, "Collision box: trim sides / top");
+    set_val(_s, "box_side", ui_stepper("act_boxside", _fx2, _y + 18, _half, _s.box_side, 0, BOX_TRIM_MAX, "Trim sides|Pixels taken off the left and the right of its collision box (the dotted box on the stage). Touches, walls and platforms use the box, so trim arms, hair or a tail that should not count - a fairer game. 0 = every drawn pixel counts."), "actboxside");
+    set_val(_s, "box_top", ui_stepper("act_boxtop", _fx2 + _half + 8, _y + 18, _half, _s.box_top, 0, BOX_TRIM_MAX, "Trim top|Pixels taken off the top of its collision box (the dotted box on the stage), e.g. for a hat or ears. The feet always count. On something that can be stood on, this lowers where things stand."), "actboxtop");
+    _y += 62;
+
     // sprite or BOB (ADAM Pro)
     var _boblabel = "Draw as a BOB";
     if (!pro_on()) { _boblabel = "Draw as a BOB  (Pro)"; }
@@ -758,11 +780,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         set_val(_s, "carry", ui_toggle("act_carry", _fx2, _y, "Can be carried", _s.carry, "Can be carried|The player picks it up by touching it and pressing fire - it rides on the player's head - and fire again throws it the way the player faces, in an arc. Make rules with WHEN 'Thrown actor hits actor' (knock out an enemy, break a box) and 'Player picks up actor'. A rock, a barrel, a bomb, a key."), "actcarry");
         _y += 34;
+        set_val(_s, "solid", ui_toggle("act_solid", _fx2, _y, "Solid (a wall)", _s.solid, "Solid|A wall, block or locked door: the player (joystick or platform) cannot walk, jump or fall into it - it stops against its side, bumps its head on its bottom and stands on its top. The player stopped against it still touches it, so 'Actor touches actor' rules work (a key opens a door: Hide actor). Hide it and the way is clear. Costs one actor; for many walls use solid tiles in a tile world."), "actsolid");
+        _y += 34;
         set_val(_s, "stand_on", ui_toggle("act_standon", _fx2, _y, "Can be stood on (a platform)", _s.stand_on, "Can be stood on|A moving platform: a platform player (and hoppers, fallers and thrown things) landing on its top stands on it and rides along - jump up through it from below. Make it Patrol left-right or Patrol up-down and set how far it patrols for a lift or a ferry. Its top is the top of its drawn pixels, so draw a flat sprite."), "actstandon");
         _y += 34;
         if (!proj.tiles_on)
         {
-            set_val(_s, "column", ui_toggle("act_column", _fx2, _y, "Reaches the floor (a column)", _s.column, "Reaches the floor|A pillar, piston or tree trunk: the bottom row of its picture goes on down to the bottom of the screen, and its sides are walls a platform player cannot walk through (a step of up to 12 pixels it climbs). Always a BOB. Make it Patrol up-down to rise and sink, and 'Can be stood on' to stand on its top. A column that is stopped (DO 'Stop actor where it is') is drawn into the backdrop and costs nothing; moving ones take blitter time, so keep a few moving at once on an A500. Not in tile worlds or scrolling games."), "actcolumn");
+            set_val(_s, "column", ui_toggle("act_column", _fx2, _y, "Reaches the floor (a column)", _s.column, "Reaches the floor|A pillar, piston or tree trunk: the bottom row of its picture goes on down to the bottom of the screen. The platform player must jump over its side. Always a BOB. Make it Patrol up-down to rise and sink, and 'Can be stood on' to stand on its top. A column that is stopped (DO 'Stop actor where it is') is drawn into the backdrop and costs nothing; moving ones take blitter time, so keep a few moving at once on an A500. For backdrop games with a fixed screen."), "actcolumn");
             _y += 34;
         }
     }
@@ -903,4 +927,33 @@ function actor_bob_cols(_i)
         array_push(_out, proj.pal[pal_nearest(proj, _sc[c], _ncol)]);
     }
     return _out;
+}
+/// An actor's collision box in its sprite's pixels, [x0, y0, x1, y1]: the box round the drawn
+/// pixels of its first picture, less box_side off each side and box_top off the top (as the
+/// disk writer makes A_BX0 .. A_BY1)
+function actor_hitbox(_ac)
+{
+    var _s = proj.sprites[clamp(_ac.sprite, 0, SPR_COUNT - 1)];
+    var _dd = actor_dims(_ac);
+    var _bx0 = 99;
+    var _by0 = 99;
+    var _bx1 = -1;
+    var _by1 = -1;
+    for (var qy = 0; qy < _dd[1]; qy++)
+    {
+        for (var qx = 0; qx < _dd[0]; qx++)
+        {
+            if (spr_get(_s, qx, qy) != 0)
+            {
+                _bx0 = min(_bx0, qx);
+                _bx1 = max(_bx1, qx);
+                _by0 = min(_by0, qy);
+                _by1 = max(_by1, qy);
+            }
+        }
+    }
+    if (_bx1 < 0) { return [0, 0, _dd[0] - 1, _dd[1] - 1]; }
+    var _tsd = min(clamp(_ac.box_side, 0, BOX_TRIM_MAX), max(0, (_bx1 - _bx0 - 1) div 2));
+    var _ttp = min(clamp(_ac.box_top, 0, BOX_TRIM_MAX), max(0, _by1 - _by0 - 1));
+    return [_bx0 + _tsd, _by0 + _ttp, _bx1 - _tsd, _by1];
 }

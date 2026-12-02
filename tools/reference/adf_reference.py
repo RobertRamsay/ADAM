@@ -7,6 +7,7 @@ import os
 HERE=os.path.dirname(os.path.abspath(__file__))
 REPO=os.path.abspath(os.path.join(HERE,'..','..'))
 ENGINE_DIR=os.path.join(REPO,'datafiles','engine')
+KEYS_DEFAULT=[0x4c,0x11,0x4d,0x21,0x4f,0x20,0x4e,0x22,0x40,0x60]   # up (cursor, W), down (cursor, S), left (cursor, A), right (cursor, D), fire (space, left shift)
 ENGINE=open(os.path.join(ENGINE_DIR,'engine.bin'),'rb').read()
 BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 
@@ -154,7 +155,7 @@ def build(proj, aga):
             for side in (right,left):
                 for k in range(16): blob.extend(struct.pack('>L',side[k] if k<n else side[0]))
     align(8)
-    # actor records (H_ACTORS 40, engine.s A_*, 68 bytes each; scr_adf '// actor records')
+    # actor records (H_ACTORS 40, engine.s A_*, 70 bytes each; scr_adf '// actor records')
     off_act=len(blob)
     for i,a in enumerate(actors):
         s=proj['sprites'][a['sprite']]
@@ -163,9 +164,15 @@ def build(proj, aga):
         ys=[y for y in range(bh) for x in range(bw) if pix(s,x,y)]
         bx0,bx1=(min(xs),max(xs)) if xs else (0,bw-1)
         by0,by1=(min(ys),max(ys)) if ys else (0,bh-1)
+        tsd=min(max(0,min(24,a.get('box_side',0))),max(0,(bx1-bx0-1)//2))   # collision box (scr_adf): sides,
+        ttp=min(max(0,min(24,a.get('box_top',0))),max(0,by1-by0-1))          # top, at least 2 pixels left
+        bx0+=tsd; bx1-=tsd; by0+=ttp
         bsize=(bh<<6)|(bw//16+1) if a.get('bob') else 0
-        ts=proj['tiles'].get('size',16) if proj.get('tiles') else 16
-        ww,wh=(proj['tiles']['w']*ts,proj['tiles']['h']*ts) if proj.get('tiles') else (320,256)
+        ww,wh=320,256
+        tiles=proj.get('tiles')
+        if tiles and not tiles.get('fixed'):
+            ts=tiles.get('size',16)
+            ww,wh=tiles['w']*ts,tiles['h']*ts
         smap=(proj.get('scroll') or {}).get('map')
         if smap and not proj.get('tiles'): ww=smap.get('cols',20)*16      # a shoot 'em up map: its play area
         up=a.get('aim',0) if a['role']==9 else int(a['up'])   # A_UP of a shot (role 9) = its aim
@@ -176,7 +183,7 @@ def build(proj, aga):
         if plans[i] and dirs_on(a) and nmain>=12: aflags|=1
         if plans[i] and nmain>12: aflags|=2
         if plans[i] and hd_used(a): aflags|=4
-        blob+=struct.pack('>HLHHHHHHHH',a.get('chan',i),spr2_offs[i],(1 if a.get('carry') else 0)|(2 if a.get('stand_on') else 0)|(4 if a.get('diagonal') and a.get('role') in (2,3) else 0)|(8 if a.get('column') and not proj.get('tiles') else 0)|(16 if a.get('ease') and a.get('role') in (1,2,3) and not a.get('diagonal') else 0)|(min(255,a.get('patrol',0))<<8),aflags,a.get('from',1),a.get('fast',0),
+        blob+=struct.pack('>HLHHHHHHHH',a.get('chan',i),spr2_offs[i],(1 if a.get('carry') else 0)|(2 if a.get('stand_on') or a.get('solid') else 0)|(4 if a.get('diagonal') and a.get('role') in (2,3) else 0)|(8 if a.get('column') and not proj.get('tiles') else 0)|(16 if a.get('ease') and a.get('role') in (1,2,3) and not a.get('diagonal') else 0)|(32 if a.get('solid') and a.get('role') not in (0,6,9) else 0)|(min(255,a.get('patrol',0))<<8),aflags,a.get('from',1),a.get('fast',0),
                           1 if a.get('bob') else 0,ww-bw,wh-bhy,bsize)
         blob+=struct.pack('>L',anim_offs[i])
         # shoot 'em up (version 9): A_PAT, A_ENTER (byte: comes back, byte: edge 0 top 1 right
@@ -189,6 +196,7 @@ def build(proj, aga):
         fire=a.get('fire',-1)
         if not (0<=fire<len(actors)): fire=-1
         blob+=struct.pack('>HhHH',a.get('type',i),fire,max(10,min(500,a.get('frate',60))),max(0,min(4,a.get('fpat',0))))
+        blob+=struct.pack('>H',29+6*max(1,min(15,a.get('jump_strength',5))))
     align(8)
     # rules (H_RULES 44, engine.s R_*): 16 bytes each, R_NAND = how many 8-byte lines follow it
     # (AND DO lines, then IF lines); scr_adf '// rules', adf_do_line / adf_if_lines
@@ -287,7 +295,8 @@ def build(proj, aga):
         S=t.get('size',16); sh={8:3,16:4,32:5,64:6}[S]
         ncol=320//S+2; nrow=256//S+2; tline=ncol*S//8; ring=nrow*S*tline
         wcell=nt>256
-        blob.extend(struct.pack('>HHHH',t['w'],t['h'],nt,(1 if t.get('dig') else 0)|(2 if wcell else 0)))
+        flags=(1 if t.get('dig') else 0)|(2 if wcell else 0)|(8 if t.get('fixed') else 0)
+        blob.extend(struct.pack('>HHHH',t['w'],t['h'],nt,flags))
         tile_fix=len(blob)
         blob.extend(b'\0'*20)                  # T_IMG T_MAP T_WMAP T_BUF T_BUFPL, filled in below
         tools=t.get('tools',[])[:6] if t.get('dig') else []
@@ -371,7 +380,7 @@ def build(proj, aga):
         blob.extend(struct.pack('>HHHH',1|(2 if u.get('bottom') else 0),u['rows'],len(u['fields']),0))
         ufix=len(blob)
         blob.extend(b'\0'*8)
-        for f in u['fields']: blob.extend(ui_ref.field_bytes(f))
+        for f in u['fields']: blob.extend(ui_ref.field_bytes(f, 1 << depth))
         align(8)
         off_font=0
         if u.get('font'):
@@ -520,13 +529,15 @@ def build(proj, aga):
         align(8)
     # logic block (H_LOGIC 116, version 18, engine.s LG_*; scr_adf '// logic'): proj['health'] (0 = none),
     # proj['level_time'] = 10 seconds (0 = no limit) - only when the game has one or the other
+    # version 21: always written, + LG_KEYS = proj['keys'], 10 raw key codes (up, down, left, right,
+    # fire - two keys each, $ff none); default arrows + WASD, space + left shift
     off_logic=0
     lt=(list(proj.get('level_time',[]))+[0]*10)[:10]
-    if proj.get('health',0)>0 or any(lt):
-        align(8)
-        off_logic=len(blob)
-        blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt]))
-        align(8)
+    keys=(list(proj.get('keys',KEYS_DEFAULT))+[255]*10)[:10]
+    align(8)
+    off_logic=len(blob)
+    blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys]))
+    align(8)
     # disk 2 block (H_DISK2 108, engine.s D2_*; scr_adf '// disk 2'): the buffers' offsets are filled in below
     off_d2=0
     if disk2 is not None:                       # D2_ID, raw track buffer, song buffer (fixed below)
@@ -568,7 +579,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',19,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',21,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic)

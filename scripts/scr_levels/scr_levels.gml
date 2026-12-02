@@ -126,7 +126,15 @@ function ws_levels_draw(_x1, _y1, _x2, _y2)
 
     // ---------------- level list ----------------
     ui_panel(_x1, _y1, _x1 + _lw, _y2, "Levels (" + string(_nl) + " / " + string(LEVEL_MAX) + ")");
-    var _on = ui_toggle("lvl_on", _x1 + 16, _y1 + 54, "Levels and hills", proj.levels_on, "Levels|Turn on to make a game of up to 10 levels. Each level has its own hills, made from a seed and shaped by hand. Collecting the goal moves on to the next level.");
+    // a tile world has no hills: its levels play on maps (Tiles page 'Map for')
+    var _onlbl = "Levels and hills";
+    var _onhelp = "Levels|Turn on to make a game of up to 10 levels. Each level has its own hills, made from a seed and shaped by hand. Collecting the goal moves on to the next level.";
+    if (proj.tiles_on)
+    {
+        _onlbl = "Levels";
+        _onhelp = "Levels|Turn on to make a game of up to 10 levels. Each level can have a map of its own (Tiles page, 'Map for'), or play on level 1's. Collecting the goal moves on to the next level.";
+    }
+    var _on = ui_toggle("lvl_on", _x1 + 16, _y1 + 54, _onlbl, proj.levels_on, _onhelp);
     if (_on != proj.levels_on)
     {
         undo_mark("lvlon" + string(current_time));
@@ -139,7 +147,9 @@ function ws_levels_draw(_x1, _y1, _x2, _y2)
     {
         var _ry = _ly + i * 40;
         var _id = "lvl_slot_" + string(i);
-        var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + 34, "Level " + string(i + 1) + "|Click to edit this level's hills.");
+        var _slhelp = "|Click to edit this level's hills.";
+        if (proj.tiles_on) { _slhelp = "|Click to edit this level's settings. Its map is on the Tiles page ('Map for')."; }
+        var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + 34, "Level " + string(i + 1) + _slhelp);
         var _tgt = 0;
         if (_hot) { _tgt = 1; }
         var _a = ui_anim_to(_id, _tgt);

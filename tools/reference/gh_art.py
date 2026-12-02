@@ -151,3 +151,27 @@ def gem(phase=0):
             return 2                                  # the shadowed facet
         return 1
     return rows(f)
+
+def crate():
+    """a wooden crate, 16 x 16 on the bottom rows: dark frame and cross brace, planks lit
+    from the upper left (Gem Hunter's Solid block)"""
+    # the crate's pixel (x, y)
+    def f(x, y):
+        top = 8
+        if y < top:
+            return 0
+        cy = y - top
+        if x == 0 or x == 15 or cy == 0 or cy == 15:
+            return 2                                  # outline
+        if x == 1 or cy == 1:
+            return 3                                  # lit edges
+        if x == 14 or cy == 14:
+            return 2                                  # shadowed edges
+        if abs(x - cy) <= 1 and 2 <= x <= 13:
+            if x - cy == -1:
+                return 3                              # the brace's lit side
+            return 2                                  # the brace, top left to bottom right
+        if cy in (5, 10) and (x + cy) % 2 == 0:
+            return 2                                  # plank joins, dithered
+        return 1
+    return rows(f)

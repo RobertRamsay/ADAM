@@ -48,10 +48,10 @@ function ui_new()
 }
 
 /// A new HUD field of type _type (ui_field_types index): column 1, row 0 of the panel,
-/// colour 1, no shadow (-1), 5 digits. Written to disk as a 32-byte F_* record.
+/// colour 1, numbers use the label colour, no shadow, 5 digits.
 function ui_field_new(_type)
 {
-    return { type : _type, label : "", col : 1, row : 0, colour : 1, shadow : -1, digits : 5, item : 0 };   // item: type 7's item
+    return { type : _type, label : "", col : 1, row : 0, colour : 1, number_colour : -1, shadow : -1, digits : 5, item : 0 };   // item: type 7's item
 }
 
 /// The custom HUD of a loaded project, made safe
@@ -96,6 +96,8 @@ function ui_from_loaded(_raw)
             _fd.row = clamp(floor(_fd.row), 0, UI_ROWS_MAX - 1);
             if (!is_numeric(_fd.colour)) { _fd.colour = 1; }
             _fd.colour = clamp(floor(_fd.colour), 0, PAL_MAX - 1);
+            if (!is_numeric(_fd.number_colour)) { _fd.number_colour = -1; }
+            _fd.number_colour = clamp(floor(_fd.number_colour), -1, PAL_MAX - 1);
             if (!is_numeric(_fd.shadow)) { _fd.shadow = -1; }
             _fd.shadow = clamp(floor(_fd.shadow), -1, PAL_MAX - 1);
             if (!is_numeric(_fd.digits)) { _fd.digits = 5; }
@@ -280,41 +282,47 @@ function ui_default_fields()
     return _f;
 }
 
-/// The text a field shows, with sample values (as the Amiga draws it)
-function ui_field_text(_f)
+/// Sample text before the number, and the number itself (as the Amiga draws them)
+function ui_field_parts(_f)
 {
     var _lab = _f.label;
     switch (_f.type)
     {
-        case 0: return _lab;
-        case 1: return _lab + string_replace_all(string_format(1230 mod power(10, _f.digits), _f.digits, 0), " ", "0");
-        case 2: return _lab + string_replace_all(string_format(3, _f.digits, 0), " ", "0");
+        case 0: return [_lab, ""];
+        case 1: return [_lab, string_replace_all(string_format(1230 mod power(10, _f.digits), _f.digits, 0), " ", "0")];
+        case 2: return [_lab, string_replace_all(string_format(3, _f.digits, 0), " ", "0")];
         case 3:
-            if (!proj.goal_on) { return ""; }       // (the Amiga leaves it out too)
+            if (!proj.goal_on) { return ["", ""]; }
             if (_lab == "") { _lab = string_upper(proj.goal_label) + " "; }
-            return _lab + "05/" + string_replace_all(string_format(proj.goal mod 100, 2, 0), " ", "0");
+            return [_lab, "05/" + string_replace_all(string_format(proj.goal mod 100, 2, 0), " ", "0")];
         case 4:
-            if (!(proj.tiles_on && proj.tile_dig)) { return ""; }
+            if (!(proj.tiles_on && proj.tile_dig)) { return ["", ""]; }
             var _tn = "DIRT";
             if (array_length(proj.tiles) > 1) { _tn = string_copy(proj.tiles[1].name + "    ", 1, 4); }
-            return _lab + _tn + " 03";
-        case 5: return _lab + string_replace_all(string_format(1, _f.digits, 0), " ", "0");
+            return [_lab + _tn + " ", "03"];
+        case 5: return [_lab, string_replace_all(string_format(1, _f.digits, 0), " ", "0")];
         case 6:
-            if (!(proj.tiles_on && proj.tile_dig) || array_length(proj.tools) == 0) { return ""; }
-            return _lab + string_copy(proj.tools[0].name + "        ", 1, 8);
+            if (!(proj.tiles_on && proj.tile_dig) || array_length(proj.tools) == 0) { return ["", ""]; }
+            return [_lab + string_copy(proj.tools[0].name + "        ", 1, 8), ""];
         case 7:
-            if (_f.item >= array_length(proj.items)) { return ""; }     // (the Amiga leaves it out too)
+            if (_f.item >= array_length(proj.items)) { return ["", ""]; }
             if (_lab == "") { _lab = proj.items[_f.item].name + " "; }
-            return _lab + string_replace_all(string_format(min(proj.items[_f.item].max, 2) mod power(10, _f.digits), _f.digits, 0), " ", "0");
+            return [_lab, string_replace_all(string_format(min(proj.items[_f.item].max, 2) mod power(10, _f.digits), _f.digits, 0), " ", "0")];
         case 8:
-            if (proj.health <= 0) { return ""; }    // (the Amiga leaves it out too)
-            return _lab + string_replace_all(string_format(proj.health mod power(10, _f.digits), _f.digits, 0), " ", "0");
+            if (proj.health <= 0) { return ["", ""]; }
+            return [_lab, string_replace_all(string_format(proj.health mod power(10, _f.digits), _f.digits, 0), " ", "0")];
         case 9:
-            if (proj.level_time[0] <= 0) { return ""; }     // only on a level with a time limit
-            return _lab + string_replace_all(string_format(proj.level_time[0] mod power(10, _f.digits), _f.digits, 0), " ", "0");
-        case 10: return _lab + string_replace_all(string_format(0, _f.digits, 0), " ", "0");
+            if (proj.level_time[0] <= 0) { return ["", ""]; }     // only on a level with a time limit
+            return [_lab, string_replace_all(string_format(proj.level_time[0] mod power(10, _f.digits), _f.digits, 0), " ", "0")];
+        case 10: return [_lab, string_repeat("0", _f.digits)];
     }
-    return _lab;
+    return [_lab, ""];
+}
+
+function ui_field_text(_f)
+{
+    var _parts = ui_field_parts(_f);
+    return _parts[0] + _parts[1];
 }
 
 /// Draws text into a 320 x 256 index buffer the way engine.s draw_char does:
@@ -373,7 +381,11 @@ function ui_preview_surface()
             {
                 var _fd = _u.fields[f];
                 if (_fd.row >= _u.rows) { continue; }
-                ui_text_into(ui_prev_buf, _font, ui_field_text(_fd), _fd.col, _r0 + _fd.row, _fd.colour, _fd.shadow);
+                var _parts = ui_field_parts(_fd);
+                var _number_colour = _fd.colour;
+                if (_fd.number_colour >= 0) { _number_colour = _fd.number_colour; }
+                ui_text_into(ui_prev_buf, _font, _parts[0], _fd.col, _r0 + _fd.row, _fd.colour, _fd.shadow);
+                ui_text_into(ui_prev_buf, _font, _parts[1], _fd.col + string_length(_parts[0]), _r0 + _fd.row, _number_colour, _fd.shadow);
             }
         }
         buffer_set_surface(ui_prev_buf, ui_prev_surf, 0);
@@ -685,9 +697,21 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     set_val(_sf, "col", ui_stepper("ui_fcol", _gx, _gy + 18, _gh, _sf.col, 0, 39, "Column|Where the field starts across the screen, in 8-pixel steps (or drag it on the preview)."), "uifcol");
     set_val(_sf, "row", ui_stepper("ui_frow", _gx + _gh + 10, _gy + 18, _gh, _sf.row, 0, _u.rows - 1, "Row|Which text row of the panel."), "uifrow");
     _gy += 58;
-    ui_heading(_gx, _gy, "Colour");
-    set_val(_sf, "colour", ui_colour_drop("ui_fcolour", _gx, _gy + 18, _gw, 30, clamp(_sf.colour, 0, pal_count() - 1), "Colour|The letters' colour (a backdrop colour)."), "uifcolour");
+    ui_heading(_gx, _gy, "Label colour");
+    set_val(_sf, "colour", ui_colour_drop("ui_fcolour", _gx, _gy + 18, _gw, 30, clamp(_sf.colour, 0, pal_count() - 1), "Label colour|The label's colour. Numbers use it too unless they have their own colour."), "uifcolour");
     _gy += 58;
+    if (_sf.type != 0 && _sf.type != 6)
+    {
+        var _separate = ui_toggle("ui_fnumon", _gx, _gy, "Separate number colour", _sf.number_colour >= 0, "Number colour|Give the numbers their own backdrop colour. Switch off to use the label colour.");
+        if (_separate && _sf.number_colour < 0) { set_val(_sf, "number_colour", _sf.colour, "uifnumon"); }
+        if (!_separate && _sf.number_colour >= 0) { set_val(_sf, "number_colour", -1, "uifnumon"); }
+        _gy += 32;
+        if (_separate)
+        {
+            set_val(_sf, "number_colour", ui_colour_drop("ui_fnumcol", _gx, _gy, _gw, 30, clamp(_sf.number_colour, 0, pal_count() - 1), "Number colour|The backdrop palette colour used for the number."), "uifnumcol");
+            _gy += 40;
+        }
+    }
     var _shon = ui_toggle("ui_fshadow", _gx, _gy, "Shadow", _sf.shadow >= 0, "Shadow|A shadow one pixel down and to the right, in its own colour - it makes text stand out on a busy panel.");
     if (_shon != (_sf.shadow >= 0))
     {

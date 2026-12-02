@@ -145,6 +145,7 @@ function actor_new(_name)
         sprite : 0,
         role : 5,
         speed : 2,
+        jump_strength : 5,      // platform player's jump, on a scale from 1 to 15
         x : 152,
         y : 116,
         visible : true,
@@ -165,6 +166,9 @@ function actor_new(_name)
         diagonal : false,       // a patrol (roles 2 / 3): moves at 45 degrees along one line, start_left / start_up pick which way
         column : false,         // reaches the floor: a BOB whose last row goes on down to the bottom; its sides are walls
         ease : false,           // a patrol (roles 1-3, not diagonal): slows down at its ends, fastest in the middle
+        solid : false,          // a wall: the player cannot walk, jump or fall into it (always stood on too)
+        box_side : 0,           // collision box: pixels off the left and the right of its drawn pixels (arms, hair)
+        box_top : 0,            // collision box: pixels off the top (the feet always count)
         aim : 0,                // a shot (role 9): 0 the way the shooter moves, 1 up, 2 down, 3 left, 4 right, 5 at the player, 6 homing missile
         pattern : 0,            // a flyer (role 10): 0 straight, 1 wave, 2 zigzag, 3 homing, 4 with the scenery, 5 comes in and stays (boss)
         enter : 1,              // a flyer's edge: 0 top, 1 right, 2 bottom, 3 left
@@ -179,6 +183,7 @@ function actor_new(_name)
 
 #macro COPIES_MAX 16            // copies of one actor on the disk
 #macro PATROL_MAX 255           // a patrol's distance: up to 255 steps of 8 pixels (A_CARRY byte 0)
+#macro BOX_TRIM_MAX 24          // collision box: pixels taken off each side / the top (actor box_side / box_top)
 #macro SPAWN_MAX 128            // spawners on a shoot 'em up map
 #macro STAMP_MAX 64             // saved stamps (metatiles) on the Tiles page
 #macro SHMUP_COLS_MIN 12        // a shoot 'em up map's play area: 12 to 20 tiles of 16 across, an even
@@ -619,6 +624,14 @@ function actor_preview_sprite(_ac)
 
 #macro RULE_DOS_MAX 5           // DO lines on one rule card: the DO and up to 4 AND DO lines
 #macro HEALTH_MAX 99            // health a life can start with (proj.health)
+#macro KEYS_COUNT 10            // keyboard keys in a game: up, down, left, right, fire - two each (proj.keys, LG_KEYS)
+
+/// The keys a new game starts with, as Amiga raw key codes (255 = none): cursor keys + WASD,
+/// space + left shift. (adf_reference.KEYS_DEFAULT)
+function keys_default()
+{
+    return [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x40, 0x60];
+}
 #macro TIME_LIMIT_MAX 999       // seconds a level's time limit can be (proj.level_time)
 #macro IF_POS_MARGIN_MAX 64     // an IF position line's margin, in pixels
 #macro IF_COUNT_MAX 9999        // an IF counter line's number (the counter stops at 9999)
@@ -872,6 +885,7 @@ function project_new()
         items : [],                              // inventory items (Logic page, Items tab): item_new
         recipes : [],                            // item + item makes an item: recipe_new
         disk2_music : false,                     // the songs levels start with, and the levels' own maps, go on disk 2 (Build page)
+        keys : keys_default(),                   // keyboard: Amiga raw key codes for up, down, left, right, fire (two each, 255 = none; Build page, LG_KEYS)
         steady25 : false,                        // every frame takes two screen frames: an even 25 a second for a busy game (Build page; H_FLAGS bit 3)
         tiles_on : false,                        // play on the tile map (Tiles page) instead of the backdrop
         tile_size : 16,                          // 8, 16, 32 or 64 pixels: every tile in the game
@@ -881,6 +895,7 @@ function project_new()
         map : map_starter(64, 32),               // map_w x map_h tile numbers (level 1's, and every level without its own)
         level_maps : level_maps_new(),           // [l] = level l + 1's own map (map_w x map_h), [] = level 1's; [0] is always []
         tile_dig : true,                         // the player digs (fire + direction) and places (fire)
+        tile_fixed : false,                      // keep the tile map camera at the top-left
         tools : [],                              // space bar menu tools (Tools tab), [] = none
         scroll_dir : 0,                          // the backdrop scrolls: 0 no, the ship flies 1 up, 2 right, 3 down, 4 left (Levels page)
         scroll_speed : 4,                        // quarter pixels per frame, 1..16
@@ -1056,6 +1071,8 @@ function project_from_loaded(_raw)
                 if (is_numeric(_lact.stand_on)) { _so = (_lact.stand_on != 0); }
                 _lact.stand_on = _so;
             }
+            if (!is_numeric(_lact.jump_strength)) { _lact.jump_strength = 5; }
+            _lact.jump_strength = clamp(floor(_lact.jump_strength), 1, 15);
             if (!is_numeric(_lact.patrol)) { _lact.patrol = 0; }
             _lact.patrol = clamp(floor(_lact.patrol), 0, PATROL_MAX);
             if (!is_bool(_lact.diagonal))
@@ -1076,6 +1093,16 @@ function project_from_loaded(_raw)
                 if (is_numeric(_lact.ease)) { _ez = (_lact.ease != 0); }
                 _lact.ease = _ez;
             }
+            if (!is_bool(_lact.solid))
+            {
+                var _sd = false;
+                if (is_numeric(_lact.solid)) { _sd = (_lact.solid != 0); }
+                _lact.solid = _sd;
+            }
+            if (!is_numeric(_lact.box_side)) { _lact.box_side = 0; }
+            _lact.box_side = clamp(round(_lact.box_side), 0, BOX_TRIM_MAX);
+            if (!is_numeric(_lact.box_top)) { _lact.box_top = 0; }
+            _lact.box_top = clamp(round(_lact.box_top), 0, BOX_TRIM_MAX);
             array_push(_acts, _lact);
         }
     }
@@ -1240,6 +1267,20 @@ function project_from_loaded(_raw)
     _p.level_pal = _lpv;
     _p.disk2_music = (_raw[$ "disk2_music"] == true);
     _p.steady25 = (_raw[$ "steady25"] == true);
+    // keyboard keys (version 21; older files get the defaults)
+    _p.keys = keys_default();
+    var _kr = _raw[$ "keys"];
+    if (is_array(_kr))
+    {
+        for (var _ki = 0; _ki < KEYS_COUNT; _ki++)
+        {
+            if (_ki < array_length(_kr) && is_numeric(_kr[_ki]))
+            {
+                _p.keys[_ki] = clamp(floor(_kr[_ki]), 0, 255);
+                if (_p.keys[_ki] > 127) { _p.keys[_ki] = 255; }
+            }
+        }
+    }
     // health and time limits (version 18; older files have neither)
     var _hr = _raw[$ "health"];
     _p.health = 0;
@@ -1852,7 +1893,7 @@ function undo_keys(_ws)
         case WS_SOUND:    return ["sfx", "sound_groups"];
         case WS_MUSIC:    return ["songs", "level_song"];
         case WS_ANIMATE:  return ["actors"];
-        case WS_TILES:    return ["tiles_on", "tile_size", "tiles", "map_w", "map_h", "map", "level_maps", "tile_dig", "tools", "actors", "shmup_map", "spawners", "stamps", "scroll_dir"];
+        case WS_TILES:    return ["tiles_on", "tile_size", "tiles", "map_w", "map_h", "map", "level_maps", "tile_dig", "tile_fixed", "tools", "actors", "shmup_map", "spawners", "stamps", "scroll_dir"];
         case WS_UI:       return ["ui", "loadscr"];
     }
     return [];

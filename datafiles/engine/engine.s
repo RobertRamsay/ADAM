@@ -121,7 +121,8 @@ HDR_SIZE    equ 120
 ; logic block (version 18): what a life starts with and each level's time limit
 LG_HEALTH   equ 0          ; health a life starts with, 0 = no health (DO 33 / 34)
 LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit (WHEN 22)
-LG_SIZE     equ 22
+LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
+LG_SIZE     equ 32
 
 ; a BOB frame (version 14): this header, then the mask and the planes (A_BSIZE's size);
 ; bob_draw only blits the part where something is drawn
@@ -249,7 +250,8 @@ F_COLOUR    equ 6
 F_SHADOW    equ 8          ; shadow colour (down and right one pixel), -1 = none
 F_DIGITS    equ 10         ; digits of the number
 F_LABEL     equ 12         ; 20 bytes: label before the value, or the text (0 ends it)
-F_SIZE      equ 32
+F_NUMCOLOUR equ 32         ; number colour, -1 uses F_COLOUR
+F_SIZE      equ 34
 
 ; tile world (version 6): a map of 16 x 16 tiles that scrolls both ways
 ; behind the actors, with a HUD strip at the top of the screen
@@ -259,6 +261,7 @@ T_NT        equ 4          ; tile types 1..512 (tile 0 is empty air: colour 0, t
 T_FLAGS     equ 6          ; bit 0 = the player digs (fire + direction) and places tiles (fire);
                            ; bit 2 = a map per level: T_MAP -> 10 longs, level n's map (0 = level 1's) (v16);
                            ; bit 1 = map cells are words (more than 256 tile types), else bytes
+                           ; bit 3 = fixed screen: play within the top-left 320 x 256 pixels
 T_IMG       equ 8          ; long offset: tile pictures, NT x depth planes x S lines x S/8 bytes
 T_MAP       equ 12         ; long offset: the map as designed, W x H cells
 T_WMAP      equ 16         ; long offset: the map as played (memory cleared at load, after the data)
@@ -339,6 +342,7 @@ A_CARRY     equ 32         ; bit 0 = the player can pick it up (fire) and throw 
                            ; bit 2 = a patrol (role 2 / 3) goes diagonally (CARRY_DIAG, move_actors .diag);
                            ; bit 3 = a column: its last row goes on to the floor, its sides are walls (CARRY_COL);
                            ; bit 4 = a patrol slows down at its ends and is fastest in the middle (CARRY_EASE);
+                           ; bit 5 = solid: a wall to the player (CARRY_SOLID, solid_walls; bit 1 is set too);
                            ; byte 0 = a patrol's distance / 8 from where it starts (pat_lim), 0 = edge to edge
 A_AMODE     equ 34         ; animation flags: bit 0 = 8 directions (table has 12 entries),
                            ; bit 1 = Fire animations for the player (table has 21 entries),
@@ -362,10 +366,12 @@ A_FIRE      equ 62         ; the shot it fires by itself, -1 = none
 A_FRATE     equ 64         ; frames between its volleys
 A_FPAT      equ 66         ; its volley: 0 the shot's own aim, 1 at the player, 2 three at the
                            ; player, 3 a ring of 8, 4 three fanned the shot's own way
-ACT_SIZE    equ 68
+A_JUMP      equ 68         ; platform player launch speed, in 1/16 pixels per frame
+ACT_SIZE    equ 70
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
 CARRY_EASE  equ 4          ; bit in A_CARRY + 1: a patrol eases in and out at its ends (ease_step)
+CARRY_SOLID equ 5          ; bit in A_CARRY + 1: a wall the player stops against (solid_walls)
 
 ; animation table (data block version 8; version 5 introduced animations): 4 entries - 0 Idle (standing still),
 ; 1 Walk (moving), 2 Jump (in the air going up), 3 Fall (in the air coming
@@ -419,8 +425,6 @@ SFX_PERIOD  equ 322        ; ~11015 Hz on PAL
 SCORE_MAX   equ 99999
 GRAVITY     equ 4          ; 1/16 pixel per frame per frame
 MAX_FALL    equ 96
-PLAT_GRAB   equ 12         ; a faller this far below a platform's top still lands on it
-JUMP_V      equ 59         ; platform player jump speed (1/16 px)
 HOP_SQUAT   equ 14         ; frames a hopper crouches before it jumps
 HOP_JUMP    equ 52         ; hopper jump speed (+8 per speed step)
 HOP_GRAVITY equ 2
@@ -579,6 +583,9 @@ v_tring     rs.w 1         ; its ring size in bytes (one copy)
 v_tcell     rs.w 1         ; 1 when map cells are words
 v_tw        rs.w 1
 v_th        rs.w 1
+v_tplayw    rs.w 1         ; playable tile counts (rendering and map storage keep v_tw/v_th)
+v_tplayh    rs.w 1
+v_tfixed    rs.w 1
 v_camx      rs.w 1         ; camera: map pixel at the top left of the screen
 v_camy      rs.w 1
 v_tx0       rs.w 1         ; tiles drawn in the scrolling picture: NCOL x NROW from here
@@ -594,6 +601,7 @@ v_digt      rs.w 1         ; frames spent digging v_digc
 v_digc      rs.l 1         ; map cell being dug, -1 = none
 v_inv       rs.w 512       ; tiles the player carries
 v_key       rs.w 1         ; key pressed this frame: $100 + raw key code, 0 = none
+v_kslots    rs.w 1         ; bit i = the key LG_KEYS[i] is down (read_key / key_note)
 v_tool      rs.w 1         ; tool in use (T_NTOOL > 0)
 v_menu      rs.w 1         ; 1 while the tool menu is open (the game waits)
 v_msel      rs.w 1         ; tool picked in the menu
@@ -650,6 +658,8 @@ v_vismask   rs.l 1         ; move_actors: bit per actor shown when it started (s
 v_platall   rs.l 1         ; bit per actor that can be stood on (A_CARRY bit 1)
 v_platm     rs.l 1         ;   ... of those, the ones shown this frame (plat_save)
 v_colall    rs.l 1         ; bit per column actor (A_CARRY CARRY_COL; col_walls)
+v_solall    rs.l 1         ; bit per solid actor (A_CARRY CARRY_SOLID; solid_walls)
+v_swb       rs.w 4         ; solid_walls: the wall being tested - left, right, top, bottom
 v_colbot    rs.w 1         ; the line columns stand on: 256, or the top of a HUD in the bottom half
 v_bext      rs.w 1         ; bob_blit: rows of column under the frame
 v_bnh       rs.w 1         ;           rows of the frame drawn
@@ -944,6 +954,18 @@ init_display:
             move.w  T_SIZE(a0),v_tsz(a5)
             move.w  T_SHIFT(a0),d2
             move.w  d2,v_tsh(a5)
+            move.w  T_W(a0),v_tplayw(a5)
+            move.w  T_H(a0),v_tplayh(a5)
+            btst    #3,T_FLAGS+1(a0)
+            beq.s   .tfollow
+            move.w  #1,v_tfixed(a5)
+            move.w  #320,d1
+            lsr.w   d2,d1
+            move.w  d1,v_tplayw(a5)
+            move.w  #256,d1
+            lsr.w   d2,d1
+            move.w  d1,v_tplayh(a5)
+.tfollow
             move.w  T_LINE(a0),v_tline(a5)
             move.w  T_NCOL(a0),v_tncol(a5)
             move.w  T_NROW(a0),v_tnrow(a5)
@@ -1358,6 +1380,7 @@ init_actors:
             move.l  #0,v_platall(a5)
             move.l  #0,v_platm(a5)
             move.l  #0,v_colall(a5)
+            move.l  #0,v_solall(a5)
 .a          move.w  d7,d5
             lsl.w   #ACTV_SHIFT,d5
             btst    #1,A_CARRY+1(a2)        ; it can be stood on
@@ -1370,7 +1393,12 @@ init_actors:
             move.l  v_colall(a5),d0
             bset    d7,d0
             move.l  d0,v_colall(a5)
-.ncl        move.w  #0,v_onp(a5,d5.w)
+.ncl        btst    #CARRY_SOLID,A_CARRY+1(a2) ; solid: a wall to the player
+            beq.s   .nsl
+            move.l  v_solall(a5),d0
+            bset    d7,d0
+            move.l  d0,v_solall(a5)
+.nsl        move.w  #0,v_onp(a5,d5.w)
             move.w  #0,v_stamp(a5,d5.w)     ; not in the background (restore_backdrop wiped it)
             move.w  #0,v_hold(a5,d5.w)      ; not stuck to anything (DO 36)
             move.w  #0,v_still(a5,d5.w)     ; not stopped (DO 41)
@@ -1580,6 +1608,7 @@ frame:
             move.w  #0,v_hitn(a5)
             bsr     read_joy
             bsr     read_key
+            bsr     key_joy                 ; the keys count as the stick and button
             btst    #2,H_FLAGS+1(a4)        ; God mode: F8 ends the level
             beq.s   .nof8
             cmp.w   #$157,v_key(a5)
@@ -1621,26 +1650,99 @@ frame:
 
 ; keyboard: CIA-A serial port, read each frame (no interrupt). v_key = $100 + the
 ; raw code of a key pressed this frame ($140 = space), 0 = none
+; Up to 4 codes a frame (the keyboard queues the rest). Every code also goes to key_note,
+; which keeps v_kslots (which of the 10 LG_KEYS keys are down) for key_joy / fire_down.
 read_key:   move.w  #0,v_key(a5)
             btst    #3,$bfed01              ; SP: a key code came in (reading clears it)
             beq.s   .r
-            movem.l d0-d2,-(sp)
-            moveq   #0,d0
+            movem.l d0-d3,-(sp)
+            moveq   #3,d3
+.nx         moveq   #0,d0                   ; (reading the ICR above cleared SP: the code is waiting)
             move.b  $bfec01,d0
             bset    #6,$bfee01              ; handshake: hold KDAT low a moment
             not.b   d0
             ror.b   #1,d0                   ; bit 7 set = let go
-            bmi.s   .hs
-            or.w    #$100,d0
-            move.w  d0,v_key(a5)
-.hs         moveq   #3,d1                   ; 3 raster lines (the keyboard wants 85 us)
+            moveq   #3,d1                   ; 3 raster lines (the keyboard wants 85 us)
 .w1         move.b  $06(a6),d2
 .w2         cmp.b   $06(a6),d2
             beq.s   .w2
             dbf     d1,.w1
             bclr    #6,$bfee01
-            movem.l (sp)+,d0-d2
+            bsr     key_note
+            tst.b   d0
+            bmi.s   .nk
+            move.w  d0,v_key(a5)
+            or.w    #$100,v_key(a5)
+.nk         btst    #3,$bfed01              ; another one already queued?
+            beq.s   .done
+            dbf     d3,.nx
+.done       movem.l (sp)+,d0-d3
 .r          rts
+
+; one key code in d0 (bit 7 = let go): sets / clears its bits in v_kslots. Space also
+; opens the menu in a game that has one, so there it is not a fire key.
+key_note:   movem.l d0-d5/a0,-(sp)
+            move.l  v_logic(a5),d1
+            beq     .out
+            move.l  d1,a0
+            lea     LG_KEYS(a0),a0
+            moveq   #0,d4
+            tst.b   d0
+            bpl.s   .mk
+            moveq   #1,d4                   ; let go
+.mk         and.b   #$7f,d0
+            move.w  v_kslots(a5),d5
+            moveq   #0,d1
+.sl         cmp.b   0(a0,d1.w),d0
+            bne.s   .ns
+            tst.w   d4
+            bne.s   .rel
+            cmp.b   #$40,d0
+            bne.s   .set
+            cmp.w   #8,d1
+            blt.s   .set
+            bsr     menu_any
+            bne.s   .ns
+.set        bset    d1,d5
+            bra.s   .ns
+.rel        bclr    d1,d5
+.ns         addq.w  #1,d1
+            cmp.w   #10,d1
+            blt.s   .sl
+            move.w  d5,v_kslots(a5)
+.out        movem.l (sp)+,d0-d5/a0
+            rts
+
+; the keys down -> v_joy bits (0 up, 1 down, 2 left, 3 right, 4 fire): called after read_key
+key_joy:    movem.l d0-d3,-(sp)
+            move.w  v_kslots(a5),d0
+            beq.s   .r
+            moveq   #0,d1
+            moveq   #0,d2
+.l          move.w  d0,d3
+            and.w   #3,d3
+            beq.s   .n
+            bset    d2,d1
+.n          lsr.w   #2,d0
+            addq.w  #1,d2
+            cmp.w   #5,d2
+            blt.s   .l
+            or.w    d1,v_joy(a5)
+.r          movem.l (sp)+,d0-d3
+            rts
+
+; d0.w <> 0 (Z clear) when the fire button or a fire key is down
+fire_down:  moveq   #0,d0
+            btst    #7,$bfe001
+            bne.s   .k
+            moveq   #1,d0
+.k          move.w  v_kslots(a5),-(sp)
+            and.w   #$300,(sp)
+            beq.s   .nk
+            moveq   #1,d0
+.nk         addq.l  #2,sp
+            tst.w   d0
+            rts
 
 ; the space bar menu (a tile world with tools, or a game with items): space opens it in
 ; the HUD row, left / right choose, fire or space take it - a tool, an item to use (WHEN 18)
@@ -2319,7 +2421,9 @@ move_actors:
             moveq   #1,d3
 .jk         and.w   d3,d0
             beq.s   .pphys
-            move.w  #-JUMP_V,v_vy(a5,d5.w)
+            move.w  A_JUMP(a2),d0
+            neg.w   d0
+            move.w  d0,v_vy(a5,d5.w)
             bsr     jumped
 .pphys      bsr     col_walls               ; not into the side of a column
             bsr     physics
@@ -2464,7 +2568,14 @@ move_actors:
             move.w  #0,v_thr(a5,d5.w)
             bra     .adv
 
-.next       tst.w   v_tmode(a5)             ; tile world: walls stop it (gravity roles did it in physics)
+.next       tst.l   v_solall(a5)            ; the player against a solid actor
+            beq.s   .nsol
+            move.w  A_ROLE(a2),d0
+            beq.s   .sol
+            cmp.w   #6,d0
+            bne.s   .nsol
+.sol        bsr     solid_walls
+.nsol       tst.w   v_tmode(a5)             ; tile world: walls stop it (gravity roles did it in physics)
             beq.s   .adv
             cmp.w   #6,A_ROLE(a2)
             bge.s   .adv
@@ -4285,6 +4396,8 @@ tiles_off:  tst.w   v_tmode(a5)
 ; camera on the player, kept inside the map
 cam_follow: tst.w   v_tmode(a5)
             beq     .r
+            tst.w   v_tfixed(a5)
+            bne     .r                      ; camera stays at its initial (0, 0)
             movem.l d0-d4,-(sp)
             move.w  v_tsh(a5),d4
             moveq   #0,d0
@@ -4592,10 +4705,10 @@ solid_px:   movem.l d0-d3/a0,-(sp)
             bmi.s   .yes
             move.w  v_tsh(a5),d2
             asr.w   d2,d0
-            cmp.w   v_tw(a5),d0
+            cmp.w   v_tplayw(a5),d0
             bge.s   .yes
             asr.w   d2,d1
-            cmp.w   v_th(a5),d1
+            cmp.w   v_tplayh(a5),d1
             bge.s   .yes
             bsr     map_get
             lsl.w   #3,d3
@@ -4646,8 +4759,7 @@ box_solid:  movem.l d0-d4,-(sp)
             movem.l (sp)+,d0-d4
             rts
 
-; actor d5 / a2 moved sideways into a wall: back where it was (turning
-; round); a platform player steps up onto a block one tile high
+; actor d5 / a2 moved sideways into a wall: back where it was (turning round)
 tile_hres:  movem.l d0-d1,-(sp)
             move.w  v_ax(a5,d5.w),d0
             cmp.w   v_ox(a5,d5.w),d0
@@ -4655,18 +4767,7 @@ tile_hres:  movem.l d0-d1,-(sp)
             move.w  v_ay(a5,d5.w),d1
             bsr     box_solid
             beq.s   .r
-            cmp.w   #6,A_ROLE(a2)
-            bne.s   .back
-            tst.w   v_gnd(a5,d5.w)
-            beq.s   .back
-            cmp.w   #16,v_tsz(a5)           ; tiles up to 16 high: steps up one
-            bgt.s   .back
-            sub.w   v_tsz(a5),d1
-            bsr     box_solid
-            bne.s   .back
-            move.w  d1,v_ay(a5,d5.w)        ; step up
-            bra.s   .r
-.back       move.w  v_ox(a5,d5.w),d0        ; stuck in a wall already: let it move
+            move.w  v_ox(a5,d5.w),d0        ; stuck in a wall already: let it move
             move.w  v_ay(a5,d5.w),d1
             bsr     box_solid
             bne.s   .r
@@ -4947,10 +5048,10 @@ px_cell:    tst.w   d0
             bmi.s   .off
             move.w  v_tsh(a5),d2
             asr.w   d2,d0
-            cmp.w   v_tw(a5),d0
+            cmp.w   v_tplayw(a5),d0
             bge.s   .off
             asr.w   d2,d1
-            cmp.w   v_th(a5),d1
+            cmp.w   v_tplayh(a5),d1
             bge.s   .off
             bsr     map_get
             move.w  #1,-(sp)                ; Z clear
@@ -5687,8 +5788,8 @@ col_unstamp:
             rts
 
 ; a platform player (d5, record a2) that walked or jumped across into the side of a shown
-; column, below its top by more than PLAT_GRAB, goes back to where it was: a wall. (Within
-; PLAT_GRAB of the top plat_stand steps it up; already in front of one, it walks on.)
+; column below its top goes back to where it was. An actor already overlapping
+; the column can still move out of it.
 col_walls:  move.l  v_colall(a5),d0
             beq     .r0
             move.w  v_ax(a5,d5.w),d1
@@ -5716,9 +5817,8 @@ col_walls:  move.l  v_colall(a5),d0
             move.l  0(a0,d7.w),a0           ; a0 = the column's record
             move.w  v_ay(a5,d4.w),d7
             add.w   A_BY0(a0),d7
-            add.w   #PLAT_GRAB,d7
-            cmp.w   d7,d3                   ; its feet near enough the top: not a wall
-            ble.s   .lp
+            cmp.w   d7,d3                   ; its last drawn row is above the top
+            blt.s   .lp
             move.w  v_ax(a5,d4.w),d7
             add.w   A_BX0(a0),d7            ; d7 = the column's left
             move.w  v_ax(a5,d5.w),d1
@@ -5742,6 +5842,124 @@ col_walls:  move.l  v_colall(a5),d0
 .wall       move.w  v_ox(a5,d5.w),v_ax(a5,d5.w)
 .out        movem.l (sp)+,d0-d7/a0
 .r0         rts
+
+; a player (role 0) or platform player (role 6) - d5 / d7, record a2 - that moved into a
+; shown solid actor (A_CARRY CARRY_SOLID, v_solall) is put against its side, under its
+; bottom (a jump stops) or on its top. The wall is the solid's box less a pixel all
+; round, so the player stopped against it still touches it (WHEN touches rules fire).
+; An actor already in it can move out. Keeps all registers. Called by move_actors.
+solid_walls:
+            movem.l d0-d6/a0,-(sp)
+            move.l  v_solall(a5),d0
+            moveq   #-1,d6
+.lp         tst.l   d0
+            beq     .out
+            addq.w  #1,d6
+            lsr.l   #1,d0
+            bcc.s   .lp
+            cmp.w   d6,d7
+            beq.s   .lp
+            move.w  d6,d4
+            lsl.w   #ACTV_SHIFT,d4
+            tst.w   v_vis(a5,d4.w)
+            beq.s   .lp
+            lea     v_arec(a5),a0
+            move.w  d6,d1
+            add.w   d1,d1
+            add.w   d1,d1
+            move.l  0(a0,d1.w),a0           ; a0 = the solid's record
+            move.w  v_ax(a5,d4.w),d1
+            move.w  d1,d2
+            add.w   A_BX0(a0),d1
+            addq.w  #1,d1
+            move.w  d1,v_swb(a5)            ; the wall's left
+            add.w   A_BX1(a0),d2
+            subq.w  #1,d2
+            move.w  d2,v_swb+2(a5)          ; right
+            move.w  v_ay(a5,d4.w),d1
+            move.w  d1,d2
+            add.w   A_BY0(a0),d1
+            addq.w  #1,d1
+            move.w  d1,v_swb+4(a5)          ; top
+            add.w   A_BY1(a0),d2
+            subq.w  #1,d2
+            move.w  d2,v_swb+6(a5)          ; bottom
+            move.w  v_ax(a5,d5.w),d1
+            move.w  v_ay(a5,d5.w),d2
+            bsr     sw_in
+            beq.s   .lp                     ; not in it
+            move.w  v_ox(a5,d5.w),d1
+            move.w  v_oy(a5,d5.w),d2
+            bsr     sw_in
+            bne     .lp                     ; in it already: it can move out
+            move.w  v_ay(a5,d5.w),d2        ; clear of it before moving across?
+            bsr     sw_in
+            beq.s   .side
+            move.w  v_ax(a5,d5.w),d1        ; clear of it before moving up or down?
+            move.w  v_oy(a5,d5.w),d2
+            bsr     sw_in
+            beq.s   .tb
+            move.w  v_ox(a5,d5.w),v_ax(a5,d5.w)  ; a corner: back where it was
+            move.w  v_oy(a5,d5.w),v_ay(a5,d5.w)
+            bra     .lp
+.side       move.w  v_swb(a5),d1            ; going right: its right on the wall's left - 1
+            subq.w  #1,d1
+            sub.w   A_BX1(a2),d1
+            move.w  v_ax(a5,d5.w),d2
+            cmp.w   v_ox(a5,d5.w),d2
+            bgt.s   .sx
+            move.w  v_swb+2(a5),d1          ; going left: its left on the wall's right + 1
+            addq.w  #1,d1
+            sub.w   A_BX0(a2),d1
+.sx         move.w  d1,v_ax(a5,d5.w)
+            bra     .lp
+.tb         move.w  v_ay(a5,d5.w),d2
+            cmp.w   v_oy(a5,d5.w),d2
+            bgt.s   .down
+            move.w  v_swb+6(a5),d2          ; going up: its head under the wall's bottom
+            addq.w  #1,d2
+            sub.w   A_BY0(a2),d2
+            move.w  d2,v_ay(a5,d5.w)
+            tst.w   v_vy(a5,d5.w)           ; a jump stops
+            bpl     .lp
+            move.w  #0,v_vy(a5,d5.w)
+            move.w  #0,v_ysub(a5,d5.w)
+            bra     .lp
+.down       move.w  v_swb+4(a5),d2          ; going down: its feet on the wall's top
+            subq.w  #1,d2
+            sub.w   A_BY1(a2),d2
+            move.w  d2,v_ay(a5,d5.w)
+            cmp.w   #6,A_ROLE(a2)
+            bne     .lp
+            move.w  #0,v_vy(a5,d5.w)
+            move.w  #0,v_ysub(a5,d5.w)
+            move.w  #1,v_gnd(a5,d5.w)
+            bra     .lp
+.out        movem.l (sp)+,d0-d6/a0
+            rts
+
+; solid_walls: actor a2 at d1 (x), d2 (y) overlaps the wall in v_swb -> Z clear
+; (d3 = 1) when it does. Changes d3.
+sw_in:      move.w  d1,d3
+            add.w   A_BX0(a2),d3
+            cmp.w   v_swb+2(a5),d3          ; its left past the wall's right
+            bgt.s   .no
+            move.w  d1,d3
+            add.w   A_BX1(a2),d3
+            cmp.w   v_swb(a5),d3            ; its right before the wall's left
+            blt.s   .no
+            move.w  d2,d3
+            add.w   A_BY0(a2),d3
+            cmp.w   v_swb+6(a5),d3          ; its top below the wall's bottom
+            bgt.s   .no
+            move.w  d2,d3
+            add.w   A_BY1(a2),d3
+            cmp.w   v_swb+4(a5),d3          ; its bottom above the wall's top
+            blt.s   .no
+            moveq   #1,d3
+            rts
+.no         moveq   #0,d3
+            rts
 
 ; ============================================================================
 ;  collisions - bounding boxes trimmed to each sprite's drawn pixels
@@ -7681,8 +7899,8 @@ carry_tick:
             move.w  #-1,v_picked(a5)
             tst.w   v_fwait(a5)             ; fire used for a pick-up / throw: ignored until let go
             beq.s   .fw
-            btst    #7,$bfe001              ; the button itself (tool_menu may have masked v_joy already)
-            beq.s   .fm
+            bsr     fire_down               ; the button or a fire key itself (tool_menu may have masked v_joy already)
+            bne.s   .fm
             move.w  #0,v_fwait(a5)
             bra.s   .fw
 .fm         and.w   #$ffef,v_joy(a5)
@@ -8447,7 +8665,7 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             beq     .r0
             tst.w   v_vy(a5,d5.w)           ; going up: through it
             bmi     .r0
-            movem.l d0-d7/a0,-(sp)
+            movem.l d0-d7/a0-a1,-(sp)
             move.w  v_ax(a5,d5.w),d1
             move.w  d1,d2
             add.w   A_BX0(a2),d1            ; d1 its left, d2 its right
@@ -8455,6 +8673,10 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             move.w  v_ay(a5,d5.w),d3
             add.w   A_BY1(a2),d3
             addq.w  #1,d3                   ; d3 its feet
+            move.w  v_oy(a5,d5.w),d7
+            add.w   A_BY1(a2),d7
+            addq.w  #1,d7
+            movea.w d7,a1                   ; its feet before falling
             moveq   #-1,d6
 .lp         tst.l   d0
             beq.s   .out
@@ -8472,20 +8694,25 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             move.l  0(a0,d7.w),a0
             move.w  v_plx(a5,d4.w),d7
             add.w   A_BX1(a0),d7
-            cmp.w   d7,d1                   ; its left past the platform's right
-            bgt.s   .lp
+            btst    #CARRY_SOLID,A_CARRY+1(a0) ; a solid one: not on its edge pixel (where
+            beq.s   .r1                     ; solid_walls stops an actor beside it)
+            subq.w  #1,d7
+.r1         cmp.w   d7,d1                   ; its left past the platform's right
+            bgt     .lp
             move.w  v_plx(a5,d4.w),d7
             add.w   A_BX0(a0),d7
-            cmp.w   d7,d2                   ; its right before the platform's left
-            blt.s   .lp
+            btst    #CARRY_SOLID,A_CARRY+1(a0)
+            beq.s   .l1
+            addq.w  #1,d7
+.l1         cmp.w   d7,d2                   ; its right before the platform's left
+            blt     .lp
             move.w  v_ply(a5,d4.w),d7
             add.w   A_BY0(a0),d7            ; the platform's top
             cmp.w   d7,d3
             blt.s   .lp                     ; still above it
-            add.w   #PLAT_GRAB,d7
-            cmp.w   d7,d3
-            bgt.s   .lp                     ; too far below its top
-            sub.w   #PLAT_GRAB+1,d7         ; stand on it
+            cmpa.w  d7,a1
+            bgt.s   .lp                     ; already below it before falling
+            subq.w  #1,d7                   ; stand on it
             sub.w   A_BY1(a2),d7
             move.w  d7,v_ay(a5,d5.w)
             move.w  #0,v_vy(a5,d5.w)
@@ -8493,7 +8720,7 @@ plat_stand: move.w  #0,v_onp(a5,d5.w)
             move.w  #1,v_gnd(a5,d5.w)
             addq.w  #1,d6
             move.w  d6,v_onp(a5,d5.w)
-.out        movem.l (sp)+,d0-d7/a0
+.out        movem.l (sp)+,d0-d7/a0-a1
 .r0         rts
 
 ; after move_actors: each actor standing on one moves as far as it did this frame
@@ -8847,14 +9074,17 @@ end_screen:
 ; waits for fire to be released, pressed and released again
 wait_fire:
 .wr         bsr     wait_vbl
-            btst    #7,$bfe001
-            beq.s   .wr
+            bsr     read_key
+            bsr     fire_down
+            bne.s   .wr
 .wp         bsr     wait_vbl
-            btst    #7,$bfe001
-            bne.s   .wp
+            bsr     read_key
+            bsr     fire_down
+            beq.s   .wp
 .wu         bsr     wait_vbl
-            btst    #7,$bfe001
-            beq.s   .wu
+            bsr     read_key
+            bsr     fire_down
+            bne.s   .wu
             rts
 
 ; "LEVEL 3" into v_text
@@ -10152,6 +10382,12 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             bra.s   .adv
 .va         tst.w   d6
             beq     .nx
+            cmp.w   #4,d6                   ; draw the tile name in the label colour
+            beq.s   .vc
+            cmp.w   #6,d6                   ; tool names have no number
+            beq.s   .vc
+            bsr     ui_numcolour
+.vc
             cmp.w   #1,d6
             bne.s   .nsc
             move.l  v_score(a5),d0          ; score: F_DIGITS digits (1..6)
@@ -10258,6 +10494,7 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             moveq   #' ',d0
             bsr     draw_char
             addq.w  #1,d1
+            bsr     ui_numcolour
             move.w  v_sel(a5),d0
             add.w   d0,d0
             lea     v_inv(a5),a0
@@ -10268,6 +10505,12 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
 .done       move.w  #-1,v_shadow(a5)
             movem.l (sp)+,d0-d7/a0-a3
             rts
+
+ui_numcolour:
+            tst.w   F_NUMCOLOUR(a2)
+            bmi.s   .r
+            move.w  F_NUMCOLOUR(a2),d3
+.r          rts
 
 ; d0 = number drawn with d4 digits (1..6, leading zeros) at d1 (d1 moves on)
 ui_number:  movem.l d0/d4-d5/a0,-(sp)

@@ -224,7 +224,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
         array_push(_ih, _ihk);
         _content += _ihk;
     }
-    _content += 10 + 54 + 62 + 60 + 36 + 40 + 132 + 68 + 20 + 34 + 16 + 12;
+    _content += 10 + 54 + 62 + 60 + 36 + 40 + 132 + 68 + 20 + 34 + 16 + 12 + 22 + 5 * 32 + 34 + 6;   // + the Keys panel
     if (god_mode)
     {
         _content += 60;
@@ -287,6 +287,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
         proj_dirty = true;
     }
     _y += 36;
+    _y += keys_panel(_fx, _y, _fw) + 6;
     // God mode: Build and play (F5) makes a test copy (build_tflags); Build always the real game
     var _gm = ui_toggle("build_god", _fx, _y, "God mode while testing", god_mode, "God mode|For testing: Build and play (and F5) make a copy of the game with the choices ticked below, in the temp folder. Build .ADF always makes the real game, and games played from Home are never in God mode.");
     if (_gm != god_mode)
@@ -400,7 +401,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
     }
     ui_text(_fx, _y + 106, "Joystick", global.TH.text, fa_left, fa_middle, global.f_body, 1);
     var _pad_w = min(240, _fw - 90);
-    var _pd = ui_dropdown("build_pad", _fx + _fw - _pad_w, _y + 90, _pad_w, 32, global.FSUAE_PAD_NAMES, fsuae_pad, "Joystick|What plays the Amiga joystick in FS-UAE. Keyboard: cursor keys move, right Ctrl fires. Gamepad: your USB or Bluetooth controller (FS-UAE picks the first one it finds).");
+    var _pd = ui_dropdown("build_pad", _fx + _fw - _pad_w, _y + 90, _pad_w, 32, global.FSUAE_PAD_NAMES, fsuae_pad, "Joystick|What plays the Amiga joystick in FS-UAE. Keyboard: the keys you chose under Keys (cursor keys, WASD, space and shift unless you change them). Gamepad: your USB or Bluetooth controller (FS-UAE picks the first one it finds); the keys work as well.");
     if (_pd != fsuae_pad)
     {
         fsuae_pad = _pd;
@@ -540,4 +541,140 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
             if (_ly > _ly2 - 20) { break; }
         }
     }
+}
+
+// ---------------------------------------------------------------- keyboard keys of the game
+
+/// Every key a game can use: [GML key code, Amiga raw key code, name]. The Amiga keyboard
+/// sends raw codes (US layout positions); the engine compares them with proj.keys.
+function key_tab_make()
+{
+    var _t = [];
+    var _num = [0x0a, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09];   // 0 .. 9
+    for (var _i = 0; _i < 10; _i++)
+    {
+        array_push(_t, [ord("0") + _i, _num[_i], chr(ord("0") + _i)]);
+    }
+    var _let = "QWERTYUIOPASDFGHJKLZXCVBNM";
+    var _raw = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19,
+                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+                0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37];
+    for (var _j = 0; _j < 26; _j++)
+    {
+        array_push(_t, [ord(string_char_at(_let, _j + 1)), _raw[_j], string_char_at(_let, _j + 1)]);
+    }
+    array_push(_t, [vk_up, 0x4c, "Cursor up"]);
+    array_push(_t, [vk_down, 0x4d, "Cursor down"]);
+    array_push(_t, [vk_left, 0x4f, "Cursor left"]);
+    array_push(_t, [vk_right, 0x4e, "Cursor right"]);
+    array_push(_t, [vk_space, 0x40, "Space"]);
+    array_push(_t, [vk_enter, 0x44, "Return"]);
+    array_push(_t, [vk_tab, 0x42, "Tab"]);
+    array_push(_t, [vk_lshift, 0x60, "Left shift"]);
+    array_push(_t, [vk_rshift, 0x61, "Right shift"]);
+    array_push(_t, [vk_lcontrol, 0x63, "Ctrl"]);
+    array_push(_t, [vk_rcontrol, 0x63, "Ctrl"]);
+    array_push(_t, [vk_lalt, 0x64, "Left Alt"]);
+    array_push(_t, [vk_ralt, 0x65, "Right Alt"]);
+    array_push(_t, [189, 0x0b, "-"]);
+    array_push(_t, [187, 0x0c, "="]);
+    array_push(_t, [219, 0x1a, "["]);
+    array_push(_t, [221, 0x1b, "]"]);
+    array_push(_t, [186, 0x29, ";"]);
+    array_push(_t, [222, 0x2a, "'"]);
+    array_push(_t, [188, 0x38, ","]);
+    array_push(_t, [190, 0x39, "."]);
+    array_push(_t, [191, 0x3a, "/"]);
+    array_push(_t, [220, 0x0d, "\\"]);
+    for (var _f = 0; _f < 10; _f++)
+    {
+        array_push(_t, [vk_f1 + _f, 0x50 + _f, "F" + string(_f + 1)]);
+    }
+    var _pad = [0x0f, 0x1d, 0x1e, 0x1f, 0x2d, 0x2e, 0x2f, 0x3d, 0x3e, 0x3f];
+    for (var _p = 0; _p < 10; _p++)
+    {
+        array_push(_t, [vk_numpad0 + _p, _pad[_p], "Pad " + string(_p)]);
+    }
+    return _t;
+}
+
+/// The name of an Amiga raw key code ("-" = none)
+function key_name(_raw)
+{
+    if (_raw < 0 || _raw > 127) { return "-"; }
+    for (var _i = 0; _i < array_length(global.KEY_TAB); _i++)
+    {
+        if (global.KEY_TAB[_i][1] == _raw) { return global.KEY_TAB[_i][2]; }
+    }
+    return "-";
+}
+
+/// The Keys panel of the Build page: up, down, left, right and fire, two keys each. Click a
+/// key, press the new one (Escape cancels, Backspace / Delete or a right-click clears it).
+/// Returns the height used.
+function keys_panel(_fx, _y, _fw)
+{
+    var _y0 = _y;
+    ui_heading(_fx, _y, "Keys");
+    _y += 22;
+    if (key_cap >= 0)
+    {
+        if (ui_focus != "key_cap") { key_cap = -1; }       // clicked somewhere else
+        else
+        {
+            if (keyboard_check_pressed(vk_escape)) { key_cap = -1; }
+            else if (keyboard_check_pressed(vk_backspace) || keyboard_check_pressed(vk_delete))
+            {
+                proj.keys[key_cap] = 255;
+                proj_dirty = true;
+                key_cap = -1;
+            }
+            else
+            {
+                for (var _i = 0; _i < array_length(global.KEY_TAB); _i++)
+                {
+                    if (keyboard_check_pressed(global.KEY_TAB[_i][0]))
+                    {
+                        proj.keys[key_cap] = global.KEY_TAB[_i][1];
+                        proj_dirty = true;
+                        key_cap = -1;
+                        break;
+                    }
+                }
+            }
+            if (key_cap < 0) { ui_focus = ""; }
+        }
+    }
+    var _bw = floor((_fw - 70) / 2) - 4;
+    for (var _r = 0; _r < 5; _r++)
+    {
+        ui_text(_fx, _y + 15, global.KEY_ROWS[_r], global.TH.text, fa_left, fa_middle, global.f_body, 1);
+        for (var _k = 0; _k < 2; _k++)
+        {
+            var _slot = _r * 2 + _k;
+            var _lab = key_name(proj.keys[_slot]);
+            var _st = BTN_NORMAL;
+            if (key_cap == _slot) { _lab = "press a key..."; _st = BTN_ACCENT; }
+            var _bid = "build_key" + string(_slot);
+            if (ui_button(_bid, _fx + 70 + _k * (_bw + 8), _y, _bw, 30, _lab, "Key|Click, then press the key you want for " + global.KEY_ROWS[_r] + ". Escape cancels, Backspace, Delete or a right-click leaves it empty. The game reads the Amiga keyboard itself, so this works the same on a real Amiga, in FS-UAE and in AMULET. In a game with a space bar menu (tools or items) Space opens the menu, so use another key for fire.", _st))
+            {
+                key_cap = _slot;
+                ui_focus = "key_cap";
+            }
+            if (ui_hot == _bid && ui_rpressed)
+            {
+                proj.keys[_slot] = 255;
+                proj_dirty = true;
+            }
+        }
+        _y += 32;
+    }
+    if (ui_button("build_keys_reset", _fx, _y, 150, 28, "Default keys", "Default keys|Cursor keys or W A S D to move, Space or left shift to fire.", BTN_NORMAL))
+    {
+        proj.keys = keys_default();
+        proj_dirty = true;
+        key_cap = -1;
+    }
+    _y += 34;
+    return _y - _y0;
 }

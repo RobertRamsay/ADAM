@@ -405,10 +405,11 @@ def gem_hunter():
     gh_stand,gh_walk,gh_idle,gh_jump,gh_fall=gh_art.hero_frames()
     art.A['gh_hero']=gh_stand; art.A['gh_hero2']=gh_walk[0]
     art.A['gh_hop']=gh_art.hopper(2); art.A['gh_hop2']=gh_art.hopper(0)
+    art.A['gh_crate']=gh_art.crate(); crate_cols=[0xb07a45,0x3a2410,0xffd890]
     # the gem shares the hero's colour pair (gold), so 4 hoppers still fit the 8 hardware sprites
     sprites=[("Hero","gh_hero",hero_cols),("Hopper","gh_hop2",hop_cols),("Gem","gem",hero_cols),("Cloud","cloud",cloud_cols),
              ("Hero walk","gh_hero2",hero_cols),("Hopper squat","gh_hop",hop_cols),("Gem sparkle","gem2",hero_cols),("Cloud puff","cloud2",cloud_cols),
-             ("Pop","pop",cloud_cols),("Pop big","pop2",cloud_cols)]
+             ("Pop","pop",cloud_cols),("Pop big","pop2",cloud_cols),("Crate","gh_crate",crate_cols)]
     # a hopper (role 7) that comes in on level frm and gets faster every 3 levels
     def hop(name,x,frm,left=False):
         a=actor(name,1,7,1,x,120,5,10,left=left); a['from_level']=frm; a['faster_every']=3; return a
@@ -417,6 +418,10 @@ def gem_hunter():
             actor("Cloud",3,2,1,60,20,7,25),
             actor("Gem",2,8,1,60,30,6,12),
             actor("Pop",8,5,1,0,0,9,4,vis=False)]
+    # a Solid crate (a BOB: the 8 sprites are taken) that drops onto the hills: walk into it,
+    # jump onto it, bump your head under it
+    crate=actor("Crate",10,8,1,96,120); crate['solid']=True; actors.append(crate)
+    actors[0]['box_side']=3                      # the hero's collision box: its body and feet, not its arms
     rules=[]
     for b in (1,2,3,4):
         rules+=[R(b=b,act=1),R(b=b,act=2,value=4),R(b=b,act=2,value=6),
@@ -1003,8 +1008,8 @@ def to_builder(p):
     for i,a in enumerate(p['actors'][:32]):
         d=dict(x=a['x'],y=a['y'],role=a['role'],speed=a['speed'],visible=int(a['visible']),left=int(a['start_left']),up=int(a['start_up']),
                sprite=a['sprite'],chan=max(0,chan[i]),anim=a['anim_sprite'],rate=a['anim_rate'],amode=int(a['anim_moving']),anims=a.get('anims',[]),carry=a.get('carry',False),aim=a.get('aim',0),flip=a.get('anim_flip',False),dirs=a.get('anim_dirs',False),
-               pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),
-               type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),**{'from':a['from_level'],'fast':a['faster_every']})
+               pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
+               type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),**{'from':a['from_level'],'fast':a['faster_every']})
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
         acts.append(d)
@@ -1046,7 +1051,7 @@ def to_builder(p):
                       panel=(ui_ref.panel_pixels(uu,p['pixels']) if u.get('frame_on',True) else None))
     if p.get('tiles_on'):
         bp['tiles']=dict(w=p['map_w'],h=p['map_h'],dig=p['tile_dig'],tiles=p['tiles'],map=p['map'],size=p.get('tile_size',16),tools=p.get('tools',[]),
-                         level_maps=p.get('level_maps') if p.get('levels_on') else None)
+                         level_maps=p.get('level_maps') if p.get('levels_on') else None,fixed=p.get('tile_fixed',False))
         if p.get('disk2_music'): bp['d2maps']=True             # the levels' own maps go on disk 2 too (version 17)
     elif p.get('shmup_map'):
         # a shoot 'em up map (version 10): map_w (12..20) x map_h tiles of 16 that scroll past once, flying up
@@ -1072,6 +1077,7 @@ def shot(p):
         if p.get('tiles_on'):
             pl=[a for a in p['actors'] if a['role'] in (0,6)][0]
             cx=max(0,min(mw*S-W,pl['x']+8-W//2)); cy=max(0,min(mh*S-H,pl['y']+12-H//2)); xo=0
+            if p.get('tile_fixed'): cx=cy=0
             dx,dy=-cx,-cy
         else:
             cx=0; cy=mh*S-H; xo=(W-mw*S)//2

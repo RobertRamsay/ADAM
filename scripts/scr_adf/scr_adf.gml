@@ -657,7 +657,7 @@ function adam_data_block_raw(_p, _measure = false)
     // _ww x _wh = the world actors live in: A_XMAX / A_YMAX and the start x / y clamps use it
     var _ww = BD_W;                       // where actors can be: the screen, the tile map, or a
     var _wh = BD_H;                       // shoot 'em up map's play area
-    if (_p.tiles_on)
+    if (_p.tiles_on && !_p.tile_fixed)
     {
         _ww = _p.map_w * _p.tile_size;
         _wh = _p.map_h * _p.tile_size;
@@ -840,7 +840,7 @@ function adam_data_block_raw(_p, _measure = false)
     buf_align(_b, 8);
 
     // actor records
-    // (H_ACTORS): ACT_SIZE 68 bytes each (engine.s A_*), in disk order (disk_expand);
+    // (H_ACTORS): ACT_SIZE 70 bytes each (engine.s A_*), in disk order (disk_expand);
     // H_PLAYER is the first player (role 0 or 6)
     var _alloc = actors_alloc_channels();
     var _off_act = buffer_tell(_b);
@@ -888,6 +888,12 @@ function adam_data_block_raw(_p, _measure = false)
             _bx0 = 0; _by0 = 0; _bx1 = _aw - 1; _by1 = _ah - 1;
             array_push(_warn, "Actor '" + _ac.name + "' uses an empty sprite - it will be invisible.");
         }
+        // its collision box (Actors page): pixels off each side and the top, at least 2 left
+        var _tsd = min(clamp(_ac.box_side, 0, BOX_TRIM_MAX), max(0, (_bx1 - _bx0 - 1) div 2));
+        var _ttp = min(clamp(_ac.box_top, 0, BOX_TRIM_MAX), max(0, _by1 - _by0 - 1));
+        _bx0 += _tsd;
+        _bx1 -= _tsd;
+        _by0 += _ttp;
         var _vis = 0;
         if (_ac.visible) { _vis = 1; }
         var _left = 0;
@@ -896,9 +902,13 @@ function adam_data_block_raw(_p, _measure = false)
         if (_ac.start_up) { _up = 1; }
         if (_ac.role == 9) { _up = clamp(_ac.aim, 0, 6); }    // A_UP of a shot = its aim (6 = homing missile)
         // A_X, A_Y, A_ROLE, A_SPD, A_VIS, A_LEFT, A_UP, A_BX0..A_BY1, A_SPR (long), A_CHAN, A_SPR2 (long)
-        be16(_b, clamp(_ac.x, 0, _ww - _aw));     // tile world: anywhere on the map
         var _ahy = _ah;                 // a column's picture may be taller than the screen: it
         if (_ac.column && !_p.tiles_on) { _ahy = min(_ah, 32); }    // goes down to its top 32 lines from the bottom
+        if (_p.tiles_on && _p.tile_fixed && (_ac.x > _ww - _aw || _ac.y > _wh - _ahy))
+        {
+            array_push(_warn, "Actor '" + _ac.name + "' starts outside the fixed screen. The disk places it at the screen edge.");
+        }
+        be16(_b, clamp(_ac.x, 0, _ww - _aw));
         be16(_b, clamp(_ac.y, 0, _wh - _ahy));
         be16(_b, clamp(_ac.role, 0, 12));
         be16(_b, clamp(_ac.speed, 1, 8));
@@ -914,10 +924,11 @@ function adam_data_block_raw(_p, _measure = false)
         be32(_b, _spr2_off[a2]);
         var _carry = 0;                  // A_CARRY: bit 0 the player can pick it up and throw it,
         if (_ac.carry) { _carry = 1; }   // bit 1 it can be stood on, bit 2 a diagonal patrol (CARRY_DIAG),
-        if (_ac.stand_on) { _carry |= 2; }   // byte 0 a patrol's distance / 8
+        if (_ac.stand_on || _ac.solid) { _carry |= 2; }   // byte 0 a patrol's distance / 8 (a solid one is stood on too)
         if (_ac.diagonal && (_ac.role == 2 || _ac.role == 3)) { _carry |= 4; }
         if (_ac.column && !_p.tiles_on) { _carry |= 8; }    // bit 3 a column (CARRY_COL): reaches the floor
         if (_ac.ease && _ac.role >= 1 && _ac.role <= 3 && !_ac.diagonal) { _carry |= 16; }   // bit 4 eases at its ends (CARRY_EASE)
+        if (_ac.solid && _ac.role != 0 && _ac.role != 6 && _ac.role != 9) { _carry |= 32; }   // bit 5 a wall to the player (CARRY_SOLID)
         _carry |= clamp(_ac.patrol, 0, PATROL_MAX) << 8;
         be16(_b, _carry);
         var _am = 0;                     // A_AMODE: bit 0 = 8 directions, bit 1 = Fire animations, bit 2 = Hit / Die
@@ -964,6 +975,7 @@ function adam_data_block_raw(_p, _measure = false)
         be16(_b, _fire & 0xffff);
         be16(_b, clamp(_ac.fire_rate, 10, 500));
         be16(_b, clamp(_ac.fire_pat, 0, 4));
+        be16(_b, 29 + 6 * _ac.jump_strength);    // A_JUMP, in 1/16 px per frame (5 gives the original speed of 59)
         if (_alloc.conflict[a2]) { array_push(_warn, "Actor '" + _ac.name + "' shares a sprite colour pair with different colours - it will borrow its partner's colours."); }
         if (_bob[a2] && !_ac.bob)
         {
@@ -1123,7 +1135,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.tiles_on)
     {
         buf_align(_b, 8);
-        // (H_TILES) T_W, T_H, T_NT, T_FLAGS (bit 0 dig and place, bit 1 word cells, bit 2 a map per level)
+        // (H_TILES) T_W, T_H, T_NT, T_FLAGS (dig and place, word cells, a map per level, fixed screen)
         _off_tiles = buffer_tell(_b);
         var _nt = array_length(_p.tiles);
         var _ts = _p.tile_size;                         // 8, 16, 32 or 64
@@ -1135,6 +1147,7 @@ function adam_data_block_raw(_p, _measure = false)
         var _tf = 0;
         if (_p.tile_dig) { _tf = 1; }
         if (_wcell) { _tf = _tf | 2; }
+        if (_p.tile_fixed) { _tf = _tf | 8; }
         be16(_b, _tf);
         // _tile_fix = offset of T_IMG (tile block + 8): T_MAP is +4, T_WMAP +8, T_BUF +12,
         // T_BUFPL +16, T_ANIM +36 and T_FLAGS -2
@@ -1290,7 +1303,7 @@ function adam_data_block_raw(_p, _measure = false)
     {
         buf_align(_b, 8);
         // (H_UI) UI_FLAGS (bit 0 on, bit 1 bottom), UI_ROWS, UI_NF, 0, UI_FONT, UI_PANEL, then
-        // UI_FIELDS: F_SIZE 32 bytes each (F_TYPE, F_COL, F_ROW, F_COLOUR, F_SHADOW, F_DIGITS, F_LABEL 20)
+        // UI_FIELDS: F_SIZE 34 bytes each (engine.s F_*)
         _off_ui = buffer_tell(_b);
         var _uf = 1;
         if (_u.bottom && !_p.tiles_on && !scroll_on_disk(_p)) { _uf = _uf | 2; }     // a scrolling game: always the top
@@ -1321,6 +1334,7 @@ function adam_data_block_raw(_p, _measure = false)
             if (_fd.type == 7) { _fdig = (clamp(_fd.item, 0, ITEM_MAX - 1) << 8) | _fd.digits; }   // item count: the item in the high byte
             be16(_b, _fdig);
             buf_fixed_text(_b, string_upper(string_copy(_fd.label, 1, UI_LABEL_MAX)), 20);
+            be16(_b, clamp(_fd.number_colour, -1, _ncol - 1) & 0xffff);
         }
         buf_align(_b, 8);
         var _off_ufont = 0;
@@ -1593,25 +1607,30 @@ function adam_data_block_raw(_p, _measure = false)
     // logic (version 18, engine.s LG_*): health a life starts with, then each level's time
     // limit in seconds (10 words) - only when the game has one or the other
     // (H_LOGIC)
+    // version 21: always written, then LG_KEYS = the 10 raw key codes of proj.keys (up, down,
+    // left, right, fire, two keys each; 255 = none)
     var _off_logic = 0;
-    var _tl_any = false;
+    var _tl_any = false;            // a level has a time limit (Build page warnings below)
     for (var lq = 0; lq < LEVEL_MAX; lq++)
     {
         if (_p.level_time[lq] > 0 && (lq == 0 || _p.levels_on)) { _tl_any = true; }    // no levels: only level 1's counts
     }
-    if (_p.health > 0 || _tl_any)
+    buf_align(_b, 8);
+    _off_logic = buffer_tell(_b);
+    be16(_b, clamp(_p.health, 0, HEALTH_MAX));
+    for (var lq2 = 0; lq2 < LEVEL_MAX; lq2++)
     {
-        buf_align(_b, 8);
-        _off_logic = buffer_tell(_b);
-        be16(_b, clamp(_p.health, 0, HEALTH_MAX));
-        for (var lq2 = 0; lq2 < LEVEL_MAX; lq2++)
-        {
-            var _lt = 0;
-            if (lq2 == 0 || _p.levels_on) { _lt = clamp(_p.level_time[lq2], 0, TIME_LIMIT_MAX); }   // no levels: level 1's
-            be16(_b, _lt);
-        }
-        buf_align(_b, 8);
+        var _lt = 0;
+        if (lq2 == 0 || _p.levels_on) { _lt = clamp(_p.level_time[lq2], 0, TIME_LIMIT_MAX); }   // no levels: level 1's
+        be16(_b, _lt);
     }
+    for (var kq = 0; kq < KEYS_COUNT; kq++)
+    {
+        var _kc = _p.keys[kq];
+        if (_kc < 0 || _kc > 127) { _kc = 255; }
+        buffer_write(_b, buffer_u8, _kc);
+    }
+    buf_align(_b, 8);
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
     // (version 17) the map buffer are
     // (H_DISK2, engine.s D2_*): D2_ID; D2_RAW, D2_BUF, D2_MAP are set with the BSS below
@@ -1688,7 +1707,13 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
-    poke16(_b, 4, 19);                   // data block version 19: DO 41..43 (stop, move again, start the level again), IF counter lines, WHEN 1 once a press; 18: logic block (H_LOGIC 116: health, time limits), WHEN 19..22, DO 32..40, IF position lines; 17: level maps on disk 2 (D2_MAP); 16: a tile map per level (T_FLAGS bit 2); 15: animated tiles (T_ANIM); 14: BOB frame headers (BI_*); 13: items (H_ITEMS), IF lines, WHEN 17 / 18, DO 28..31; 12: disk 2 (H_DISK2); 11: named palettes (H_PALS); 10: shoot 'em up map (SC_MAP), A_TYPE..A_FPAT; 9: shoot 'em up (H_SCROLL, A_PAT..A_RANK); 8: 16-frame animation tables; 7: custom HUD (H_UI); 6: tile world (H_TILES); 5: animation tables (A_ANIM); 4: BOBs
+    // 21: LG_KEYS (keyboard keys for the stick and fire; the logic block is always written)
+    // 20: A_JUMP, F_NUMCOLOUR, and fixed tile screen (T_FLAGS bit 3)
+    // 19: DO 41..43, IF counter lines, WHEN 1 once a press; 18: H_LOGIC, WHEN 19..22, DO 32..40, IF position lines
+    // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
+    // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
+    // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
+    poke16(_b, 4, 21);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -1788,7 +1813,7 @@ function adam_data_block_raw(_p, _measure = false)
         array_push(_warn, "Only the first " + string(_na) + " actors go on the disk.");
     }
     if (_p.tiles_on && array_length(_acts) > ACT_MAX_TILE) { array_push(_warn, "A tile world has up to " + string(ACT_MAX_TILE) + " actors (hardware sprites - the scrolling display uses sprite 8's time) - only the first " + string(ACT_MAX_TILE) + " go on the disk."); }
-    if (_p.tiles_on && _p.scroll_dir > 0) { array_push(_warn, "The backdrop does not scroll in a tile world - the map scrolls with the player instead."); }
+    if (_p.tiles_on && _p.scroll_dir > 0) { array_push(_warn, "Tile worlds use the Fixed screen setting on the Tiles page. Backdrop scrolling applies to backdrop games."); }
     if (_p.tiles_on && tile_anim_count(_p.tiles) > TILE_ANIM_MAX) { array_push(_warn, "A game has up to " + string(TILE_ANIM_MAX) + " animated tiles - the others stand still."); }
     if (!_p.tiles_on && _p.shmup_map && tile_anim_count(_p.tiles) > 0) { array_push(_warn, "Animated tiles play in a tile world - on a shoot 'em up map they stand still."); }
     return { buf : _b, size : _size, warnings : _warn, sound_bytes : _snd_bytes + _mus.bytes, plane_bytes : _depth * 10240 * _nbuf, bss : _bss,
@@ -2256,7 +2281,7 @@ function dev_cli_build()
         }
         catch (_e)
         {
-            build_msg = "could not read " + _in;
+            build_msg = "could not read " + _in + " (" + string(_e.message) + ")";
         }
         var _log = "ADAM cli build: " + string(_ok) + " - " + build_msg + "\n";
         for (var w = 0; w < array_length(build_warnings); w++)
@@ -2718,13 +2743,14 @@ function launch_fsuae(_adf, _machine = "")
 }
 
 /// FS-UAE device for joystick port 2 (FS-UAE port 1), where ADAM games read the joystick.
-/// Keyboard: cursor keys move, right Ctrl fires (FS-UAE won't put it there by itself).
-/// Gamepad: "auto" makes FS-UAE pick the first controller it finds. Always set one or the
-/// other - some FS-UAE setups default port 1 to nothing.
+/// Keyboard: the port is left empty - the game reads the Amiga keyboard itself with the keys
+/// of proj.keys (Build page), which FS-UAE's own cursor-key joystick would swallow.
+/// Gamepad: "auto" makes FS-UAE pick the first controller it finds (the keys work too).
+/// Always set one or the other - some FS-UAE setups default port 1 to a joystick of their own.
 function fsuae_port_1()
 {
     if (fsuae_pad == 1) { return "auto"; }
-    return "keyboard";
+    return "none";
 }
 
 /// Kickstart ROM for the machine the project is for ("" = FS-UAE's free AROS ROM).
@@ -2803,12 +2829,7 @@ function fsuae_args(_adf)
         // light mode: no host vsync spin-wait and no smoothing filter - far less CPU/GPU load
         _args += " --video_sync=off --texture_filter=nearest";
     }
-    _args += " --joystick_port_1=" + fsuae_port_1();
-    if (os_type == os_macosx)
-    {
-        // many Mac keyboards have no right Ctrl: Space fires too
-        _args += " --keyboard_key_space=action_joy_1_fire_button";
-    }
+    _args += " --joystick_port_1=" + fsuae_port_1();    // (the game reads Space and the other keys itself)
     var _kick = launch_kick();
     if (_kick != "" && file_exists(_kick))
     {

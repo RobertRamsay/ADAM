@@ -433,6 +433,7 @@ function tiles_fix(_p)
     _p.level_maps = _lm;
     if (!is_bool(_p.tiles_on)) { _p.tiles_on = (is_numeric(_p.tiles_on) && _p.tiles_on != 0); }
     if (!is_bool(_p.tile_dig)) { _p.tile_dig = (is_numeric(_p.tile_dig) && _p.tile_dig != 0); }
+    if (!is_bool(_p.tile_fixed)) { _p.tile_fixed = (is_numeric(_p.tile_fixed) && _p.tile_fixed != 0); }
     tools_fix(_p);
 }
 
@@ -695,7 +696,7 @@ function tile_set_size(_new)
 /// 'em up map's play area
 function world_w()
 {
-    if (proj.tiles_on) { return proj.map_w * proj.tile_size; }
+    if (proj.tiles_on && !proj.tile_fixed) { return proj.map_w * proj.tile_size; }
     if (proj.shmup_map) { return proj.map_w * 16; }
     return BD_W;
 }
@@ -703,7 +704,7 @@ function world_w()
 /// Height of the play world in pixels: the tile map in a tile world, else the 256-line screen
 function world_h()
 {
-    if (proj.tiles_on) { return proj.map_h * proj.tile_size; }
+    if (proj.tiles_on && !proj.tile_fixed) { return proj.map_h * proj.tile_size; }
     return BD_H;
 }
 
@@ -1011,9 +1012,10 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
     if (!level_maps_on()) { tmap_lvl = 0; }
     tmap_lvl = clamp(tmap_lvl, 0, max(0, array_length(proj.levels) - 1));
     if (tmap_lvl != _tml) { tile_map_dirty = true; }
-    var _lvh = 0;
-    if (level_maps_on()) { _lvh = 58; }
-    var _ly = tiles_grid(_x1 + 16, _y1 + 54, _lw - 32, max(_y1 + 160, _y2 - 360 - _lvh), "tile_pick_") + 10;
+    var _settings_extra = 0;
+    if (proj.tiles_on) { _settings_extra += 36; }
+    if (level_maps_on()) { _settings_extra += 58; }
+    var _ly = tiles_grid(_x1 + 16, _y1 + 54, _lw - 32, max(_y1 + 160, _y2 - 360 - _settings_extra), "tile_pick_") + 10;
     // 'Remove last' (100 px of bold text) needs the wider button
     var _bw = 90;
     var _bw2 = _lw - 32 - 8 - _bw;
@@ -1089,7 +1091,7 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
     var _wcur = 0;
     if (proj.tiles_on) { _wcur = 1; }
     if (proj.shmup_map) { _wcur = 2; }
-    var _wnew = ui_dropdown("tile_world", _x1 + 16, _ly, _lw - 32, 30, ["The backdrop", "A tile world", "A shoot 'em up map"], _wcur, "The game plays on|The backdrop: the picture from the Backdrop page (it can scroll and loop - Levels page).||A tile world: this map scrolls left, right, up and down as the player moves, and actors stand on solid tiles. Up to 7 actors, all hardware sprites (the scrolling takes the 8th sprite's time). A shoot 'em up map: the ship flies up this map once, from the bottom to the top - 12 to 20 tiles of 16 across, centred on the screen (a narrower play area is less to draw, so an A500 keeps up). Place spawners on it (Spawn tool) that send out waves of enemies as the view gets there. Scroll speed: Levels page. At the top, WHEN 'The map reaches its end' rules fire (bring on the boss). The backdrop is still used for the title, the level cards and the HUD strip at the top.");
+    var _wnew = ui_dropdown("tile_world", _x1 + 16, _ly, _lw - 32, 30, ["The backdrop", "A tile world", "A shoot 'em up map"], _wcur, "The game plays on|The backdrop: the picture from the Backdrop page (it can scroll and loop - Levels page).||A tile world: actors stand on solid tiles. The camera follows the player or stays in place when Fixed screen is on. Up to 7 actors, all hardware sprites. A shoot 'em up map: the ship flies up this map once, from the bottom to the top - 12 to 20 tiles of 16 across, centred on the screen (a narrower play area is less to draw, so an A500 keeps up). Place spawners on it (Spawn tool) that send out waves of enemies as the view gets there. Scroll speed: Levels page. At the top, WHEN 'The map reaches its end' rules fire (bring on the boss). The backdrop is still used for the title, the level cards and the HUD strip at the top.");
     if (_wnew != _wcur)
     {
         undo_mark_full("tileon" + string(current_time));
@@ -1135,6 +1137,11 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
     {
         set_val(proj, "tile_dig", ui_toggle("tile_dig", _x1 + 16, _ly, "Dig and place", proj.tile_dig, "Dig and place|The player digs: fire + a direction digs the tile that way (each tile says how long it takes), fire on its own puts the last tile dug back down in front of it. Up jumps. The HUD shows the tile carried and how many. With tools (Tools tab), space picks a tool and fire uses it."), "tiledig");
         _ly += 36;
+        if (proj.tiles_on)
+        {
+            set_val(proj, "tile_fixed", ui_toggle("tile_fixed", _x1 + 16, _ly, "Fixed screen", proj.tile_fixed, "Fixed screen|Play in the top-left 320 x 256 pixels of each map with the camera fixed in place. Turn this off to follow the player around the map."), "tilefixed");
+            _ly += 36;
+        }
     }
     ui_heading(_x1 + 16, _ly, "Map size (tiles)");
     _ly += 18;
