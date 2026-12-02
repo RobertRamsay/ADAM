@@ -14,6 +14,7 @@ function whatsnew_entries()
                 "Keyboard controls: the Build page's Keys panel sets two keys each for up, down, left, right and fire (cursor keys and WASD, Space and left Shift to start with). The game reads the Amiga keyboard itself, so they work the same on a real Amiga and in any emulator.",
                 "Tiles page: 'Fixed screen' - a tile world played on one 320 x 256 screen, with no camera panning.",
                 "Actors page: 'Solid (a wall)' - a wall, block or locked door the player cannot walk, jump or fall through, and stands on. Touch rules still work, so a key can open a door (Hide actor).",
+                "Actors page: 'Collision box' - trim pixels off the sides and top of an actor's box (shown dotted on the stage), so arms, hair or ears do not count in touches, walls and platforms. Gem Hunter has a crate to try it.",
                 "Actors page: jump strength for the platform player. UI page: a HUD field's number can have a colour of its own.",
                 "Build page: AMULET can now be the emulator for Build and play.",
                 "Platforms: a faller only lands on a platform from above, a platform player no longer steps up onto one-tile blocks, and column sides are walls right up to the top.",
