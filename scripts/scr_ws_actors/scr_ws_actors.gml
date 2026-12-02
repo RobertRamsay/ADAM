@@ -456,7 +456,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     for (var pq = 0; pq < _na; pq++)
     {
         var _pa = proj.actors[pq];
-        if (!_pa.stand_on || _pa.role == 0 || _pa.role == 6 || _pa.role == 9) { continue; }
+        if (!(_pa.stand_on || _pa.solid) || _pa.role == 0 || _pa.role == 6 || _pa.role == 9) { continue; }
         var _pd = actor_dims(_pa);
         var _ptx = _fx + (_pa.x - _ox) * _scale;
         var _pty = _fy + (_pa.y + sprite_top(_pa.sprite) - _oy) * _scale;
@@ -763,6 +763,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     if (_s.role != 0 && _s.role != 6 && _s.role != 9)
     {
         set_val(_s, "carry", ui_toggle("act_carry", _fx2, _y, "Can be carried", _s.carry, "Can be carried|The player picks it up by touching it and pressing fire - it rides on the player's head - and fire again throws it the way the player faces, in an arc. Make rules with WHEN 'Thrown actor hits actor' (knock out an enemy, break a box) and 'Player picks up actor'. A rock, a barrel, a bomb, a key."), "actcarry");
+        _y += 34;
+        set_val(_s, "solid", ui_toggle("act_solid", _fx2, _y, "Solid (a wall)", _s.solid, "Solid|A wall, block or locked door: the player (joystick or platform) cannot walk, jump or fall into it - it stops against its side, bumps its head on its bottom and stands on its top. The player stopped against it still touches it, so 'Actor touches actor' rules work (a key opens a door: Hide actor). Hide it and the way is clear. Costs one actor; for many walls use solid tiles in a tile world."), "actsolid");
         _y += 34;
         set_val(_s, "stand_on", ui_toggle("act_standon", _fx2, _y, "Can be stood on (a platform)", _s.stand_on, "Can be stood on|A moving platform: a platform player (and hoppers, fallers and thrown things) landing on its top stands on it and rides along - jump up through it from below. Make it Patrol left-right or Patrol up-down and set how far it patrols for a lift or a ferry. Its top is the top of its drawn pixels, so draw a flat sprite."), "actstandon");
         _y += 34;

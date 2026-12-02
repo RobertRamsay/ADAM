@@ -342,6 +342,7 @@ A_CARRY     equ 32         ; bit 0 = the player can pick it up (fire) and throw 
                            ; bit 2 = a patrol (role 2 / 3) goes diagonally (CARRY_DIAG, move_actors .diag);
                            ; bit 3 = a column: its last row goes on to the floor, its sides are walls (CARRY_COL);
                            ; bit 4 = a patrol slows down at its ends and is fastest in the middle (CARRY_EASE);
+                           ; bit 5 = solid: a wall to the player (CARRY_SOLID, solid_walls; bit 1 is set too);
                            ; byte 0 = a patrol's distance / 8 from where it starts (pat_lim), 0 = edge to edge
 A_AMODE     equ 34         ; animation flags: bit 0 = 8 directions (table has 12 entries),
                            ; bit 1 = Fire animations for the player (table has 21 entries),
@@ -370,6 +371,7 @@ ACT_SIZE    equ 70
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
 CARRY_EASE  equ 4          ; bit in A_CARRY + 1: a patrol eases in and out at its ends (ease_step)
+CARRY_SOLID equ 5          ; bit in A_CARRY + 1: a wall the player stops against (solid_walls)
 
 ; animation table (data block version 8; version 5 introduced animations): 4 entries - 0 Idle (standing still),
 ; 1 Walk (moving), 2 Jump (in the air going up), 3 Fall (in the air coming
@@ -656,6 +658,8 @@ v_vismask   rs.l 1         ; move_actors: bit per actor shown when it started (s
 v_platall   rs.l 1         ; bit per actor that can be stood on (A_CARRY bit 1)
 v_platm     rs.l 1         ;   ... of those, the ones shown this frame (plat_save)
 v_colall    rs.l 1         ; bit per column actor (A_CARRY CARRY_COL; col_walls)
+v_solall    rs.l 1         ; bit per solid actor (A_CARRY CARRY_SOLID; solid_walls)
+v_swb       rs.w 4         ; solid_walls: the wall being tested - left, right, top, bottom
 v_colbot    rs.w 1         ; the line columns stand on: 256, or the top of a HUD in the bottom half
 v_bext      rs.w 1         ; bob_blit: rows of column under the frame
 v_bnh       rs.w 1         ;           rows of the frame drawn
@@ -1376,6 +1380,7 @@ init_actors:
             move.l  #0,v_platall(a5)
             move.l  #0,v_platm(a5)
             move.l  #0,v_colall(a5)
+            move.l  #0,v_solall(a5)
 .a          move.w  d7,d5
             lsl.w   #ACTV_SHIFT,d5
             btst    #1,A_CARRY+1(a2)        ; it can be stood on
@@ -1388,7 +1393,12 @@ init_actors:
             move.l  v_colall(a5),d0
             bset    d7,d0
             move.l  d0,v_colall(a5)
-.ncl        move.w  #0,v_onp(a5,d5.w)
+.ncl        btst    #CARRY_SOLID,A_CARRY+1(a2) ; solid: a wall to the player
+            beq.s   .nsl
+            move.l  v_solall(a5),d0
+            bset    d7,d0
+            move.l  d0,v_solall(a5)
+.nsl        move.w  #0,v_onp(a5,d5.w)
             move.w  #0,v_stamp(a5,d5.w)     ; not in the background (restore_backdrop wiped it)
             move.w  #0,v_hold(a5,d5.w)      ; not stuck to anything (DO 36)
             move.w  #0,v_still(a5,d5.w)     ; not stopped (DO 41)
@@ -2558,7 +2568,14 @@ move_actors:
             move.w  #0,v_thr(a5,d5.w)
             bra     .adv
 
-.next       tst.w   v_tmode(a5)             ; tile world: walls stop it (gravity roles did it in physics)
+.next       tst.l   v_solall(a5)            ; the player against a solid actor
+            beq.s   .nsol
+            move.w  A_ROLE(a2),d0
+            beq.s   .sol
+            cmp.w   #6,d0
+            bne.s   .nsol
+.sol        bsr     solid_walls
+.nsol       tst.w   v_tmode(a5)             ; tile world: walls stop it (gravity roles did it in physics)
             beq.s   .adv
             cmp.w   #6,A_ROLE(a2)
             bge.s   .adv
@@ -5825,6 +5842,124 @@ col_walls:  move.l  v_colall(a5),d0
 .wall       move.w  v_ox(a5,d5.w),v_ax(a5,d5.w)
 .out        movem.l (sp)+,d0-d7/a0
 .r0         rts
+
+; a player (role 0) or platform player (role 6) - d5 / d7, record a2 - that moved into a
+; shown solid actor (A_CARRY CARRY_SOLID, v_solall) is put against its side, under its
+; bottom (a jump stops) or on its top. The wall is the solid's box less a pixel all
+; round, so the player stopped against it still touches it (WHEN touches rules fire).
+; An actor already in it can move out. Keeps all registers. Called by move_actors.
+solid_walls:
+            movem.l d0-d6/a0,-(sp)
+            move.l  v_solall(a5),d0
+            moveq   #-1,d6
+.lp         tst.l   d0
+            beq     .out
+            addq.w  #1,d6
+            lsr.l   #1,d0
+            bcc.s   .lp
+            cmp.w   d6,d7
+            beq.s   .lp
+            move.w  d6,d4
+            lsl.w   #ACTV_SHIFT,d4
+            tst.w   v_vis(a5,d4.w)
+            beq.s   .lp
+            lea     v_arec(a5),a0
+            move.w  d6,d1
+            add.w   d1,d1
+            add.w   d1,d1
+            move.l  0(a0,d1.w),a0           ; a0 = the solid's record
+            move.w  v_ax(a5,d4.w),d1
+            move.w  d1,d2
+            add.w   A_BX0(a0),d1
+            addq.w  #1,d1
+            move.w  d1,v_swb(a5)            ; the wall's left
+            add.w   A_BX1(a0),d2
+            subq.w  #1,d2
+            move.w  d2,v_swb+2(a5)          ; right
+            move.w  v_ay(a5,d4.w),d1
+            move.w  d1,d2
+            add.w   A_BY0(a0),d1
+            addq.w  #1,d1
+            move.w  d1,v_swb+4(a5)          ; top
+            add.w   A_BY1(a0),d2
+            subq.w  #1,d2
+            move.w  d2,v_swb+6(a5)          ; bottom
+            move.w  v_ax(a5,d5.w),d1
+            move.w  v_ay(a5,d5.w),d2
+            bsr     sw_in
+            beq.s   .lp                     ; not in it
+            move.w  v_ox(a5,d5.w),d1
+            move.w  v_oy(a5,d5.w),d2
+            bsr     sw_in
+            bne     .lp                     ; in it already: it can move out
+            move.w  v_ay(a5,d5.w),d2        ; clear of it before moving across?
+            bsr     sw_in
+            beq.s   .side
+            move.w  v_ax(a5,d5.w),d1        ; clear of it before moving up or down?
+            move.w  v_oy(a5,d5.w),d2
+            bsr     sw_in
+            beq.s   .tb
+            move.w  v_ox(a5,d5.w),v_ax(a5,d5.w)  ; a corner: back where it was
+            move.w  v_oy(a5,d5.w),v_ay(a5,d5.w)
+            bra     .lp
+.side       move.w  v_swb(a5),d1            ; going right: its right on the wall's left - 1
+            subq.w  #1,d1
+            sub.w   A_BX1(a2),d1
+            move.w  v_ax(a5,d5.w),d2
+            cmp.w   v_ox(a5,d5.w),d2
+            bgt.s   .sx
+            move.w  v_swb+2(a5),d1          ; going left: its left on the wall's right + 1
+            addq.w  #1,d1
+            sub.w   A_BX0(a2),d1
+.sx         move.w  d1,v_ax(a5,d5.w)
+            bra     .lp
+.tb         move.w  v_ay(a5,d5.w),d2
+            cmp.w   v_oy(a5,d5.w),d2
+            bgt.s   .down
+            move.w  v_swb+6(a5),d2          ; going up: its head under the wall's bottom
+            addq.w  #1,d2
+            sub.w   A_BY0(a2),d2
+            move.w  d2,v_ay(a5,d5.w)
+            tst.w   v_vy(a5,d5.w)           ; a jump stops
+            bpl     .lp
+            move.w  #0,v_vy(a5,d5.w)
+            move.w  #0,v_ysub(a5,d5.w)
+            bra     .lp
+.down       move.w  v_swb+4(a5),d2          ; going down: its feet on the wall's top
+            subq.w  #1,d2
+            sub.w   A_BY1(a2),d2
+            move.w  d2,v_ay(a5,d5.w)
+            cmp.w   #6,A_ROLE(a2)
+            bne     .lp
+            move.w  #0,v_vy(a5,d5.w)
+            move.w  #0,v_ysub(a5,d5.w)
+            move.w  #1,v_gnd(a5,d5.w)
+            bra     .lp
+.out        movem.l (sp)+,d0-d6/a0
+            rts
+
+; solid_walls: actor a2 at d1 (x), d2 (y) overlaps the wall in v_swb -> Z clear
+; (d3 = 1) when it does. Changes d3.
+sw_in:      move.w  d1,d3
+            add.w   A_BX0(a2),d3
+            cmp.w   v_swb+2(a5),d3          ; its left past the wall's right
+            bgt.s   .no
+            move.w  d1,d3
+            add.w   A_BX1(a2),d3
+            cmp.w   v_swb(a5),d3            ; its right before the wall's left
+            blt.s   .no
+            move.w  d2,d3
+            add.w   A_BY0(a2),d3
+            cmp.w   v_swb+6(a5),d3          ; its top below the wall's bottom
+            bgt.s   .no
+            move.w  d2,d3
+            add.w   A_BY1(a2),d3
+            cmp.w   v_swb+4(a5),d3          ; its bottom above the wall's top
+            blt.s   .no
+            moveq   #1,d3
+            rts
+.no         moveq   #0,d3
+            rts
 
 ; ============================================================================
 ;  collisions - bounding boxes trimmed to each sprite's drawn pixels

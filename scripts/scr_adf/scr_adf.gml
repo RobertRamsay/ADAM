@@ -918,10 +918,11 @@ function adam_data_block_raw(_p, _measure = false)
         be32(_b, _spr2_off[a2]);
         var _carry = 0;                  // A_CARRY: bit 0 the player can pick it up and throw it,
         if (_ac.carry) { _carry = 1; }   // bit 1 it can be stood on, bit 2 a diagonal patrol (CARRY_DIAG),
-        if (_ac.stand_on) { _carry |= 2; }   // byte 0 a patrol's distance / 8
+        if (_ac.stand_on || _ac.solid) { _carry |= 2; }   // byte 0 a patrol's distance / 8 (a solid one is stood on too)
         if (_ac.diagonal && (_ac.role == 2 || _ac.role == 3)) { _carry |= 4; }
         if (_ac.column && !_p.tiles_on) { _carry |= 8; }    // bit 3 a column (CARRY_COL): reaches the floor
         if (_ac.ease && _ac.role >= 1 && _ac.role <= 3 && !_ac.diagonal) { _carry |= 16; }   // bit 4 eases at its ends (CARRY_EASE)
+        if (_ac.solid && _ac.role != 0 && _ac.role != 6 && _ac.role != 9) { _carry |= 32; }   // bit 5 a wall to the player (CARRY_SOLID)
         _carry |= clamp(_ac.patrol, 0, PATROL_MAX) << 8;
         be16(_b, _carry);
         var _am = 0;                     // A_AMODE: bit 0 = 8 directions, bit 1 = Fire animations, bit 2 = Hit / Die

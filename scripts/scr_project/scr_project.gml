@@ -166,6 +166,7 @@ function actor_new(_name)
         diagonal : false,       // a patrol (roles 2 / 3): moves at 45 degrees along one line, start_left / start_up pick which way
         column : false,         // reaches the floor: a BOB whose last row goes on down to the bottom; its sides are walls
         ease : false,           // a patrol (roles 1-3, not diagonal): slows down at its ends, fastest in the middle
+        solid : false,          // a wall: the player cannot walk, jump or fall into it (always stood on too)
         aim : 0,                // a shot (role 9): 0 the way the shooter moves, 1 up, 2 down, 3 left, 4 right, 5 at the player, 6 homing missile
         pattern : 0,            // a flyer (role 10): 0 straight, 1 wave, 2 zigzag, 3 homing, 4 with the scenery, 5 comes in and stays (boss)
         enter : 1,              // a flyer's edge: 0 top, 1 right, 2 bottom, 3 left
@@ -1088,6 +1089,12 @@ function project_from_loaded(_raw)
                 var _ez = false;
                 if (is_numeric(_lact.ease)) { _ez = (_lact.ease != 0); }
                 _lact.ease = _ez;
+            }
+            if (!is_bool(_lact.solid))
+            {
+                var _sd = false;
+                if (is_numeric(_lact.solid)) { _sd = (_lact.solid != 0); }
+                _lact.solid = _sd;
             }
             array_push(_acts, _lact);
         }
