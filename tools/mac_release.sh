@@ -46,6 +46,7 @@ step() { echo; echo "==== $*"; }
 [ -x "$RT/bin/igor/osx/x64/Igor" ] || fail "no Igor in $RT (set GM_RUNTIME)"
 [ -f "$GMUSER/licence.plist" ] || fail "no GameMaker licence in '$GMUSER' (sign in to GameMaker, or set GM_USER)"
 security find-identity -v -p codesigning | grep -q "$IDENTITY" || fail "signing identity not in the keychain: $IDENTITY"
+security show-keychain-info login.keychain-db >/dev/null 2>&1 || fail "the login keychain is locked: run this from a Terminal window on the Mac, or from Windows with tools/mac_release_remote.sh"
 [ "$VER" = "$APPVER" ] || fail "option_mac_version $VER and ADAM_VERSION $APPVER disagree"
 [ -f "$WEBHOOK_FILE" ] || fail "no webhook secret at $WEBHOOK_FILE (set WEBHOOK_FILE)"
 grep -q '^#macro ADAM_WEBHOOK_URL "https://' "$WEBHOOK_FILE" || fail "$WEBHOOK_FILE has no webhook URL"
@@ -82,12 +83,19 @@ for ed in $EDITIONS; do
     cp "$WEBHOOK_FILE" "$s/scr_webhook_secret/scr_webhook_secret.gml"
     # App Oven puts the .app in <output dir>/GM_MAC/<project>; keep it in the work folder
     sed -i '' -E "s|\"option_mac_output_dir\":\"[^\"]*\"|\"option_mac_output_dir\":\"$w/gm\"|" "$w/src/options/mac/options_mac.yy"
+    # No identity or team for App Oven (as Amiga Dev Machine's mac_release.sh): the app is
+    # signed below with the Developer ID. With them, runtime 2026.1's App Oven signs with the
+    # team's sandbox entitlements once the project has any (network access) and stops for want
+    # of a provisioning profile; without them it ends "Selected entitlements require explicit
+    # Signing Identifier" once the .app is complete, so that counts as built below.
+    sed -i '' -E 's/"option_mac_signing_identity":"[^"]*"/"option_mac_signing_identity":""/; s/"option_mac_team_id":"[^"]*"/"option_mac_team_id":""/' "$w/src/options/mac/options_mac.yy"
     cd "$w"
     "$RT/bin/igor/osx/x64/Igor" -j=8 --project="$w/src/ADAM.yyp" --user="$GMUSER" \
         --runtimePath="$RT" --temp="$w/tmp" --cache="$w/cache" --of="$w/out" --tf="$base.zip" \
         --runtime=VM -- Mac PackageZip > "$OUT/${base}_build.log" 2>&1 || true
     built=$(find "$w/gm" -maxdepth 3 -name "$APPNAME.app" -type d | head -1)
-    if ! grep -q "App Oven Result: 0" "$OUT/${base}_build.log" || [ -z "$built" ]; then
+    if ! grep -q -e "App Oven Result: 0" -e "Selected entitlements require explicit Signing Identifier" "$OUT/${base}_build.log" \
+        || [ -z "$built" ] || [ ! -x "$built/Contents/MacOS/Mac_Runner" ] || [ ! -f "$built/Contents/Resources/game.ios" ]; then
         tail -40 "$OUT/${base}_build.log"
         fail "the GameMaker build failed (log: $OUT/${base}_build.log)"
     fi
