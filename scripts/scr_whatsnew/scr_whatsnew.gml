@@ -9,6 +9,17 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.3.7",
+            items : [
+                "Tiles page: 'When touched' - a tile can be taken (gems, coins: points, sound and the goal counter, without using any of a tile world's 7 actors) or hurt the player (spikes, lava).",
+                "Logic page: WHEN 'The level's goal is reached' - show the exit door when everything is collected, then a 'Go to the next level' rule ends the level when the player touches it.",
+                "Levels page: each level can have its own goal - collect 10 gems on level 1 and 15 on level 2 (0 = the same as level 1).",
+                "Games: collecting something no longer pauses the game for a moment - the HUD now redraws only the numbers that change, and its text is drawn faster.",
+                "Games: no more flash of garbage when a tile world goes from a level to the next level's card.",
+                "The editor draws its pages faster and slows down to save power when you are not using it."
+            ]
+        },
+        {
             ver : "1.3.6",
             items : [
                 "Fixed: games built with ADAM 1.3.5 loaded and then stopped on a dark blue screen. Sorry! Build your game again with 1.3.6 and it plays as before.",
