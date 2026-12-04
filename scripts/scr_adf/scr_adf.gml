@@ -7,7 +7,7 @@
 
 #macro ADF_SIZE 901120
 #macro ADF_HDR 120
-#macro WHEN_DISK_MAX 23         // the last WHEN the engine knows (run_rules' jump table)
+#macro WHEN_DISK_MAX 24         // the last WHEN the engine knows (run_rules' jump table)
 #macro DO_DISK_MAX 44           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
