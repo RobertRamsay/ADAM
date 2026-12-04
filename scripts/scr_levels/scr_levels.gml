@@ -285,13 +285,18 @@ function ws_levels_draw(_x1, _y1, _x2, _y2)
     {
         var _ac = proj.actors[d];
         if (!actor_on_level(_ac, lvl_sel + 1)) { continue; }
-        var _ay = _ac.y;
-        if (_ac.role == 6 || _ac.role == 7 || _ac.role == 8)
+        for (var k = actor_place_count(_ac) - 1; k >= 0; k--)
         {
-            var _bb = sprite_bottom(_ac.sprite);
-            _ay = _lev.heights[clamp(_ac.x + 8, 0, BD_W - 1)] - _bb - 1;
+            // the actor, and its copies when they are placed on the map
+            var _kxy = actor_copy_xy(_ac, k);
+            var _ay = _kxy[1];
+            if (_ac.role == 6 || _ac.role == 7 || _ac.role == 8)
+            {
+                var _bb = sprite_bottom(_ac.sprite);
+                _ay = _lev.heights[clamp(_kxy[0] + 8, 0, BD_W - 1)] - _bb - 1;
+            }
+            draw_sprite_amiga_cols(_ac.sprite, _fx + _kxy[0] * _scale, _fy + _ay * _scale, _scale, actor_cols_from(_alloc, d), 0.9);
         }
-        draw_sprite_amiga_cols(_ac.sprite, _fx + _ac.x * _scale, _fy + _ay * _scale, _scale, actor_cols_from(_alloc, d), 0.9);
     }
     // shape the ground by drawing the hill line
     var _hot2 = ui_register("lvl_canvas", _fx, _fy, _fx + _fw, _fy + _fh, "Shape the hills|Drag with the left button to draw where the ground is. Right-drag smooths it. Generate on the right makes fresh hills from the seed.");

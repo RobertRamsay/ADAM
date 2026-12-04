@@ -195,11 +195,13 @@ function lite_trim(_p, _warn)
         for (var r = 0; r < array_length(_p.rules); r++)
         {
             var _ru = _p.rules[r];
-            var _far = (_ru.a >= _keepn || _ru.b >= _keepn || (_ru.target >= _keepn && do_target_is_actor(_ru.act)));
+            // only the actors the rule really uses (as disk_expand): a leftover a / b of a WHEN
+            // that names no actor, or the target of a DO that has none, does not count
+            var _far = ((_ru.a >= _keepn && when_uses_a(_ru.when)) || (_ru.b >= _keepn && when_uses_b(_ru.when)) || (_ru.target >= _keepn && do_target_used(_ru.act)));
             if (_ru.value >= _keepn && do_value_is_actor(_ru.act)) { _far = true; }
             for (var mq = 0; mq < array_length(_ru.more); mq++)
             {
-                if (_ru.more[mq].target >= _keepn && do_target_is_actor(_ru.more[mq].act)) { _far = true; }
+                if (_ru.more[mq].target >= _keepn && do_target_used(_ru.more[mq].act)) { _far = true; }
                 if (_ru.more[mq].value >= _keepn && do_value_is_actor(_ru.more[mq].act)) { _far = true; }
             }
             for (var fq = 0; fq < array_length(_ru.ifs); fq++)       // IF position lines name two actors

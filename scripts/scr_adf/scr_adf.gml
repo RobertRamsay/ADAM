@@ -540,7 +540,7 @@ function disk_expand(_p, _warn = undefined)
         var _ai = _out[d][0];
         var _ac = struct_overlay({}, _acts[_ai]);
         var _ck = d - _first[_ai];
-        if (_acts[_ai].copies_placed && _ck > 0 && !_spawned[_ai])
+        if (actor_place_count(_acts[_ai]) > 1 && _ck > 0 && !_spawned[_ai])
         {
             // copies placed on the map: each starts where it was put, shown as the actor is
             var _cxy = actor_copy_xy(_acts[_ai], _ck);

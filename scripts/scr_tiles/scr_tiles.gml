@@ -687,6 +687,12 @@ function tile_set_size(_new)
         var _ac = proj.actors[a];
         _ac.x = clamp(round(_ac.x * _new / _old), 0, proj.map_w * _new - SPR_W);
         _ac.y = clamp(round(_ac.y * _new / _old), 0, proj.map_h * _new - SPR_H);
+        for (var ck = 0; ck < array_length(_ac.copy_at); ck++)
+        {
+            // its copies placed on the map stay on the same tiles
+            _ac.copy_at[ck].x = clamp(round(_ac.copy_at[ck].x * _new / _old), 0, proj.map_w * _new - SPR_W);
+            _ac.copy_at[ck].y = clamp(round(_ac.copy_at[ck].y * _new / _old), 0, proj.map_h * _new - SPR_H);
+        }
     }
     tile_camx = round(tile_camx * _new / _old);
     tile_camy = round(tile_camy * _new / _old);
@@ -1619,7 +1625,7 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     for (var d = array_length(proj.actors) - 1; d >= 0 && !_shm; d--)
     {
         var _ac = proj.actors[d];
-        if (proj.levels_on && !actor_on_level(_ac, tmap_lvl + 1)) { continue; }   // not on the level 'Map for' shows
+        if (level_maps_on() && !actor_on_level(_ac, tmap_lvl + 1)) { continue; }   // not on the level 'Map for' shows (one shared map: all)
         var _alpha = 1;
         if (!_ac.visible) { _alpha = 0.4; }
         for (var k = actor_place_count(_ac) - 1; k >= 0; k--)

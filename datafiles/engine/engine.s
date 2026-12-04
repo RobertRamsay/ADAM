@@ -752,6 +752,28 @@ in_super:   move.w  #$2700,sr               ; mask all CPU interrupts while taki
             bsr     init_display
             bsr     hit_masks
 
+; A_OFF of every actor for v_level (1 = not on it: before A_FROM or after A_LAST, 0 = on it).
+; init_actors sets it at each level start; game_restart calls this first, so WHEN 5 'game
+; starts' rules (run before the first level card) see the level the game starts on. Keeps
+; the registers.
+level_offs: movem.l d0-d1/a0,-(sp)
+            move.w  H_NACT(a4),d1
+            beq.s   .r
+            move.l  H_ACTORS(a4),d0
+            lea     0(a4,d0.l),a0
+            subq.w  #1,d1
+.lp         move.w  #0,A_OFF(a0)
+            move.w  v_level(a5),d0
+            cmp.w   A_FROM(a0),d0
+            blt.s   .off
+            cmp.w   A_LAST(a0),d0
+            ble.s   .nx
+.off        move.w  #1,A_OFF(a0)
+.nx         lea     ACT_SIZE(a0),a0
+            dbf     d1,.lp
+.r          movem.l (sp)+,d0-d1/a0
+            rts
+
 ; A new game (and where end_screen comes back to after game over / win).
 ; Resets the stack (anything on it is dropped), score, lives, power-ups,
 ; items and the palette, clears the screen of sprites, shows the title
@@ -795,7 +817,8 @@ game_restart:
             moveq   #16,d2
             bsr     centre_text
             bsr     wait_fire
-.notitle    moveq   #5,d0                   ; 'the game starts' rules
+.notitle    bsr     level_offs              ; who is on the starting level, for these rules
+            moveq   #5,d0                   ; 'the game starts' rules
             bsr     run_when_rules
             bra.s   level_card
 

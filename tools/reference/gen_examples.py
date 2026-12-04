@@ -937,7 +937,7 @@ def disk_project(p):
     for d,(i,typ) in enumerate(out):
         a=dict(p['actors'][i])
         k=d-first[i]
-        if a.get('copies_placed') and k>0 and i not in spawned:
+        if a.get('copies_placed') and a['role'] not in (0,6) and k>0 and i not in spawned:   # (actor_place_count)
             # copies placed on the map (scr_ws_actors actor_copy_xy): each where it was put, shown as the actor is
             at=a.get('copy_at',[])
             if k-1<len(at): a['x'],a['y']=at[k-1]['x'],at[k-1]['y']
