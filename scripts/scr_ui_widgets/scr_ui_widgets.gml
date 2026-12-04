@@ -66,6 +66,8 @@ function ui_frame_begin()
     if (!ui_held || ui_pressed_raw) { ui_repeat_id = ""; }
     ui_focus_claimed = false;
     ui_wheel = 0;
+    // fades keep their pace however many frames a second there are (idle = fewer)
+    ui_anim_k = 1 - power(0.78, clamp(delta_time / 16667, 0.25, 6));
     if (mouse_wheel_up())   { ui_wheel = 1; }
     if (mouse_wheel_down()) { ui_wheel = -1; }
 
@@ -220,7 +222,7 @@ function ui_anim_to(_id, _target)
 {
     var _v = ds_map_find_value(ui_anim, _id);
     if (is_undefined(_v)) { _v = 0; }
-    _v = lerp(_v, _target, 0.22);
+    _v = lerp(_v, _target, ui_anim_k);
     if (abs(_v - _target) < 0.01) { _v = _target; }
     ds_map_replace(ui_anim, _id, _v);
     return _v;

@@ -8,6 +8,8 @@
 /// Mouse clicks on controls are not handled here: the widgets read them
 /// while they draw in Draw_64.
 
+if (prof_on) { prof_step_t0 = get_timer(); }
+
 // full-screen window on launch (done a frame late so the runner has a window)
 startup_frames += 1;
 if (startup_frames == 2)
@@ -76,15 +78,36 @@ if (keyboard_check_pressed(vk_f12) && keyboard_check(vk_shift))
 // step right back while another window (FS-UAE) has the focus, so the
 // emulator gets the CPU and GPU instead of ADAM redrawing at full speed
 var _focus = window_has_focus();
+if (prof_on) { _focus = true; }     // dev profiling runs at full speed in the background
 if (_focus != app_focused)
 {
     app_focused = _focus;
-    if (_focus) { game_set_speed(60, gamespeed_fps); }
-    else { game_set_speed(10, gamespeed_fps); }
     // back from another program while full screen: some graphics cards lose
     // the screen meanwhile and show black, so set it up afresh (the backdrop,
     // sprite and hill images are rebuilt by themselves when they are missing)
     if (_focus && window_get_fullscreen()) { display_reset(app_aa, true); }
+}
+// and while nobody touches the mouse or keys (and nothing plays) ease off to
+// IDLE_FPS: the screen looks the same, the fans stay quiet. Animations run by
+// the clock, so they keep their pace (a little less smooth). The first move
+// of the mouse or a key brings back 60 at once.
+var _wmx = window_mouse_get_x();
+var _wmy = window_mouse_get_y();
+var _busy = (_wmx != idle_mx || _wmy != idle_my);
+idle_mx = _wmx;
+idle_my = _wmy;
+if (mouse_check_button(mb_any) || mouse_wheel_up() || mouse_wheel_down() || keyboard_check(vk_anykey)) { _busy = true; }
+if (mus_playing || ls_playing || machine_pick_active || prof_on) { _busy = true; }
+if (preview_inst != -1 && audio_is_playing(preview_inst)) { _busy = true; }
+if (_busy) { idle_time = 0; }
+else { idle_time += delta_time / 1000000; }
+var _fps = 60;
+if (!_focus) { _fps = 10; }
+else if (idle_time > IDLE_AFTER) { _fps = IDLE_FPS; }
+if (_fps != app_fps)
+{
+    app_fps = _fps;
+    game_set_speed(_fps, gamespeed_fps);
 }
 
 // interface scale for HD / QHD / 4K
@@ -159,3 +182,5 @@ if (_cap != caption_last)
     caption_last = _cap;
     window_set_caption(_cap);
 }
+
+if (prof_on) { prof_step_us += get_timer() - prof_step_t0; }

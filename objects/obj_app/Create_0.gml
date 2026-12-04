@@ -69,6 +69,7 @@ ui_help_title = "";
 ui_help_body = "";
 ui_rects = ds_map_create();
 ui_anim = ds_map_create();
+ui_anim_k = 0.22;           // ui_anim_to's step this frame (0.22 at 60 fps; more when frames are slower)
 ui_scroll = ds_map_create();
 ui_focus = "";
 ui_focus_claimed = false;
@@ -134,6 +135,12 @@ global.FSUAE_PAD_NAMES = ["Keyboard", "Gamepad"];
 global.EMU_NAMES = ["FS-UAE", "AMULET"];
 if (os_type == os_macosx) { global.EMU_NAMES = ["FS-UAE", "AMULET", "vAmiga"]; }
 app_focused = true;
+#macro IDLE_AFTER 2          // seconds without mouse or keys before the editor eases off
+#macro IDLE_FPS 20           // frames a second while idle (60 while in use, 10 behind another window)
+app_fps = 60;               // the speed last set with game_set_speed (Step)
+idle_time = 0;              // seconds since the mouse moved or a key or button was down
+idle_mx = 0;                // the mouse in the window last frame
+idle_my = 0;
 logo_quit_k = 0;            // top-left ball fading into the quit X (0 ball - 1 X)
 confirm_active = false;     // "Are you sure?" panel (scr_confirm)
 // ADAM's own file box (scr_file_pick; Linux, where GameMaker has no system file boxes)
@@ -627,6 +634,14 @@ shot_h = 1080;
 shot_surf = -1;
 shot_sx = 1;
 shot_sy = 1;
+// -adam_prof (with -adam_shots): time each page instead of saving pictures
+prof_on = false;
+prof_step_t0 = 0;
+prof_step_us = 0;
+prof_page_us = 0;
+prof_rest_us = 0;
+prof_n = 0;
+prof_report = "";
 shot_pages = [
     { ws : WS_HOME,     panel : 0, name : "home" },
     { ws : WS_BACKDROP, panel : 0, name : "backdrop" },
