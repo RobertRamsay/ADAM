@@ -1192,7 +1192,7 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
             array_push(_ln, _lnm);
         }
         var _obw = 96;
-        var _lsel = ui_dropdown("tile_maplvl", _x1 + 16, _ly, _lw - 32 - _obw - 8, 30, _ln, tmap_lvl, "Map for|Each level can have a map of its own (the same size, the same tiles): pick a level to see the map it plays on. A level without one plays on level 1's map. The actors start in the same places on every level.");
+        var _lsel = ui_dropdown("tile_maplvl", _x1 + 16, _ly, _lw - 32 - _obw - 8, 30, _ln, tmap_lvl, "Map for|Each level can have a map of its own (the same size, the same tiles): pick a level to see the map it plays on. A level without one plays on level 1's map. The map shows the actors on that level (Actors page: 'Joins on level', 'Leaves after level'); an actor starts in the same place on every level it is on.");
         if (_lsel != tmap_lvl)
         {
             tmap_lvl = _lsel;
@@ -1615,6 +1615,7 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     for (var d = array_length(proj.actors) - 1; d >= 0 && !_shm; d--)
     {
         var _ac = proj.actors[d];
+        if (proj.levels_on && !actor_on_level(_ac, tmap_lvl + 1)) { continue; }   // not on the level 'Map for' shows
         var _ax = _dx + (_ac.x - tile_camx) * _sc;
         var _ay = _dy + (_ac.y - tile_camy) * _sc;
         if (_ax < _dx - SPR_W * _sc || _ay < _dy - SPR_H * _sc || _ax > _dx + _vw * _sc || _ay > _dy + _vh * _sc) { continue; }

@@ -723,8 +723,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         ui_heading(_fx2, _y, "Joins on level");
         set_val(_s, "from_level", ui_stepper("act_from", _fx2, _y + 18, _half, _s.from_level, 1, LEVEL_MAX, "Joins on level|The first level this actor appears on - add an extra enemy every level."), "actfrom");
-        ui_heading(_fx2 + _half + 12, _y, "+1 speed every");
-        set_val(_s, "faster_every", ui_stepper("act_fast", _fx2 + _half + 12, _y + 18, _half, _s.faster_every, 0, LEVEL_MAX, "Faster on later levels|0 = never. 3 = one step faster on levels 4, 7 and 10."), "actfast");
+        if (_s.to_level < _s.from_level) { _s.to_level = _s.from_level; }
+        ui_heading(_fx2 + _half + 12, _y, "Leaves after level");
+        set_val(_s, "to_level", ui_stepper("act_to", _fx2 + _half + 12, _y + 18, _half, _s.to_level, _s.from_level, LEVEL_MAX, "Leaves after level|The last level this actor appears on. Joins on 2 and leaves after 2 = only on level 2, so each level can have actors of its own (a room of its own in a tile world). 10 = it stays to the end."), "actto");
+        _y += 62;
+        ui_heading(_fx2, _y, "+1 speed every");
+        set_val(_s, "faster_every", ui_stepper("act_fast", _fx2, _y + 18, _half, _s.faster_every, 0, LEVEL_MAX, "Faster on later levels|0 = never. 3 = one step faster on levels 4, 7 and 10."), "actfast");
         _y += 62;
     }
 

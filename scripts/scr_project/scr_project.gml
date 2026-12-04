@@ -158,6 +158,7 @@ function actor_new(_name)
         anim_flip : false,      // frames turn round when it moves left
         anim_dirs : false,      // (older files; the 8 directions are on when they have frames)
         from_level : 1,
+        to_level : LEVEL_MAX,   // the last level it is on (Actors page 'Leaves after level'; A_LAST)
         faster_every : 0,
         bob : false,            // ADAM Pro: drawn by the blitter instead of a hardware sprite
         carry : false,          // the player picks it up (fire on it) and throws it (fire again)
@@ -1073,6 +1074,10 @@ function project_from_loaded(_raw)
             }
             if (!is_numeric(_lact.jump_strength)) { _lact.jump_strength = 5; }
             _lact.jump_strength = clamp(floor(_lact.jump_strength), 1, 15);
+            if (!is_numeric(_lact.from_level)) { _lact.from_level = 1; }
+            _lact.from_level = clamp(floor(_lact.from_level), 1, LEVEL_MAX);
+            if (!is_numeric(_lact.to_level)) { _lact.to_level = LEVEL_MAX; }
+            _lact.to_level = clamp(floor(_lact.to_level), _lact.from_level, LEVEL_MAX);
             if (!is_numeric(_lact.patrol)) { _lact.patrol = 0; }
             _lact.patrol = clamp(floor(_lact.patrol), 0, PATROL_MAX);
             if (!is_bool(_lact.diagonal))
