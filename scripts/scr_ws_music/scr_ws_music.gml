@@ -266,8 +266,12 @@ function music_import_mod()
         toast("A game can have up to " + string(MUS_SONG_MAX) + " songs - delete one first", 1);
         return;
     }
-    var _f = get_open_filename("ProTracker module|*.mod", "");
-    if (_f == "") { return; }
+    file_pick(false, "ProTracker module|*.mod", "", "Import a ProTracker module", music_import_mod_file, 0);
+}
+
+/// file_pick answer of music_import_mod: reads the module and adds it as a song
+function music_import_mod_file(_f, _unused)
+{
     var _raw = mod_read(_f);
     if (is_undefined(_raw)) { return; }
     var _ms = modsong_sanitize(_raw);
@@ -291,8 +295,12 @@ function music_import_mod()
 /// ProTracker module (song_to_modsong, then mod_write in scr_mod)
 function music_export_mod(_song)
 {
-    var _f = get_save_filename("ProTracker module|*.mod", _song.name + ".mod");
-    if (_f == "") { return; }
+    file_pick(true, "ProTracker module|*.mod", _song.name + ".mod", "Export the song as a module", music_export_mod_file, _song);
+}
+
+/// file_pick answer of music_export_mod: writes song _song there
+function music_export_mod_file(_f, _song)
+{
     var _ms = song_to_modsong(_song);
     if (is_undefined(_ms)) { return; }
     var _b = mod_write(_ms);

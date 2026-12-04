@@ -1100,13 +1100,7 @@ function loadscr_page_draw(_x1, _y1, _x2, _y2, _lw, _rw)
     {
         if (_ns == 1 && array_length(_l.pixels) != BD_W * BD_H)
         {
-            var _f = get_open_filename("Pictures|*.png;*.jpg;*.jpeg;*.gif", "");
-            if (_f != "")
-            {
-                undo_mark("lsimp" + string(current_time));
-                if (loadscr_import_picture(_l, _f)) { toast("Loading screen picture imported with " + string(1 << _l.depth) + " colours", 0); }
-                else { toast("That picture could not be read", 1); }
-            }
+            file_pick(false, "Pictures|*.png;*.jpg;*.jpeg;*.gif", "", "Import a loading screen picture", loadscr_import_file, _l);
         }
         else { set_val(_l, "source", _ns, "lssrc"); }
     }
@@ -1115,13 +1109,7 @@ function loadscr_page_draw(_x1, _y1, _x2, _y2, _lw, _rw)
     {
         if (ui_button("ls_import", _fx, _y, _half, 30, "Import...", "Import a picture|Fits a PNG (or JPG / GIF) into 320 x 256 and cuts it down to the colours on the right, with the dither below.", BTN_NORMAL))
         {
-            var _f2 = get_open_filename("Pictures|*.png;*.jpg;*.jpeg;*.gif", "");
-            if (_f2 != "")
-            {
-                undo_mark("lsimp" + string(current_time));
-                if (loadscr_import_picture(_l, _f2)) { toast("Loading screen picture imported with " + string(1 << _l.depth) + " colours", 0); }
-                else { toast("That picture could not be read", 1); }
-            }
+            file_pick(false, "Pictures|*.png;*.jpg;*.jpeg;*.gif", "", "Import a loading screen picture", loadscr_import_file, _l);
         }
         var _nd = ui_stepper("ls_depth", _fx + _half + 8, _y, _half, _l.depth, 1, _md, "Colours|Bitplanes of the picture: 1 = 2 colours up to 5 = 32 (A1200: 8 = 256). Fewer colours load faster and use less chip RAM. Going down keeps the picture (each pixel takes the nearest colour left); going up needs Import again to use the new colours.");
         if (_nd != _l.depth)
@@ -1399,14 +1387,7 @@ function loadscr_page_draw(_x1, _y1, _x2, _y2, _lw, _rw)
     ls_pen = max(1, loadscr_pal_grid("ls_pal", _gx, _gy + 18, _cell, _cols, ls_pen, "Colour|A colour of the loading screen's picture to draw with (right-click on the piece makes a pixel see-through)."));
     if (ui_button("ls_strip", _gx, _y2 - 16 - 34, _gw, 32, "Import PNG strip...", "Import the bar|A PNG of the left cap, the middle tile and the right cap side by side: three equal parts (or exactly left + middle + right wide). Its height becomes the bar's; see-through pixels stay see-through; colours become the picture's nearest.", BTN_NORMAL))
     {
-        var _f3 = get_open_filename("PNG picture|*.png", "");
-        if (_f3 != "")
-        {
-            undo_mark("lsstrip" + string(current_time));
-            var _err = loadscr_import_strip(_l, ls_pic, _f3);
-            if (_err == "") { toast("Bar pieces imported", 0); }
-            else { toast(_err, 1); }
-        }
+        file_pick(false, "PNG picture|*.png", "", "Import the bar as a PNG strip", loadscr_strip_file, _l);
     }
 }
 
@@ -1468,4 +1449,21 @@ function loadscr_pics_panel(_l, _x, _y, _w)
         array_delete(_l.pics, ls_psel, 1);
         ls_psel = max(0, ls_psel - 1);
     }
+}
+
+/// file_pick answer of the loading screen's picture Import: into loading screen _l
+function loadscr_import_file(_f, _l)
+{
+    undo_mark("lsimp" + string(current_time));
+    if (loadscr_import_picture(_l, _f)) { toast("Loading screen picture imported with " + string(1 << _l.depth) + " colours", 0); }
+    else { toast("That picture could not be read", 1); }
+}
+
+/// file_pick answer of 'Import PNG strip...': the bar pieces of loading screen _l
+function loadscr_strip_file(_f, _l)
+{
+    undo_mark("lsstrip" + string(current_time));
+    var _err = loadscr_import_strip(_l, ls_pic, _f);
+    if (_err == "") { toast("Bar pieces imported", 0); }
+    else { toast(_err, 1); }
 }

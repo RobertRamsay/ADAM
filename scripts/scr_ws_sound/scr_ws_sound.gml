@@ -565,17 +565,7 @@ function sound_sample_panel(_s, _fx, _y, _colw, _cx1, _x2, _y1, _y2)
 {
     if (ui_button("snd_import", _fx, _y, _colw, 38, "Import WAV...", "Import sample|Loads a .WAV file (8, 16, 24 or 32-bit, mono or stereo, any rate). Up to 10 seconds are kept; stereo is mixed to mono.", BTN_ACCENT))
     {
-        var _f = get_open_filename("WAV sound|*.wav", "");
-        if (_f != "")
-        {
-            undo_mark("sndimport" + string(current_time));
-            if (sfx_import_wav(_s, _f))
-            {
-                toast("Sample imported", 0);
-                sfx_preview_play(_s);
-            }
-            else { toast("Could not read that WAV file", 2); }
-        }
+        file_pick(false, "WAV sound|*.wav", "", "Import a WAV sample", sound_import_file, _s);
     }
     _y += 46;
     if (_s.smp == "")
@@ -690,4 +680,16 @@ function sound_sample_panel(_s, _fx, _y, _colw, _cx1, _x2, _y1, _y2)
         else { sfx_preview_play(_s); }
     }
     sound_sample_keyboard(_s, _gx, _y2 - 104, _gw, 92);
+}
+
+/// file_pick answer of 'Import WAV...': the sample goes into sound _s and plays
+function sound_import_file(_f, _s)
+{
+    undo_mark("sndimport" + string(current_time));
+    if (sfx_import_wav(_s, _f))
+    {
+        toast("Sample imported", 0);
+        sfx_preview_play(_s);
+    }
+    else { toast("Could not read that WAV file", 2); }
 }

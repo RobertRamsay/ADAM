@@ -295,6 +295,7 @@ function shortcuts_step()
     if (machine_pick_active) { return; }
     if (about_active) { return; }
     if (confirm_active) { return; }
+    if (fpick_active) { return; }
     if (whatsnew_active) { return; }
     if (submit_active || crash_active) { return; }
     var _ctrl = keyboard_check(vk_control);

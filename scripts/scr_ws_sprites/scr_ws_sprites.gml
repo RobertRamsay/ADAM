@@ -367,8 +367,7 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
     _y += 62;
     if (ui_button("spr_import", _fx, _y, _fw, 32, "Import picture or sheet...", "Import a picture or sprite sheet|Loads a PNG, JPG, GIF, BMP or Amiga IFF (Deluxe Paint pictures and brushes). One picture becomes this sprite; a sheet (a grid of frames) fills this slot and the ones after it. You set the cell size, margins and spacing, and the see-through colour; each sprite gets the 3 colours that suit it best, or - from an indexed picture - keeps the colour numbers you drew it with.", BTN_ACCENT))
     {
-        var _f = get_open_filename("Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.iff;*.ilbm;*.lbm;*.bbm|Amiga IFF|*.iff;*.ilbm;*.lbm;*.bbm", "");
-        if (_f != "") { spr_import_open(_f); }
+        file_pick(false, "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.iff;*.ilbm;*.lbm;*.bbm|Amiga IFF|*.iff;*.ilbm;*.lbm;*.bbm", "", "Import a picture or sprite sheet", sprites_import_file, 0);
     }
     _y += 44;
     // pens 1..3 = the sprite's three colours (pen 0, see-through, is the right mouse button)
@@ -980,4 +979,10 @@ function spr_import_draw(_x1, _y1, _x2, _y2, _rw)
     {
         spr_import_close();
     }
+}
+
+/// file_pick answer of 'Import picture or sheet...': opens the import panel on that file
+function sprites_import_file(_path, _unused)
+{
+    spr_import_open(_path);
 }

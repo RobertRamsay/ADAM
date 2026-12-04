@@ -92,6 +92,7 @@
     {"id":{"name":"scr_about","path":"scripts/scr_about/scr_about.yy",},},
     {"id":{"name":"scr_adf","path":"scripts/scr_adf/scr_adf.yy",},},
     {"id":{"name":"scr_confirm","path":"scripts/scr_confirm/scr_confirm.yy",},},
+    {"id":{"name":"scr_file_pick","path":"scripts/scr_file_pick/scr_file_pick.yy",},},
     {"id":{"name":"scr_examples","path":"scripts/scr_examples/scr_examples.yy",},},
     {"id":{"name":"scr_gfx","path":"scripts/scr_gfx/scr_gfx.yy",},},
     {"id":{"name":"scr_lessons","path":"scripts/scr_lessons/scr_lessons.yy",},},

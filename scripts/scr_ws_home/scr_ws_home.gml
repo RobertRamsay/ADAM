@@ -1,17 +1,23 @@
 /// ADAM - Home workspace
 
 /// Saves the project to proj_path. _save_as true (or no path yet) asks for a file
-/// name first (".adam" added when it has no extension); cancelling saves nothing.
+/// name first (file_pick, then home_save_to); cancelling saves nothing.
 function home_save(_save_as)
 {
-    var _path = proj_path;
-    if (_save_as || _path == "")
+    if (_save_as || proj_path == "")
     {
-        _path = get_save_filename("ADAM project|*.adam", proj.name + ".adam");
-        if (_path == "") { return; }
-        if (filename_ext(_path) == "") { _path += ".adam"; }
+        file_pick(true, "ADAM project|*.adam", proj.name + ".adam", "Save the project", home_save_to, 0);
+        return;
     }
-    project_save_to(_path);
+    project_save_to(proj_path);
+}
+
+/// file_pick answer of home_save: saves there (".adam" added when it has no extension)
+function home_save_to(_path, _unused)
+{
+    var _p = _path;
+    if (filename_ext(_p) == "") { _p += ".adam"; }
+    project_save_to(_p);
 }
 
 /// Home 'Open' button: asks first when there are unsaved changes (confirm box,
@@ -30,8 +36,13 @@ function home_open()
 /// _unused: the confirm box's callback argument.
 function home_open_now(_unused)
 {
-    var _path = get_open_filename("ADAM project|*.adam", "");
-    if (_path != "") { project_load_from(_path); }
+    file_pick(false, "ADAM project|*.adam", "", "Open a project", home_open_file, 0);
+}
+
+/// file_pick answer of home_open_now: loads that .adam file
+function home_open_file(_path, _unused)
+{
+    project_load_from(_path);
 }
 
 /// Home 'New' button: asks first when there are unsaved changes (confirm box,

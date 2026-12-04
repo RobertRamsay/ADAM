@@ -136,6 +136,22 @@ if (os_type == os_macosx) { global.EMU_NAMES = ["FS-UAE", "AMULET", "vAmiga"]; }
 app_focused = true;
 logo_quit_k = 0;            // top-left ball fading into the quit X (0 ball - 1 X)
 confirm_active = false;     // "Are you sure?" panel (scr_confirm)
+// ADAM's own file box (scr_file_pick; Linux, where GameMaker has no system file boxes)
+fpick_active = false;       // the box is up
+fpick_anim = 0;             // 0..1 as it slides in
+fpick_save = false;         // a Save box (else Open)
+fpick_title = "";
+fpick_func = -1;            // runs as fpick_func(path, fpick_arg) with the file chosen
+fpick_arg = 0;
+fpick_pats = { all : true, exts : [], names : [] };   // the filter (fpick_patterns)
+fpick_dir = "";             // the folder shown
+fpick_pathtext = "";        // the Folder line as typed
+fpick_name = "";            // the File name line
+fpick_list = [];            // { name, dir } of the folder shown
+fpick_sel = -1;             // the row picked
+fpick_click = -1;           // the row clicked last and when (double-click)
+fpick_click_t = 0;
+fpick_lastdir = "";         // the folder of the last file chosen (the next box starts there)
 confirm_anim = 0;
 confirm_title = "";
 confirm_body = "";

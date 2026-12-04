@@ -49,6 +49,7 @@ whatsnew_draw(gui_w, gui_h);
 submit_draw(gui_w, gui_h);
 machine_pick_draw(gui_w, gui_h);
 crash_draw(gui_w, gui_h);
+fpick_draw(gui_w, gui_h);
 confirm_draw(gui_w, gui_h);
 // last, so a help bubble is never hidden under the corner cards or panels
 // (and the controls on those cards and panels get their bubbles too)

@@ -6,17 +6,45 @@ function build_log_add(_text, _kind)
     if (array_length(build_log) > 200) { array_delete(build_log, 0, 1); }
 }
 
-/// Asks where to save the .adf (file dialog, named after the game) and stores it
-/// in out_path and the settings ini. Returns false when the dialog is cancelled.
-function build_choose_output()
+/// Asks where to save the .adf (file_pick, named after the game); build_output_set
+/// stores the answer. _build_after: then build the disk (Build with no disk chosen
+/// yet). Cancelling does neither.
+function build_choose_output(_build_after)
 {
     var _name = string_replace_all(proj.name, " ", "_");
-    var _p = get_save_filename("Amiga disk image|*.adf", _name + ".adf");
-    if (_p == "") { return false; }
+    file_pick(true, "Amiga disk image|*.adf", _name + ".adf", "Save the disk as", build_output_set, _build_after);
+}
+
+/// file_pick answer of build_choose_output: out_path (".adf" added) and the settings
+/// ini; builds the disk when _build_after
+function build_output_set(_path, _build_after)
+{
+    var _p = _path;
     if (string_lower(filename_ext(_p)) != ".adf") { _p += ".adf"; }
     out_path = _p;
     settings_save();
-    return true;
+    if (_build_after) { build_ws_build(false); }
+}
+
+/// file_pick answer of the AMULET Find button
+function build_amulet_set(_path, _unused)
+{
+    amulet_path = _path;
+    emu_choice = 1;
+    settings_save();
+}
+
+/// file_pick answer of the FS-UAE Find button
+function build_fsuae_set(_path, _unused)
+{
+    fsuae_path = _path;
+    settings_save();
+}
+
+/// file_pick answer of the Kickstart ROM Find button
+function build_kick_set(_path, _unused)
+{
+    kick_path_set(_path);
 }
 
 /// True when God mode is on with something ticked
@@ -61,8 +89,8 @@ function build_ws_build(_run, _start = 0, _god = true)
         }
         else
         {
-            if (!build_choose_output()) { return; }
-            _path = out_path;
+            build_choose_output(true);      // asks, then builds (build_output_set)
+            return;
         }
     }
     var _t0 = current_time;
@@ -269,7 +297,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
 
     if (build_path_row("build_outpath", _fx, _y, _fw, "Disk file", out_path, "(you will be asked the first time you build)", "Change", "Disk file|Choose where the .ADF file is saved."))
     {
-        build_choose_output();
+        build_choose_output(false);
     }
     _y += 60;
     var _two = ui_toggle("build_disk2", _fx, _y, "Level music and maps on a second disk", proj.disk2_music, "Second disk|Puts the songs your levels start with, and the levels' own tile maps (Tiles page), on disk 2 (" + "<name>_disk2.adf, next to the game disk), leaving the game disk more room - only one level's map is in chip RAM at a time. The game asks for disk 2 the first time a level needs it - or reads it from a second drive (DF1) - while the level card is up. ADAM does this by itself when a game does not fit on one disk or in chip RAM. Songs a 'play music' rule plays, and level 1's map, stay on the game disk.");
@@ -330,13 +358,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
     {
         var _af = "AMULET|AMULET.exe";
         if (os_type == os_macosx) { _af = "AMULET|*.app"; }
-        var _a = get_open_filename(_af, "");
-        if (_a != "")
-        {
-            amulet_path = _a;
-            emu_choice = 1;
-            settings_save();
-        }
+        file_pick(false, _af, "", "Find AMULET", build_amulet_set, 0);
     }
     if (ui_hot == "build_amulet" && ui_rpressed)
     {
@@ -379,12 +401,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
     {
         var _filter = "FS-UAE|fs-uae.exe;fs-uae";
         if (os_type == os_macosx) { _filter = "FS-UAE|*.app;fs-uae"; }
-        var _v = get_open_filename(_filter, "");
-        if (_v != "")
-        {
-            fsuae_path = _v;
-            settings_save();
-        }
+        file_pick(false, _filter, "", "Find FS-UAE", build_fsuae_set, 0);
     }
     if (ui_hot == "build_fsuae" && ui_rpressed)
     {
@@ -428,11 +445,7 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
     _y += 132;
     if (build_path_row("build_kick", _fx, _y, _fw, "Kickstart ROM for the " + _m.short_name + " (optional)", kick_path_cur(), "(none - FS-UAE uses its free AROS ROM)", "Find", "Kickstart ROM|Optional, and only for testing on your PC - players don't need one. ADAM games boot on FS-UAE's built-in AROS ROM, but your own Kickstart is the most authentic test. Each Amiga remembers its own ROM (e.g. 1.3 for the A500, 3.1 for the A1200). Right-click clears it."))
     {
-        var _k = get_open_filename("Kickstart ROM|*.rom;*.bin;*.a500;*.a600;*.a1200|All files|*.*", "");
-        if (_k != "")
-        {
-            kick_path_set(_k);
-        }
+        file_pick(false, "Kickstart ROM|*.rom;*.bin;*.a500;*.a600;*.a1200|All files|*.*", "", "Find a Kickstart ROM", build_kick_set, 0);
     }
     if (ui_hot == "build_kick" && ui_rpressed)
     {
