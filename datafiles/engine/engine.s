@@ -122,7 +122,8 @@ HDR_SIZE    equ 120
 LG_HEALTH   equ 0          ; health a life starts with, 0 = no health (DO 33 / 34)
 LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit (WHEN 22)
 LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
-LG_SIZE     equ 32
+LG_GOAL     equ 32         ; 10 words (version 23): things to collect on each level (the goal counter / WHEN 24)
+LG_SIZE     equ 52
 
 ; a BOB frame (version 14): this header, then the mask and the planes (A_BSIZE's size);
 ; bob_draw only blits the part where something is drawn
@@ -6832,6 +6833,28 @@ time_reset: movem.l d0-d1/a0,-(sp)
 .r          movem.l (sp)+,d0-d1/a0
             rts
 
+; d0.w = how many to collect on this level (LG_GOAL; G_GOAL when there is no logic block or the
+; level's word is 0). Keeps the other registers.
+level_goal: movem.l d1/a0,-(sp)
+            moveq   #0,d0
+            move.l  v_logic(a5),d1
+            beq.s   .g
+            move.l  d1,a0
+            move.w  v_level(a5),d1
+            subq.w  #1,d1
+            cmp.w   #9,d1
+            bls.s   .l
+            moveq   #0,d1
+.l          add.w   d1,d1
+            move.w  LG_GOAL(a0,d1.w),d0
+            bne.s   .r
+.g          move.l  v_game(a5),d1
+            beq.s   .r
+            move.l  d1,a0
+            move.w  G_GOAL(a0),d0
+.r          movem.l (sp)+,d1/a0
+            rts
+
 ; Z clear when this level has a time limit (LG_TIME). Keeps the registers.
 level_tlimit:
             movem.l d0-d1/a0,-(sp)
@@ -8726,8 +8749,10 @@ act_safe:   cmp.w   H_NACT(a4),d4
 act_goal:   move.l  v_game(a5),d0
             beq     act_none
             move.l  d0,a0
-            move.w  G_GOAL(a0),d1
+            tst.w   G_GOAL(a0)              ; a goal counter at all
             beq     act_none
+            bsr     level_goal              ; how many on this level
+            move.w  d0,d1
             tst.w   v_gdone(a5)             ; reached already: the rules have it
             bne     act_none
             addq.w  #1,v_goal(a5)
@@ -10402,7 +10427,7 @@ draw_hud:
             moveq   #'/',d0
             bsr     draw_char
             addq.w  #1,d1
-            move.w  G_GOAL(a1),d0
+            bsr     level_goal
             bsr     two_digits
 .nogoal     bsr     hud_digging             ; digging: the tile the player places, and how many
             beq.s   .notile
@@ -10614,7 +10639,7 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             moveq   #'/',d0
             bsr     draw_char
             addq.w  #1,d1
-            move.w  G_GOAL(a1),d0
+            bsr     level_goal
             bsr     two_digits
             bra     .nx
 .ntl        cmp.w   #6,d6

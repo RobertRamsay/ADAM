@@ -881,6 +881,7 @@ function project_new()
         sound_groups : [],                       // Sound page folders: { name, open }
         lives : 3,
         health : 0,                              // health a life starts with, 0 = no health (Home page; DO 33 / 34)
+        level_goal : array_create(LEVEL_MAX, 0), // things to collect on each level: 0 = level 1's (proj.goal); [0] unused (Levels page)
         level_time : array_create(LEVEL_MAX, 0), // seconds each level has, 0 = no time limit (Levels page; WHEN 22)
         show_score : true,
         show_lives : true,
@@ -1346,6 +1347,17 @@ function project_from_loaded(_raw)
         }
     }
     _p.level_time = _ltv;
+    // a goal of its own per level (version 23; 0 = level 1's, which is proj.goal; older files have none)
+    var _lgv = array_create(LEVEL_MAX, 0);
+    var _lgr = _raw[$ "level_goal"];
+    if (is_array(_lgr))
+    {
+        for (var lg = 1; lg < min(LEVEL_MAX, array_length(_lgr)); lg++)
+        {
+            if (is_numeric(_lgr[lg])) { _lgv[lg] = clamp(floor(_lgr[lg]), 0, 99); }
+        }
+    }
+    _p.level_goal = _lgv;
     items_fix(_p, _raw);                 // inventory items and recipes (older files have none)
     if (!is_numeric(_p.scroll_dir)) { _p.scroll_dir = 0; }
     _p.scroll_dir = clamp(floor(_p.scroll_dir), 0, 4);

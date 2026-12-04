@@ -520,8 +520,30 @@ function levels_side_panel(_px, _y1, _x2, _y2)
     _y += 34;
     ui_heading(_fx, _y, "Label");
     set_val(proj, "goal_label", string_upper(ui_textfield("lvl_goal_label", _fx, _y + 18, _half, 30, proj.goal_label, 6, "Goal label|The word shown before the counter, e.g. GEMS, STARS or KEYS.")), "goallabel");
-    ui_heading(_fx + _half + 12, _y, "How many per level");
-    set_val(proj, "goal", ui_stepper("lvl_goal", _fx + _half + 12, _y + 18, _half, proj.goal, 1, 99, "Goal|How many to collect on each level."), "goal");
+    // level 1 (or levels off) sets the number every level uses; another level can have its own
+    // (0 = level 1's)
+    var _gli = 0;
+    var _glh = "How many";
+    if (proj.levels_on && _nl > 0)
+    {
+        _gli = clamp(lvl_sel, 0, LEVEL_MAX - 1);
+        _glh = "Level " + string(_gli + 1) + ": how many";
+        if (_gli > 0) { _glh += " (0 = level 1's)"; }
+    }
+    ui_heading(_fx + _half + 12, _y, _glh);
+    if (_gli == 0)
+    {
+        set_val(proj, "goal", ui_stepper("lvl_goal", _fx + _half + 12, _y + 18, _half, proj.goal, 1, 99, "Goal|How many to collect. With levels on this is level 1's number, and every level without a number of its own uses it."), "goal");
+    }
+    else
+    {
+        var _gln = ui_stepper("lvl_goal", _fx + _half + 12, _y + 18, _half, proj.level_goal[_gli], 0, 99, "Goal for this level|How many to collect on this level before the goal is reached (the exit door shows, or the level ends). 0 = the same as level 1's (" + string(proj.goal) + ").");
+        if (_gln != proj.level_goal[_gli])
+        {
+            undo_mark("lvlgoal");
+            proj.level_goal[_gli] = _gln;
+        }
+    }
     _y += 62;
 
     ui_heading(_fx, _y, "Screens");

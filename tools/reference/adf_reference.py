@@ -533,12 +533,20 @@ def build(proj, aga):
     # proj['level_time'] = 10 seconds (0 = no limit) - only when the game has one or the other
     # version 21: always written, + LG_KEYS = proj['keys'], 10 raw key codes (up, down, left, right,
     # fire - two keys each, $ff none); default arrows + WASD, space + left shift
+    # version 23: + LG_GOAL, 10 words = things to collect on each level: the game's goal (0 = no goal
+    # counter), or proj['level_goal'][i] (0 = the game's) on a level after the first
     off_logic=0
     lt=(list(proj.get('level_time',[]))+[0]*10)[:10]
+    g0=proj['game']['goal'] if proj.get('game') else 0
+    lgs=(list(proj.get('level_goal',[]))+[0]*10)[:10]
+    lg=[g0]*10
+    if g0:
+        for i in range(1,10):
+            if lgs[i]>0: lg[i]=max(1,min(99,lgs[i]))
     keys=(list(proj.get('keys',KEYS_DEFAULT))+[255]*10)[:10]
     align(8)
     off_logic=len(blob)
-    blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys]))
+    blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys])+struct.pack('>10H',*lg))
     align(8)
     # disk 2 block (H_DISK2 108, engine.s D2_*; scr_adf '// disk 2'): the buffers' offsets are filled in below
     off_d2=0
@@ -581,7 +589,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',22,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',23,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic)

@@ -1701,6 +1701,18 @@ function adam_data_block_raw(_p, _measure = false)
         if (_kc < 0 || _kc > 127) { _kc = 255; }
         buffer_write(_b, buffer_u8, _kc);
     }
+    // version 23: LG_GOAL = how many to collect on each level (10 words; level 1's = proj.goal,
+    // 0 on a level = level 1's; all 0 without a goal counter)
+    for (var gq = 0; gq < LEVEL_MAX; gq++)
+    {
+        var _gv = 0;
+        if (_p.goal_on)
+        {
+            _gv = clamp(_p.goal, 1, 99);
+            if (_p.levels_on && gq > 0 && _p.level_goal[gq] > 0) { _gv = clamp(_p.level_goal[gq], 1, 99); }
+        }
+        be16(_b, _gv);
+    }
     buf_align(_b, 8);
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
     // (version 17) the map buffer are
@@ -1778,6 +1790,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 23: LG_GOAL (a goal of its own for each level; WHEN 24 / the goal counter use it)
     // 22: A_LAST / A_OFF (an actor's last level; actor records 74 bytes), DO 44 next level
     // 21: LG_KEYS (keyboard keys for the stick and fire; the logic block is always written)
     // 20: A_JUMP, F_NUMCOLOUR, and fixed tile screen (T_FLAGS bit 3)
@@ -1785,7 +1798,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 22);
+    poke16(_b, 4, 23);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
