@@ -120,6 +120,7 @@ function tile_new(_name, _s)
         points : 0,                         // score for digging it
         goal : false,                       // counts towards the level goal
         ladder : false,                     // a platform player climbs it (up / down, no falling)
+        touch : 0,                          // the player touching it: 0 nothing, 1 taken (as if dug), 2 hurts (TP_FLAGS bit 4 / 6)
         sound : -1,                         // sound when it is dug, -1 = none
         becomes : 0,                        // the tile left behind
         anim : [],                          // ADAM Pro: 2..8 tile numbers whose pictures it shows in turn, [] = still
@@ -341,6 +342,8 @@ function tile_from_loaded(_raw, _s)
     if (!is_bool(_t.dig)) { _t.dig = (is_numeric(_t.dig) && _t.dig != 0); }
     if (!is_bool(_t.goal)) { _t.goal = (is_numeric(_t.goal) && _t.goal != 0); }
     if (!is_bool(_t.ladder)) { _t.ladder = (is_numeric(_t.ladder) && _t.ladder != 0); }
+    if (!is_numeric(_t.touch)) { _t.touch = 0; }
+    _t.touch = clamp(floor(_t.touch), 0, 2);
     if (!is_numeric(_t.hard)) { _t.hard = 12; }
     _t.hard = clamp(floor(_t.hard), 1, 250);
     if (!is_numeric(_t.points)) { _t.points = 0; }
@@ -1291,17 +1294,20 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
     ui_heading(_fx, _y, "Dig time (50ths)");
     ui_heading(_fx + _half + 12, _y, "Points");
     set_val(_t, "hard", ui_stepper("tile_hard", _fx, _y + 18, _half, _t.hard, 1, 250, "Dig time|How long it takes to dig, in 50ths of a second: 6 is sand, 25 stone, 60 a strong wall. Hold Shift for steps of 10."), "tilehard");
-    set_val(_t, "points", ui_stepper("tile_pts", _fx + _half + 12, _y + 18, _half, _t.points, 0, 999, "Points|Added to the score when it is dug."), "tilepts");
+    set_val(_t, "points", ui_stepper("tile_pts", _fx + _half + 12, _y + 18, _half, _t.points, 0, 999, "Points|Added to the score when it is dug or taken."), "tilepts");
     _y += 62;
-    ui_heading(_fx, _y, "Sound when dug");
+    ui_heading(_fx, _y, "Sound (dug, taken or hurt)");
     var _sn = sfx_pick_list(true);
-    var _tsi = ui_dropdown("tile_snd", _fx, _y + 18, _fw, 30, _sn.names, sfx_pick_index(_sn, _t.sound), "Sound|Plays when the tile is dug out (listed by folder). Make sounds on the Sound page.");
+    var _tsi = ui_dropdown("tile_snd", _fx, _y + 18, _fw, 30, _sn.names, sfx_pick_index(_sn, _t.sound), "Sound|Plays when the tile is dug out, taken or hurts (listed by folder). Make sounds on the Sound page.");
     set_val(_t, "sound", _sn.ids[_tsi], "tilesnd");
     _y += 58;
-    ui_heading(_fx, _y, "Leaves behind");
+    // touch tiles (1.3.7): taken at a touch (gems, coins) or hurting (spikes, lava), no actor needed
+    ui_heading(_fx, _y, "When touched");
+    ui_heading(_fx + _half + 12, _y, "Leaves behind");
+    set_val(_t, "touch", ui_dropdown("tile_touch", _fx, _y + 18, _half, 30, ["Nothing", "Taken", "Hurts"], _t.touch, "When the player touches it|Nothing: the usual. Taken: collected at a touch, as if dug - its points, its sound, the level goal when it counts towards it, and it leaves the tile on the right behind. Gems, coins, stars. Switch Solid off. Hurts: the player loses a life, goes back to its start and flashes a moment (safe meanwhile). Spikes, lava, fire. As many as you like on the map: they are tiles, not actors. Tile worlds only."), "tiletouch");
     var _tn = [];
     for (var k2 = 0; k2 < array_length(proj.tiles); k2++) { array_push(_tn, string(k2) + ": " + proj.tiles[k2].name); }
-    set_val(_t, "becomes", ui_dropdown("tile_bec", _fx, _y + 18, _fw, 30, _tn, _t.becomes, "Leaves behind|What is left when it is dug: air (the sky shows), or a background tile like a dark cave wall."), "tilebec");
+    set_val(_t, "becomes", ui_dropdown("tile_bec", _fx + _half + 12, _y + 18, _half, 30, _tn, _t.becomes, "Leaves behind|What is left when it is dug or taken: air (the sky shows), or a background tile like a dark cave wall."), "tilebec");
     _y += 58;
 
     // animation (ADAM Pro): this tile and the ones after it in the set, shown in turn

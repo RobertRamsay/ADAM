@@ -20,6 +20,7 @@ var _y1 = 76;
 var _x2 = gui_w - 16;
 var _y2 = gui_h - 46;
 
+var _pt0 = get_timer();
 switch (ws)
 {
     case WS_HOME:     ws_home_draw(_x1, _y1, _x2, _y2);     break;
@@ -36,6 +37,7 @@ switch (ws)
     case WS_LEVELS:   ws_levels_draw(_x1, _y1, _x2, _y2);   break;
 }
 
+var _pt1 = get_timer();
 draw_topbar(gui_w);
 ui_status_bar(gui_w, gui_h);
 ui_popup_draw(gui_w, gui_h);
@@ -55,6 +57,7 @@ confirm_draw(gui_w, gui_h);
 ui_help_draw(gui_w, gui_h);
 ui_frame_end();
 if (_shot) { dev_shots_end(); }
+if (prof_on) { dev_prof_frame(_pt1 - _pt0, get_timer() - _pt1); }
 
 draw_set_colour(c_white);
 draw_set_alpha(1);

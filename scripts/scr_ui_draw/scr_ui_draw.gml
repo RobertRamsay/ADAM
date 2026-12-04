@@ -8,23 +8,57 @@
 
 /// Outline points of a rounded rectangle, clockwise from the top-left corner:
 /// 4 corners x 8 points (7 segments a quarter circle) of radius _r.
-/// Returns a flat array [x0, y0, x1, y1, ...]; the caller must keep _r no
-/// bigger than half the width / height (ui_rrect does).
+/// Returns a flat array [x0, y0, x1, y1, ...] of 64 numbers; the caller must
+/// keep _r no bigger than half the width / height (ui_rrect does).
+/// The array is the same one every call (drawn from at once, then filled
+/// again by the next call), and the corner directions are worked out once:
+/// hundreds of rounded rects are drawn a frame.
 function ui_rr_points(_x1, _y1, _x2, _y2, _r)
 {
-    var _pts = [];
-    var _cx = [_x1 + _r, _x2 - _r, _x2 - _r, _x1 + _r];
-    var _cy = [_y1 + _r, _y1 + _r, _y2 - _r, _y2 - _r];
-    var _start = [180, 270, 0, 90];
-    var _segs = 7;
-    for (var c = 0; c < 4; c++)
+    static _pts = array_create(64, 0);
+    static _ux = [];
+    static _uy = [];
+    if (array_length(_ux) == 0)
     {
-        for (var s = 0; s <= _segs; s++)
+        var _start = [180, 270, 0, 90];
+        for (var c = 0; c < 4; c++)
         {
-            var _a = degtorad(_start[c] + (90 * s / _segs));
-            array_push(_pts, _cx[c] + cos(_a) * _r);
-            array_push(_pts, _cy[c] + sin(_a) * _r);
+            for (var s = 0; s <= 7; s++)
+            {
+                var _a = degtorad(_start[c] + (90 * s / 7));
+                array_push(_ux, cos(_a));
+                array_push(_uy, sin(_a));
+            }
         }
+    }
+    var _lx = _x1 + _r;
+    var _rx = _x2 - _r;
+    var _ty = _y1 + _r;
+    var _by = _y2 - _r;
+    var k = 0;
+    for (var i = 0; i < 8; i++)
+    {
+        _pts[k] = _lx + _ux[i] * _r;
+        _pts[k + 1] = _ty + _uy[i] * _r;
+        k += 2;
+    }
+    for (var i = 8; i < 16; i++)
+    {
+        _pts[k] = _rx + _ux[i] * _r;
+        _pts[k + 1] = _ty + _uy[i] * _r;
+        k += 2;
+    }
+    for (var i = 16; i < 24; i++)
+    {
+        _pts[k] = _rx + _ux[i] * _r;
+        _pts[k + 1] = _by + _uy[i] * _r;
+        k += 2;
+    }
+    for (var i = 24; i < 32; i++)
+    {
+        _pts[k] = _lx + _ux[i] * _r;
+        _pts[k + 1] = _by + _uy[i] * _r;
+        k += 2;
     }
     return _pts;
 }
@@ -39,6 +73,18 @@ function ui_rrect(_x1, _y1, _x2, _y2, _r, _ctop, _cbot, _alpha)
     var _n = array_length(_pts);
     draw_primitive_begin(pr_trianglefan);
     var _cy = (_y1 + _y2) * 0.5;
+    if (_ctop == _cbot)
+    {
+        // one colour (shadows, plain fills): no blending to work out
+        draw_vertex_colour((_x1 + _x2) * 0.5, _cy, _ctop, _alpha);
+        for (var i = 0; i < _n; i += 2)
+        {
+            draw_vertex_colour(_pts[i], _pts[i + 1], _ctop, _alpha);
+        }
+        draw_vertex_colour(_pts[0], _pts[1], _ctop, _alpha);
+        draw_primitive_end();
+        return;
+    }
     draw_vertex_colour((_x1 + _x2) * 0.5, _cy, merge_colour(_ctop, _cbot, 0.5), _alpha);
     for (var i = 0; i < _n; i += 2)
     {
@@ -263,14 +309,31 @@ function ui_scale_fixed(_pref, _ww, _wh)
 /// short with "..." on the end so it fits. Leaves _font set.
 function ui_text_fit(_str, _font, _w)
 {
+    // the same text is fitted to the same width every frame: remember the answers
+    // (a new interface scale makes new fonts, so their answers are new keys)
+    static _memo = {};
+    static _memo_n = 0;
+    var _key = string(_font) + "|" + string(_w) + "|" + _str;
+    var _got = _memo[$ _key];
+    if (!is_undefined(_got)) { return _got; }
     draw_set_font(_font);
-    if (ui_sw(_str) <= _w) { return _str; }
     var _s = _str;
-    while (string_length(_s) > 1 && ui_sw(_s + "...") > _w)
+    if (ui_sw(_str) > _w)
     {
-        _s = string_copy(_s, 1, string_length(_s) - 1);
+        while (string_length(_s) > 1 && ui_sw(_s + "...") > _w)
+        {
+            _s = string_copy(_s, 1, string_length(_s) - 1);
+        }
+        _s += "...";
     }
-    return _s + "...";
+    if (_memo_n >= 4000)
+    {
+        _memo = {};
+        _memo_n = 0;
+    }
+    _memo[$ _key] = _s;
+    _memo_n += 1;
+    return _s;
 }
 
 /// Dashed straight line: dashes of _dash pixels with gaps of the same length.
