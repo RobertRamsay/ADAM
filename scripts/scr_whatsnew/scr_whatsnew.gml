@@ -9,6 +9,15 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.3.5",
+            items : [
+                "Actors page: 'Leaves after level' next to 'Joins on level', so each level can have actors of its own - a room of its own in a tile world. The Levels page and the Tiles page map show only the actors on the level you pick.",
+                "Actors page: 'Each copy placed on the map'. Give an actor Copies and drag every copy to a place of its own - ten gems or a row of spikes from one actor, and one rule 'WHEN Player touches Gem' works for every one of them.",
+                "Logic page: a new action, 'Go to the next level' - touch the exit and on you go (the last level wins the game).",
+                "Fixed: a rule naming an actor that is not on the disk (a tile world takes 7 actors) was turned into a rule about the player, so 'touches Spikes' could become 'touches anything'. Such rules are now left out, with a warning on the Build page, and the Actors page greys out actors that do not fit."
+            ]
+        },
+        {
             ver : "1.3.4",
             items : [
                 "Keyboard controls: the Build page's Keys panel sets two keys each for up, down, left, right and fire (cursor keys and WASD, Space and left Shift to start with). The game reads the Amiga keyboard itself, so they work the same on a real Amiga and in any emulator.",

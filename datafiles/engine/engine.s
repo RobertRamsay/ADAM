@@ -367,7 +367,10 @@ A_FRATE     equ 64         ; frames between its volleys
 A_FPAT      equ 66         ; its volley: 0 the shot's own aim, 1 at the player, 2 three at the
                            ; player, 3 a ring of 8, 4 three fanned the shot's own way
 A_JUMP      equ 68         ; platform player launch speed, in 1/16 pixels per frame
-ACT_SIZE    equ 70
+A_LAST      equ 70         ; last level this actor appears on (A_FROM..10; v21)
+A_OFF       equ 72         ; set by init_actors at each level start: 1 = not on this level
+                           ; (before A_FROM or after A_LAST), 0 = on it. Written as 0.
+ACT_SIZE    equ 74
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
 CARRY_EASE  equ 4          ; bit in A_CARRY + 1: a patrol eases in and out at its ends (ease_step)
@@ -749,6 +752,28 @@ in_super:   move.w  #$2700,sr               ; mask all CPU interrupts while taki
             bsr     init_display
             bsr     hit_masks
 
+; A_OFF of every actor for v_level (1 = not on it: before A_FROM or after A_LAST, 0 = on it).
+; init_actors sets it at each level start; game_restart calls this first, so WHEN 5 'game
+; starts' rules (run before the first level card) see the level the game starts on. Keeps
+; the registers.
+level_offs: movem.l d0-d1/a0,-(sp)
+            move.w  H_NACT(a4),d1
+            beq.s   .r
+            move.l  H_ACTORS(a4),d0
+            lea     0(a4,d0.l),a0
+            subq.w  #1,d1
+.lp         move.w  #0,A_OFF(a0)
+            move.w  v_level(a5),d0
+            cmp.w   A_FROM(a0),d0
+            blt.s   .off
+            cmp.w   A_LAST(a0),d0
+            ble.s   .nx
+.off        move.w  #1,A_OFF(a0)
+.nx         lea     ACT_SIZE(a0),a0
+            dbf     d1,.lp
+.r          movem.l (sp)+,d0-d1/a0
+            rts
+
 ; A new game (and where end_screen comes back to after game over / win).
 ; Resets the stack (anything on it is dropped), score, lives, power-ups,
 ; items and the palette, clears the screen of sprites, shows the title
@@ -792,7 +817,8 @@ game_restart:
             moveq   #16,d2
             bsr     centre_text
             bsr     wait_fire
-.notitle    moveq   #5,d0                   ; 'the game starts' rules
+.notitle    bsr     level_offs              ; who is on the starting level, for these rules
+            moveq   #5,d0                   ; 'the game starts' rules
             bsr     run_when_rules
             bra.s   level_card
 
@@ -1356,7 +1382,7 @@ init_palette:
 ; Every actor back to its start for the level: fills v_arec (the address of
 ; each actor's A_* record, all MAX_ACT of them), then for each actor on the
 ; disk sets its v_* state from its record - place, speed (A_SPD + 1 every
-; A_FAST levels, at most 8), shown or not (A_VIS; hidden before level A_FROM),
+; A_FAST levels, at most 8), shown or not (A_VIS; hidden off levels A_FROM..A_LAST, A_OFF),
 ; direction, animation, toughness (A_HP), flyer pattern and edge. Shots,
 ; options and effects start hidden; flyers go off screen (fly_start). Builds
 ; v_platall (actors that can be stood on). Ends with power_apply.
@@ -1417,9 +1443,13 @@ init_actors:
             moveq   #8,d0
 .spd        move.w  d0,v_spd(a5,d5.w)
             move.w  A_VIS(a2),v_vis(a5,d5.w)
-            move.w  A_FROM(a2),d0           ; not on this level yet: hidden
-            cmp.w   v_level(a5),d0
+            move.w  #0,A_OFF(a2)            ; on this level (A_FROM..A_LAST)?
+            move.w  v_level(a5),d0
+            cmp.w   A_FROM(a2),d0
+            blt.s   .off
+            cmp.w   A_LAST(a2),d0
             ble.s   .here
+.off        move.w  #1,A_OFF(a2)            ; not on this level: hidden, and left alone
             move.w  #0,v_vis(a5,d5.w)
 .here       move.w  A_LEFT(a2),v_dx(a5,d5.w)
             move.w  A_UP(a2),v_dy(a5,d5.w)
@@ -2155,9 +2185,8 @@ move_actors:
             subq.w  #1,v_life(a5,d5.w)
             bne.s   .nolife
             move.w  #0,v_vis(a5,d5.w)
-.nolife     move.w  A_FROM(a2),d0           ; not on this level yet
-            cmp.w   v_level(a5),d0
-            bgt     .next
+.nolife     tst.w   A_OFF(a2)               ; not on this level
+            bne     .next
             tst.w   v_still(a5,d5.w)        ; stopped by DO 41: it stays where it is
             bne     .adv
             cmp.w   v_carry(a5),d7          ; carried: carry_follow places it
@@ -3961,9 +3990,8 @@ opt_add:    movem.l d1/d4-d7/a0,-(sp)
             bsr     actor_rec
             cmp.w   #ROLE_OPT,A_ROLE(a0)
             bne.s   .n
-            move.w  A_FROM(a0),d1
-            cmp.w   v_level(a5),d1
-            bgt.s   .n
+            tst.w   A_OFF(a0)
+            bne.s   .n
             move.w  d7,d5
             lsl.w   #ACTV_SHIFT,d5
             tst.w   v_vis(a5,d5.w)
@@ -6069,9 +6097,8 @@ copy_find:  movem.l d0/d2-d5/a0/a2,-(sp)
             beq.s   .n
             move.w  d1,d4
             bsr     actor_rec
-            move.w  A_FROM(a0),d0
-            cmp.w   v_level(a5),d0
-            bgt.s   .n
+            tst.w   A_OFF(a0)
+            bne.s   .n
             move.w  d1,-(sp)
             jsr     (a1)
             movem.w (sp)+,d1                ; (movem keeps the flags)
@@ -6519,7 +6546,7 @@ do_action:
             move.w  d4,d5                   ; -> d5 = offset
             lsl.w   #ACTV_SHIFT,d5
             move.w  R_ACT(a3),d0
-            cmp.w   #43,d0
+            cmp.w   #44,d0
             bhi     act_none
             add.w   d0,d0
             move.w  acttab(pc,d0.w),d0
@@ -6570,6 +6597,7 @@ acttab:     dc.w    act_score-acttab
             dc.w    act_stop-acttab         ; 41 (version 19)
             dc.w    act_go-acttab
             dc.w    act_again-acttab        ; 43
+            dc.w    level_skip-acttab       ; 44 (version 22): go to the next level
 
 ; DO that does nothing (also the 'no such actor' way out of the other act_*)
 act_none:   rts
@@ -7824,9 +7852,8 @@ missile_steer:
             beq     .n
             cmp.w   #ROLE_FX,d0
             beq     .n
-            move.w  A_FROM(a0),d0
-            cmp.w   v_level(a5),d0
-            bgt     .n
+            tst.w   A_OFF(a0)
+            bne     .n
             move.w  A_BX0(a0),d0            ; its middle, on the screen?
             add.w   A_BX1(a0),d0
             asr.w   #1,d0
@@ -7931,9 +7958,8 @@ carry_tick:
             bsr     actor_rec
             btst    #0,A_CARRY+1(a0)
             beq.s   .pn
-            move.w  A_FROM(a0),d0
-            cmp.w   v_level(a5),d0
-            bgt.s   .pn
+            tst.w   A_OFF(a0)
+            bne.s   .pn
             move.w  d6,d1
             lsl.w   #ACTV_SHIFT,d1
             tst.w   v_thr(a5,d1.w)          ; not while it flies
@@ -8023,9 +8049,8 @@ throw_hits:
             beq.s   .n
             move.w  d6,d4
             bsr     actor_rec
-            move.w  A_FROM(a0),d0
-            cmp.w   v_level(a5),d0
-            bgt.s   .n
+            tst.w   A_OFF(a0)
+            bne.s   .n
             move.w  d7,d0
             move.w  d6,d1
             bsr     overlap_pair
@@ -8130,9 +8155,8 @@ shot_hits:
             cmp.w   #ROLE_OPT,A_ROLE(a0)
             move.l  (sp)+,a0
             beq.s   .n
-.lv         move.w  A_FROM(a0),d0
-            cmp.w   v_level(a5),d0
-            bgt.s   .n
+.lv         tst.w   A_OFF(a0)
+            bne.s   .n
             subq.w  #1,v_hp(a5,d1.w)        ; a tough one: each hit but the last only flashes it
             ble.s   .down
             move.w  #HIT_FLASH,v_hitf(a5,d1.w)
@@ -8395,9 +8419,8 @@ shoot_one:  movem.l d0-d7/a0-a2,-(sp)
             bne.s   .nx
             cmp.w   v_carry(a5),d4
             beq.s   .nx
-            move.w  A_FROM(a0),d0
-            cmp.w   v_level(a5),d0
-            ble.s   .free
+            tst.w   A_OFF(a0)               ; on this level
+            beq.s   .free
 .nx         addq.w  #1,d4
             bra.s   .find
 
@@ -8765,8 +8788,8 @@ plat_carry: tst.l   v_platm(a5)
             movem.l (sp)+,d0-d7/a0/a2
 .r          rts
 
-; God mode's F8: the level ends as if its goal were met (the last one, or a game with no
-; levels, is won)
+; God mode's F8, and DO 44 'Go to the next level': the level ends as if its goal were
+; met (the last one, or a game with no levels, is won). Leaves the rule and the frame.
 level_skip: move.l  v_game(a5),d0
             beq     act_win
             move.l  d0,a0
@@ -10559,9 +10582,8 @@ on_screen:  movem.l d1-d2/a0,-(sp)
             add.w   d1,d1
             lea     v_arec(a5),a0
             move.l  0(a0,d1.w),a0
-            move.w  A_FROM(a0),d1
-            cmp.w   v_level(a5),d1
-            bgt     .no
+            tst.w   A_OFF(a0)
+            bne     .no
             tst.w   v_tmode(a5)
             bne.s   .tw
             move.w  v_ax(a5,d0.w),d1        ; one screen: inside it (flyers wait outside)
@@ -10752,9 +10774,8 @@ strike_test:
             beq.s   .nx
             tst.w   v_vis(a5,d5.w)
             beq.s   .nx
-            move.w  A_FROM(a0),d3
-            cmp.w   v_level(a5),d3
-            bgt.s   .nx
+            tst.w   A_OFF(a0)
+            bne.s   .nx
             move.w  v_ax(a5,d5.w),d3
             add.w   A_BX0(a0),d3
             cmp.w   v_sbox+2(a5),d3

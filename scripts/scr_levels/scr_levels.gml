@@ -180,7 +180,7 @@ function ws_levels_draw(_x1, _y1, _x2, _y2)
         var _en = 0;
         for (var a = 0; a < array_length(proj.actors); a++)
         {
-            if (proj.actors[a].from_level <= i + 1) { _en += 1; }
+            if (actor_on_level(proj.actors[a], i + 1)) { _en += 1; }
         }
         var _acol = global.TH.text_dim;
         if (lvl_sel == i) { _acol = global.TH.text; }
@@ -284,14 +284,19 @@ function ws_levels_draw(_x1, _y1, _x2, _y2)
     for (var d = array_length(proj.actors) - 1; d >= 0; d--)
     {
         var _ac = proj.actors[d];
-        if (_ac.from_level > lvl_sel + 1) { continue; }
-        var _ay = _ac.y;
-        if (_ac.role == 6 || _ac.role == 7 || _ac.role == 8)
+        if (!actor_on_level(_ac, lvl_sel + 1)) { continue; }
+        for (var k = actor_place_count(_ac) - 1; k >= 0; k--)
         {
-            var _bb = sprite_bottom(_ac.sprite);
-            _ay = _lev.heights[clamp(_ac.x + 8, 0, BD_W - 1)] - _bb - 1;
+            // the actor, and its copies when they are placed on the map
+            var _kxy = actor_copy_xy(_ac, k);
+            var _ay = _kxy[1];
+            if (_ac.role == 6 || _ac.role == 7 || _ac.role == 8)
+            {
+                var _bb = sprite_bottom(_ac.sprite);
+                _ay = _lev.heights[clamp(_kxy[0] + 8, 0, BD_W - 1)] - _bb - 1;
+            }
+            draw_sprite_amiga_cols(_ac.sprite, _fx + _kxy[0] * _scale, _fy + _ay * _scale, _scale, actor_cols_from(_alloc, d), 0.9);
         }
-        draw_sprite_amiga_cols(_ac.sprite, _fx + _ac.x * _scale, _fy + _ay * _scale, _scale, actor_cols_from(_alloc, d), 0.9);
     }
     // shape the ground by drawing the hill line
     var _hot2 = ui_register("lvl_canvas", _fx, _fy, _fx + _fw, _fy + _fh, "Shape the hills|Drag with the left button to draw where the ground is. Right-drag smooths it. Generate on the right makes fresh hills from the seed.");
@@ -537,7 +542,7 @@ function levels_side_panel(_px, _y1, _x2, _y2)
 }
 
 /// Removes level _i (0-based): the later levels' music, palette and tile map move up
-/// with them, and actors that join on a later level join one level sooner
+/// with them, and actors that join (or leave) on a later level do so one level sooner
 function level_remove(_i)
 {
     array_delete(proj.levels, _i, 1);
@@ -559,5 +564,13 @@ function level_remove(_i)
         var _ac = proj.actors[a];
         if (_ac.from_level > _i + 1) { _ac.from_level -= 1; }
         _ac.from_level = max(1, _ac.from_level);
+        if (_ac.to_level > _i + 1 && _ac.to_level < LEVEL_MAX) { _ac.to_level -= 1; }
+        _ac.to_level = max(_ac.from_level, _ac.to_level);
     }
+}
+
+/// True when actor _ac is on level _lv (1..10): 'Joins on level' .. 'Leaves after level'
+function actor_on_level(_ac, _lv)
+{
+    return (_ac.from_level <= _lv && _ac.to_level >= _lv);
 }

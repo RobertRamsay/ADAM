@@ -937,7 +937,12 @@ def disk_project(p):
     for d,(i,typ) in enumerate(out):
         a=dict(p['actors'][i])
         k=d-first[i]
-        if k>0 or i in spawned: a['visible']=False     # copies wait for a spawner / Shoot / Spawn
+        if a.get('copies_placed') and a['role'] not in (0,6) and k>0 and i not in spawned:   # (actor_place_count)
+            # copies placed on the map (scr_ws_actors actor_copy_xy): each where it was put, shown as the actor is
+            at=a.get('copy_at',[])
+            if k-1<len(at): a['x'],a['y']=at[k-1]['x'],at[k-1]['y']
+            else: a['x']=a['x']+24*k
+        elif k>0 or i in spawned: a['visible']=False     # copies wait for a spawner / Shoot / Spawn
         a['_type']=typ
         f=a.get('fire',-1)
         a['_fire']=first[f] if 0<=f<len(first) and first[f]>=0 else -1
@@ -956,10 +961,21 @@ def disk_project(p):
         f=dict(f)
         if f.get('kind',0)==1: f['a']=m(f['a']); f['b']=m(f['b'])
         return f
+    # (scr_adf disk_expand) a rule whose WHEN or IF names an actor not on the disk is left out,
+    # and so is a DO line acting on one (when_uses_a / when_uses_b / do_target_used in scr_project)
+    def on(i): return 0<=i<len(first) and first[i]>=0
+    WA=(0,6,9,11,12,16,19,20); WB=(0,10,11,18)
+    TU=(4,5,6,7,11,12,14,15,16,20,22,24,25,26,35,36,37,41,42); VA=(14,22,24,25,36)
     rules=[]
     for r in p['rules']:
+        if (r['when'] in WA and not on(r['a'])) or (r['when'] in WB and not on(r['b'])): continue
+        if any(f.get('kind',0)==1 and not (on(f['a']) and on(f['b'])) for f in r.get('ifs',[])): continue
+        lines=[d for d in [r]+r.get('more',[])
+               if not ((d['act'] in TU and not on(d['target'])) or (d['act'] in VA and not on(d['value'])))]
+        if not lines: continue
         r2=rl(r); r2['a']=m(r['a']); r2['b']=m(r['b'])
-        r2['more']=[rl(x) for x in r.get('more',[])]
+        d0=rl(lines[0]); r2['act'],r2['target'],r2['value']=d0['act'],d0['target'],d0['value']
+        r2['more']=[rl(x) for x in lines[1:]]
         r2['ifs']=[fl(x) for x in r.get('ifs',[])]
         rules.append(r2)
     pd=dict(p,actors=acts,rules=rules)
@@ -1009,7 +1025,7 @@ def to_builder(p):
         d=dict(x=a['x'],y=a['y'],role=a['role'],speed=a['speed'],visible=int(a['visible']),left=int(a['start_left']),up=int(a['start_up']),
                sprite=a['sprite'],chan=max(0,chan[i]),anim=a['anim_sprite'],rate=a['anim_rate'],amode=int(a['anim_moving']),anims=a.get('anims',[]),carry=a.get('carry',False),aim=a.get('aim',0),flip=a.get('anim_flip',False),dirs=a.get('anim_dirs',False),
                pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
-               type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),**{'from':a['from_level'],'fast':a['faster_every']})
+               type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),last=a.get('to_level',10),**{'from':a['from_level'],'fast':a['faster_every']})
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
         acts.append(d)

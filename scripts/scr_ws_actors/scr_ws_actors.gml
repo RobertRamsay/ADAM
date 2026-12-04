@@ -79,6 +79,58 @@ function actor_dims(_ac)
     return [SPR_W, SPR_H];
 }
 
+/// How many places of actor _ac are shown (and dragged) on the stage and the map: 1, or
+/// all its copies when they are placed on the map (Actors page 'Each copy placed on the map')
+function actor_place_count(_ac)
+{
+    if (_ac.copies_placed && _ac.role != 0 && _ac.role != 6) { return clamp(_ac.copies, 1, COPIES_MAX); }
+    return 1;
+}
+
+/// Where place _k of actor _ac starts: 0 = the actor itself, k = its copy k (copy_at[k - 1];
+/// one not placed yet is 24 px right of the actor, kept in the world). Same in gen_examples
+/// disk_project. -> [x, y]
+function actor_copy_xy(_ac, _k)
+{
+    if (_k <= 0) { return [_ac.x, _ac.y]; }
+    if (_k - 1 < array_length(_ac.copy_at))
+    {
+        var _c = _ac.copy_at[_k - 1];
+        return [_c.x, _c.y];
+    }
+    var _d = actor_dims(_ac);
+    return [clamp(_ac.x + 24 * _k, 0, max(0, world_w() - _d[0])), _ac.y];
+}
+
+/// The world moved under actor _ac's placed copies: each goes _ddx across, kept in
+/// 0.._xmax / 0.._ymax (the actor itself is moved by the caller)
+function actor_copies_shift(_ac, _ddx, _xmax, _ymax)
+{
+    for (var k = 0; k < array_length(_ac.copy_at); k++)
+    {
+        _ac.copy_at[k].x = clamp(_ac.copy_at[k].x + _ddx, 0, max(0, _xmax));
+        _ac.copy_at[k].y = clamp(_ac.copy_at[k].y, 0, max(0, _ymax));
+    }
+}
+
+/// Moves place _k of actor _ac (0 the actor, k its copy k) to (_px, _py)
+function actor_copy_set(_ac, _k, _px, _py)
+{
+    if (_k <= 0)
+    {
+        _ac.x = _px;
+        _ac.y = _py;
+        return;
+    }
+    while (array_length(_ac.copy_at) < _k)
+    {
+        var _xy = actor_copy_xy(_ac, array_length(_ac.copy_at) + 1);
+        array_push(_ac.copy_at, { x : _xy[0], y : _xy[1] });
+    }
+    _ac.copy_at[_k - 1].x = _px;
+    _ac.copy_at[_k - 1].y = _py;
+}
+
 /// Blitter time of this project's BOBs, counted in 16 x 24 BOBs (a 32 x 32
 /// one counts as 2, a 64 x 64 one as about 6.7): each costs height x (width
 /// in words + 1) words x 6 cycles per plane
@@ -109,6 +161,39 @@ function scroll_across(_p)
 function scroll_on_disk(_p)
 {
     return !_p.tiles_on && (_p.scroll_dir > 0 || _p.shmup_map);
+}
+
+/// The disk's actors as disk_expand counts them: each actor of _p, then its copies, up to
+/// .lim (a tile world 7, else the edition's 12 / 32). -> { first (per actor: its first disk
+/// actor, -1 = not on the disk), used (disk actors taken), lim }
+function actors_disk_places(_p)
+{
+    var _lim = lim_actors();
+    if (_p.tiles_on) { _lim = ACT_MAX_TILE; }
+    var _first = [];
+    var _used = 0;
+    for (var i = 0; i < array_length(_p.actors); i++)
+    {
+        if (_used >= _lim)
+        {
+            array_push(_first, -1);
+            continue;
+        }
+        array_push(_first, _used);
+        _used = min(_lim, _used + clamp(_p.actors[i].copies, 1, COPIES_MAX));
+    }
+    return { first : _first, used : _used, lim : _lim };
+}
+
+/// After adding an actor: a warning when the newest one does not fit on the disk
+function actor_disk_toast()
+{
+    var _dp = actors_disk_places(proj);
+    var _n = array_length(_dp.first);
+    if (_n == 0 || _dp.first[_n - 1] >= 0) { return; }
+    var _t = "Not on the disk: it takes " + string(_dp.lim) + " actors (copies count)";
+    if (proj.tiles_on) { _t = "Not on the disk: a tile world takes " + string(_dp.lim) + " actors (copies count)"; }
+    toast(_t, 1);
 }
 
 /// How many actors go on the disk: up to 12 in ADAM Lite, 32 in ADAM Pro
@@ -224,9 +309,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     sel_actor = clamp(sel_actor, 0, max(0, _na - 1));
     var _alloc = actors_alloc_channels();
     var _amax = lim_actors();
+    var _dplaces = actors_disk_places(proj);    // which actors (and copies) fit on the disk
 
     // ---------------- cast list ----------------
-    ui_panel(_x1, _y1, _x1 + _lw, _y2, "Cast  (" + string(_na) + " / " + string(_amax) + ")");
+    // the title counts places on the disk (copies take one each): a tile world takes 7
+    var _ctitle = "Cast  (" + string(_na) + " / " + string(_amax) + ")";
+    if (proj.tiles_on || _dplaces.used > _na) { _ctitle = "Cast  (" + string(_dplaces.used) + " / " + string(_dplaces.lim) + " on the disk)"; }
+    ui_panel(_x1, _y1, _x1 + _lw, _y2, _ctitle);
     var _ly = _y1 + 54;
     var _rowh = 58;
     var _by = _y2 - 130;        // top of the three buttons under the list (42 apart)
@@ -239,7 +328,15 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         var _ry = _ly + i * _rowh - _loff;
         if (_ry < _y1 - _rowh || _ry > _by) { continue; }
         var _id = "act_slot_" + string(i);
-        var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + _rowh - 6, _ac.name + "|Click to select this actor and change its settings on the right.");
+        var _offdisk = (i >= array_length(_dplaces.first) || _dplaces.first[i] < 0);
+        var _rhelp = _ac.name + "|Click to select this actor and change its settings on the right.";
+        if (_offdisk)
+        {
+            _rhelp += " NOT ON THE DISK: the disk takes " + string(_dplaces.lim) + " actors (each copy counts as one)";
+            if (proj.tiles_on) { _rhelp += " - a tile world uses hardware sprites only"; }
+            _rhelp += ". Rules that name it are left out of the game. Remove an actor, or use fewer copies.";
+        }
+        var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + _rowh - 6, _rhelp);
         var _tgt = 0;
         if (_hot) { _tgt = 1; }
         var _a = ui_anim_to(_id, _tgt);
@@ -254,8 +351,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         ui_rrect(_x1 + 16, _ry + 5, _x1 + 50, _ry + _rowh - 11, 6, pal_col(0), pal_col(0), 1);
         var _ts = proj.sprites[clamp(_ac.sprite, 0, SPR_COUNT - 1)];
         var _tsc = min(1, SPR_H / max(_ts.w, _ts.h));
-        draw_sprite_amiga_cols(_ac.sprite, _x1 + 33 - _ts.w * _tsc / 2, _ry + 7 + (SPR_H - _ts.h * _tsc) / 2, _tsc, actor_cols_from(_alloc, i), 1);
-        ui_text(_x1 + 60, _ry + 16, ui_text_fit(_ac.name, global.f_bold, _lw - 84), global.TH.text, fa_left, fa_middle, global.f_bold, 1);
+        var _ralpha = 1;
+        if (_offdisk) { _ralpha = 0.4; }
+        draw_sprite_amiga_cols(_ac.sprite, _x1 + 33 - _ts.w * _tsc / 2, _ry + 7 + (SPR_H - _ts.h * _tsc) / 2, _tsc, actor_cols_from(_alloc, i), _ralpha);
+        ui_text(_x1 + 60, _ry + 16, ui_text_fit(_ac.name, global.f_bold, _lw - 84), global.TH.text, fa_left, fa_middle, global.f_bold, _ralpha);
         var _sub = _role_short[clamp(_ac.role, 0, 12)];
         var _subc = global.TH.text_dim;
         if (i < array_length(_alloc.conflict))
@@ -267,6 +366,11 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 _subc = global.TH.warn;
             }
             if (_alloc.chan[i] < 0) { _sub += "  -  BOB"; }
+        }
+        if (_offdisk)
+        {
+            _sub = "Not on the disk";
+            _subc = global.TH.warn;
         }
         ui_text(_x1 + 60, _ry + 35, ui_text_fit(_sub, global.f_small, _lw - 80), _subc, fa_left, fa_middle, global.f_small, 1);
         if (_hot && ui_pressed)
@@ -291,6 +395,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             if (_na == 0) { _n.role = 0; _n.name = "Player"; }
             array_push(proj.actors, _n);
             sel_actor = _na;
+            actor_disk_toast();
         }
         else
         {
@@ -307,6 +412,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             _cp.x = min(world_w() - actor_dims(_cp)[0], _cp.x + 30);
             array_push(proj.actors, _cp);
             sel_actor = _na;
+            actor_disk_toast();
         }
     }
     if (ui_button("act_del", _x1 + 16, _by + 84, _bw, 34, "Remove", "Remove actor|Deletes the selected actor. Rules that used it will point at the first actor instead. You can Undo this.", BTN_DANGER))
@@ -391,17 +497,23 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     // drawn highest number first (actor 0 in front), so where two overlap this picks the
     // one in front, as on the Amiga.
     var _hover = -1;
+    var _hover_k = 0;            // which of its places: 0 the actor, k its copy k
     if (ui_hit(_fx, _fy, _fx + _fw, _fy + _fh))
     {
-        for (var h = 0; h < _na; h++)
+        for (var h = 0; h < _na && _hover < 0; h++)
         {
-            var _hx = _fx + (proj.actors[h].x - _ox) * _scale;
-            var _hy = _fy + (proj.actors[h].y - _oy) * _scale;
             var _hd = actor_dims(proj.actors[h]);
-            if (point_in_rectangle(ui_mx, ui_my, _hx, _hy, _hx + _hd[0] * _scale, _hy + _hd[1] * _scale))
+            for (var hk = 0; hk < actor_place_count(proj.actors[h]); hk++)
             {
-                _hover = h;
-                break;
+                var _hxy = actor_copy_xy(proj.actors[h], hk);
+                var _hx = _fx + (_hxy[0] - _ox) * _scale;
+                var _hy = _fy + (_hxy[1] - _oy) * _scale;
+                if (point_in_rectangle(ui_mx, ui_my, _hx, _hy, _hx + _hd[0] * _scale, _hy + _hd[1] * _scale))
+                {
+                    _hover = h;
+                    _hover_k = hk;
+                    break;
+                }
             }
         }
     }
@@ -409,8 +521,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         sel_actor = _hover;
         act_drag = true;
-        act_drag_dx = ui_mx - (_fx + (proj.actors[_hover].x - _ox) * _scale);
-        act_drag_dy = ui_my - (_fy + (proj.actors[_hover].y - _oy) * _scale);
+        act_drag_copy = _hover_k;
+        var _gxy = actor_copy_xy(proj.actors[_hover], _hover_k);
+        act_drag_dx = ui_mx - (_fx + (_gxy[0] - _ox) * _scale);
+        act_drag_dy = ui_my - (_fy + (_gxy[1] - _oy) * _scale);
         undo_mark("actdrag" + string(current_time));
         ui_take_click();
     }
@@ -420,8 +534,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         var _ad = proj.actors[sel_actor];
         var _dd = actor_dims(_ad);
-        _ad.x = clamp(round((ui_mx - act_drag_dx - _fx) / _scale) + _ox, 0, world_w() - _dd[0]);
-        _ad.y = clamp(round((ui_my - act_drag_dy - _fy) / _scale) + _oy, 0, world_h() - _dd[1]);
+        if (act_drag_copy >= actor_place_count(_ad)) { act_drag_copy = 0; }
+        actor_copy_set(_ad, act_drag_copy, clamp(round((ui_mx - act_drag_dx - _fx) / _scale) + _ox, 0, world_w() - _dd[0]), clamp(round((ui_my - act_drag_dy - _fy) / _scale) + _oy, 0, world_h() - _dd[1]));
         proj_dirty = true;
     }
     // draw back to front: lower channels are in front on the Amiga. Clipped to the stage, so
@@ -433,10 +547,19 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         var _dx = _fx + (_ac2.x - _ox) * _scale;
         var _dy = _fy + (_ac2.y - _oy) * _scale;
         var _dd2 = actor_dims(_ac2);
-        if (_dx < _fx - _dd2[0] * _scale || _dy < _fy - _dd2[1] * _scale || _dx > _fx + _fw || _dy > _fy + _fh) { continue; }
         var _alpha = 1;
         if (!_ac2.visible) { _alpha = 0.4; }
         var _frame_spr = actor_preview_sprite(_ac2);
+        for (var dk = actor_place_count(_ac2) - 1; dk >= 1; dk--)
+        {
+            // its copies placed on the map, each with its number
+            var _kxy = actor_copy_xy(_ac2, dk);
+            var _kx = _fx + (_kxy[0] - _ox) * _scale;
+            var _ky = _fy + (_kxy[1] - _oy) * _scale;
+            draw_sprite_amiga_cols(_frame_spr, _kx, _ky, _scale, actor_cols_from(_alloc, d), _alpha);
+            ui_text(_kx + 2, _ky + 1, string(dk + 1), c_white, fa_left, fa_top, global.f_small, 0.8);
+        }
+        if (_dx < _fx - _dd2[0] * _scale || _dy < _fy - _dd2[1] * _scale || _dx > _fx + _fw || _dy > _fy + _fh) { continue; }
         draw_sprite_amiga_cols(_frame_spr, _dx, _dy, _scale, actor_cols_from(_alloc, d), _alpha);
         if (_ac2.column && !proj.tiles_on)
         {
@@ -519,6 +642,15 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         if (_ex < _fx - _ed[0] * _scale || _ey < _fy - _ed[1] * _scale || _ex > _fx + _fw || _ey > _fy + _fh) { continue; }
         if (d2 == sel_actor)
         {
+            for (var ek = 1; ek < actor_place_count(_ac3); ek++)
+            {
+                // its copies: a thinner box round each
+                var _exy = actor_copy_xy(_ac3, ek);
+                var _kex = _fx + (_exy[0] - _ox) * _scale;
+                var _key = _fy + (_exy[1] - _oy) * _scale;
+                if (_kex < _fx || _key < _fy || _kex + _ed[0] * _scale > _fx + _fw || _key + _ed[1] * _scale > _fy + _fh) { continue; }
+                ui_rrect_line(_kex - 3, _key - 3, _kex + _ed[0] * _scale + 3, _key + _ed[1] * _scale + 3, 6, global.TH.accent, 0.7, 1);
+            }
             ui_rrect_line(_ex - 4, _ey - 4, _ex + _ed[0] * _scale + 4, _ey + _ed[1] * _scale + 4, 6, global.TH.accent, 1, 2);
             // its collision box (what touches, walls and platforms use), dotted
             var _hb = actor_hitbox(_ac3);
@@ -539,6 +671,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 ui_rrect_line(_ex - 3, _ey - 3, _ex + _ed[0] * _scale + 3, _ey + _ed[1] * _scale + 3, 6, c_white, 0.7, 1);
                 ui_help_title = _ac3.name;
                 ui_help_body = "Drag to move where this actor starts.";
+                if (_hover_k > 0) { ui_help_title = _ac3.name + " (copy " + string(_hover_k + 1) + ")"; }
             }
         }
     }
@@ -546,11 +679,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         var _ag = proj.actors[sel_actor];
         var _agd = actor_dims(_ag);
-        var _gx = _fx + (_ag.x - _ox + _agd[0] div 2) * _scale;
-        var _gy = _fy + (_ag.y - _oy + _agd[1] div 2) * _scale;
+        var _agxy = actor_copy_xy(_ag, act_drag_copy);
+        var _gx = _fx + (_agxy[0] - _ox + _agd[0] div 2) * _scale;
+        var _gy = _fy + (_agxy[1] - _oy + _agd[1] div 2) * _scale;
         ui_dotted_line(_fx, _gy, _fx + _fw, _gy, global.TH.warn, 0.7, 5);
         ui_dotted_line(_gx, _fy, _gx, _fy + _fh, global.TH.warn, 0.7, 5);
-        var _txt = "X " + string(_ag.x) + "   Y " + string(_ag.y);
+        var _txt = "X " + string(_agxy[0]) + "   Y " + string(_agxy[1]);
         draw_set_font(global.f_small);
         var _tw = ui_sw(_txt) + 20;
         ui_rrect(_gx + 14, _gy + 14, _gx + 14 + _tw, _gy + 38, 10, global.TH.btn_top, global.TH.btn_bot, 0.95);
@@ -674,8 +808,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     if (_s.role != 0 && _s.role != 6)
     {
         ui_heading(_fx2, _y, "Copies on the disk");
-        set_val(_s, "copies", ui_stepper("act_copies", _fx2, _y + 18, _half, _s.copies, 1, COPIES_MAX, "Copies|How many of this actor go on the disk - a pool of shots for rapid fire, a wave of enemies a spawner sends out, explosions that can go off at once. Rules name the actor and mean every copy of it (the one that touched, was hit... is the one the rule changes). Copies after the first start hidden. Each copy is an actor on the disk (up to " + string(lim_actors()) + ")."), "actcopies");
+        set_val(_s, "copies", ui_stepper("act_copies", _fx2, _y + 18, _half, _s.copies, 1, COPIES_MAX, "Copies|How many of this actor go on the disk - a pool of shots for rapid fire, a wave of enemies a spawner sends out, explosions that can go off at once. Rules name the actor and mean every copy of it (the one that touched, was hit... is the one the rule changes). Copies after the first start hidden, unless 'Each copy placed on the map' is on. Each copy is an actor on the disk (up to " + string(lim_actors()) + ")."), "actcopies");
         _y += 62;
+        if (_s.copies > 1)
+        {
+            set_val(_s, "copies_placed", ui_toggle("act_cplaced", _fx2, _y, "Each copy placed on the map", _s.copies_placed, "Each copy placed on the map|On: every copy starts shown, in a place of its own - drag the copies on the stage or on the Tiles page map (they are numbered). Ten gems or a row of spikes from one actor, and one rule 'WHEN Player touches Gem' works for every gem (the one touched is the one hidden). Off: copies start hidden and wait for a spawner, a Shoot or a Spawn rule."), "actcplaced");
+            _y += 34;
+        }
     }
     if (_s.role != 0 && _s.role != 6 && _s.role != 9 && _s.role != 11 && _s.role != 12)
     {
@@ -723,8 +862,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         ui_heading(_fx2, _y, "Joins on level");
         set_val(_s, "from_level", ui_stepper("act_from", _fx2, _y + 18, _half, _s.from_level, 1, LEVEL_MAX, "Joins on level|The first level this actor appears on - add an extra enemy every level."), "actfrom");
-        ui_heading(_fx2 + _half + 12, _y, "+1 speed every");
-        set_val(_s, "faster_every", ui_stepper("act_fast", _fx2 + _half + 12, _y + 18, _half, _s.faster_every, 0, LEVEL_MAX, "Faster on later levels|0 = never. 3 = one step faster on levels 4, 7 and 10."), "actfast");
+        if (_s.to_level < _s.from_level) { _s.to_level = _s.from_level; }
+        ui_heading(_fx2 + _half + 12, _y, "Leaves after level");
+        set_val(_s, "to_level", ui_stepper("act_to", _fx2 + _half + 12, _y + 18, _half, _s.to_level, _s.from_level, LEVEL_MAX, "Leaves after level|The last level this actor appears on. Joins on 2 and leaves after 2 = only on level 2, so each level can have actors of its own (a room of its own in a tile world). 10 = it stays to the end."), "actto");
+        _y += 62;
+        ui_heading(_fx2, _y, "+1 speed every");
+        set_val(_s, "faster_every", ui_stepper("act_fast", _fx2, _y + 18, _half, _s.faster_every, 0, LEVEL_MAX, "Faster on later levels|0 = never. 3 = one step faster on levels 4, 7 and 10."), "actfast");
         _y += 62;
     }
 

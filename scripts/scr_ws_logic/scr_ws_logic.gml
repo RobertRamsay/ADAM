@@ -242,6 +242,7 @@ function logic_do_phrase(_d, _names, _na)
         case 41: _s += _tn + " stops where it is"; break;
         case 42: _s += _tn + " starts moving again"; break;
         case 43: _s += "the level starts again"; break;
+        case 44: _s += "go on to the next level"; break;
         case 39: _s += "pause the music"; break;
         case 40: _s += "the music plays on"; break;
     }
@@ -667,7 +668,7 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
     {
         set_val(_d, "target", ui_dropdown(_rid + "_t", _dx, _dy, LOGIC_ACTOR_W, 30, _anames, _d.target, "Which actor|An actor stopped by 'Stop actor where it is' moves (or takes the joystick) again."), _rid + "t");
     }
-    if (_act == 43 && _xr - _dx >= 120)
+    if ((_act == 43 || _act == 44) && _xr - _dx >= 120)
     {
         ui_text(_dx, _dy + 15, ui_text_fit("(put it last on the card)", global.f_small, _xr - _dx), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
     }

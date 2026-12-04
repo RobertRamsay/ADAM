@@ -257,6 +257,7 @@ tile_pan_my = 0;
 tile_pan_cx = 0;
 tile_pan_cy = 0;
 tile_drag_actor = -1;       // actor being dragged on the map
+tile_drag_copy = 0;         // which of its places: 0 the actor, k its copy k (copies placed on the map)
 tile_drag_dx = 0;
 tile_drag_dy = 0;
 tile_atlas_surf = -1;       // index pictures of the tiles side by side
@@ -334,6 +335,7 @@ act_camx = 0;                // tile world: the screen of the map the Actors sta
 act_camy = 0;
 act_drag_dx = 0;
 act_drag_dy = 0;
+act_drag_copy = 0;           // the place being dragged: 0 the actor itself, k its copy k (actor_copy_xy)
 logic_resort = false;
 logic_reveal = -1;          // rule struct to scroll into view next frame (-1 = none)
 logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes

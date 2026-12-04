@@ -37,7 +37,7 @@ function project_defs_init()
                          "Give the player an item", "Take an item away", "Make a recipe", "Drop an item",
                          "Add one to the counter", "Lose health", "Add health", "Bounce actor back",
                          "Stick actor to another", "Let go of actor", "Stop all sounds", "Pause music", "Resume music",
-                         "Stop actor where it is", "Start actor moving again", "Start the level again"];
+                         "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level"];
     global.PAL_FADES = [0, 12, 25, 50, 100, 200];   // DO 27 target: frames the fade takes
     global.PAL_FADE_NAMES = ["at once", "fading 1/4 s", "fading 1/2 s", "fading 1 s", "fading 2 s", "fading 4 s"];
     global.HD_NAMES = ["Hit", "Die", "Hit or Die"];       // DO 26 value (0 / 1), WHEN 16 n (0 / 1 / 2 either)
@@ -158,6 +158,7 @@ function actor_new(_name)
         anim_flip : false,      // frames turn round when it moves left
         anim_dirs : false,      // (older files; the 8 directions are on when they have frames)
         from_level : 1,
+        to_level : LEVEL_MAX,   // the last level it is on (Actors page 'Leaves after level'; A_LAST)
         faster_every : 0,
         bob : false,            // ADAM Pro: drawn by the blitter instead of a hardware sprite
         carry : false,          // the player picks it up (fire on it) and throws it (fire again)
@@ -175,6 +176,8 @@ function actor_new(_name)
         comeback : true,        // a flyer that leaves the far edge comes in again (else it hides)
         hits : 1,               // shots it takes before WHEN 'Thrown or shot actor hits' fires (toughness)
         copies : 1,             // how many of it go on the disk (a wave, a pool of shots); rules name them all
+        copies_placed : false,  // its copies start shown, each where it is placed (gems, spikes), not hidden
+        copy_at : [],           // with copies_placed: { x, y } of copy 1, 2 ... (actor_copy_xy; missing = 24 px on)
         fire : -1,              // the shot (role 9) it fires by itself while on the screen, -1 = none
         fire_rate : 60,         // frames between its volleys (a little random is added)
         fire_pat : 0            // 0 the shot's own aim, 1 at the player, 2 three at the player, 3 ring of 8, 4 fan of three
@@ -251,11 +254,35 @@ function do_value_is_actor(_act)
 
 /// False for the DO actions whose target is not an actor (27 Switch palette: fade frames;
 /// 28 Give / 29 Take an item: how many; 30 Make a recipe, 31 Drop an item, 32 counter,
-/// 33 / 34 health, 38..40 sound and music, 43 start the level again: unused). 35 Bounce,
+/// 33 / 34 health, 38..40 sound and music, 43 start the level again, 44 next level: unused). 35 Bounce,
 /// 36 Stick, 37 Let go, 41 Stop, 42 Start moving again: an actor.
 function do_target_is_actor(_act)
 {
     return _act < 27 || (_act >= 35 && _act <= 37) || _act == 41 || _act == 42;
+}
+
+/// Does DO action _act really act on its target actor in the engine (4 home, 5 random spot,
+/// 6 / 7 hide / show, 11 / 12 speed, 14 move to, 15 / 16 moment / safe, 20 place a tile at,
+/// 22 the shot, 24 the effect, 25 spawn, 26 animation, 35..37 bounce / stick / let go,
+/// 41 / 42 stop / go)? The others ignore it (do_target_is_actor is wider: it is what the
+/// Logic page offers and the writers remap).
+function do_target_used(_act)
+{
+    return (_act >= 4 && _act <= 7) || _act == 11 || _act == 12 || (_act >= 14 && _act <= 16) || _act == 20
+        || _act == 22 || (_act >= 24 && _act <= 26) || (_act >= 35 && _act <= 37) || _act == 41 || _act == 42;
+}
+
+/// Does WHEN _when name actor a (0 touches, 6 jumps, 9 in view, 11 thrown / shot, 12 picked up,
+/// 16 animation ends, 19 edge, 20 scenery)?
+function when_uses_a(_when)
+{
+    return _when == 0 || _when == 6 || _when == 9 || _when == 11 || _when == 12 || _when == 16 || _when == 19 || _when == 20;
+}
+
+/// Does WHEN _when name actor b (0 touches, 10 strikes, 11 hits, 18 uses an item on)?
+function when_uses_b(_when)
+{
+    return _when == 0 || _when == 10 || _when == 11 || _when == 18;
 }
 
 /// Does DO action _act use its value as an amount of health (33 Lose / 34 Add health)?
@@ -1059,6 +1086,26 @@ function project_from_loaded(_raw)
             _lact.aim = clamp(floor(_lact.aim), 0, 6);
             if (!is_numeric(_lact.copies)) { _lact.copies = 1; }
             _lact.copies = clamp(floor(_lact.copies), 1, COPIES_MAX);
+            if (!is_bool(_lact.copies_placed))
+            {
+                var _cpv = false;
+                if (is_numeric(_lact.copies_placed)) { _cpv = (_lact.copies_placed != 0); }
+                _lact.copies_placed = _cpv;
+            }
+            var _cat = [];
+            if (is_array(_lact.copy_at))
+            {
+                for (var ck = 0; ck < min(array_length(_lact.copy_at), COPIES_MAX - 1); ck++)
+                {
+                    var _cel = _lact.copy_at[ck];
+                    if (!is_struct(_cel)) { break; }
+                    var _cx = _cel[$ "x"];
+                    var _cy = _cel[$ "y"];
+                    if (!is_numeric(_cx) || !is_numeric(_cy)) { break; }
+                    array_push(_cat, { x : max(0, floor(_cx)), y : max(0, floor(_cy)) });
+                }
+            }
+            _lact.copy_at = _cat;
             if (!is_numeric(_lact.fire)) { _lact.fire = -1; }
             _lact.fire = clamp(floor(_lact.fire), -1, ACT_MAX_ALL - 1);
             if (!is_numeric(_lact.fire_rate)) { _lact.fire_rate = 60; }
@@ -1073,6 +1120,10 @@ function project_from_loaded(_raw)
             }
             if (!is_numeric(_lact.jump_strength)) { _lact.jump_strength = 5; }
             _lact.jump_strength = clamp(floor(_lact.jump_strength), 1, 15);
+            if (!is_numeric(_lact.from_level)) { _lact.from_level = 1; }
+            _lact.from_level = clamp(floor(_lact.from_level), 1, LEVEL_MAX);
+            if (!is_numeric(_lact.to_level)) { _lact.to_level = LEVEL_MAX; }
+            _lact.to_level = clamp(floor(_lact.to_level), _lact.from_level, LEVEL_MAX);
             if (!is_numeric(_lact.patrol)) { _lact.patrol = 0; }
             _lact.patrol = clamp(floor(_lact.patrol), 0, PATROL_MAX);
             if (!is_bool(_lact.diagonal))
