@@ -552,6 +552,7 @@ v_cnt0      rs.w 1         ; the counter when run_rules started this frame (IF c
 v_health    rs.w 1         ; health left (LG_HEALTH a life), 0 = no health
 v_tleft     rs.w 1         ; seconds of the level's time limit left, 0 = none / ran out
 v_tout      rs.w 1         ; 1 for the frame the time ran out (WHEN 22)
+v_gdone     rs.w 1         ; 1 = the level's goal is reached and WHEN 24 rules decide (0 at level start)
 v_music     rs.l 1         ; music table address, 0 = no music
 v_song      rs.w 1         ; song playing, -1 = none
 v_sfx       rs.b 12        ; ptplayer sfx structure: ptr.l len.w per.w vol.w cha.b pri.b
@@ -842,6 +843,7 @@ level_start:
             bsr     init_actors
             bsr     clear_latches
             move.w  #0,v_goal(a5)
+            move.w  #0,v_gdone(a5)
             move.w  #0,v_ltime(a5)
             move.w  #0,v_counter(a5)        ; the counter starts again each level
             bsr     time_reset              ; the level's time limit
@@ -6340,7 +6342,7 @@ run_rules:
             add.w   d5,a2                   ; a2 = this rule's latch
             move.l  #-1,v_cta(a5)           ; no copies matched yet (v_cta and v_ctb)
             move.w  R_WHEN(a3),d0
-            cmp.w   #23,d0
+            cmp.w   #24,d0
             bhi     .next
             add.w   d0,d0
             move.w  .jt(pc,d0.w),d0
@@ -6348,6 +6350,11 @@ run_rules:
 .jt         dc.w    .touch-.jt,.fire-.jt,.timer-.jt,.score-.jt,.lives-.jt,.next-.jt,.jump-.jt,.next-.jt
             dc.w    .hold-.jt,.inview-.jt,.strike-.jt,.thrown-.jt,.pickup-.jt,.ltime-.jt,.auto-.jt,.mapend-.jt
             dc.w    .aend-.jt,.iget-.jt,.iuse-.jt,.atedge-.jt,.scen-.jt,.count-.jt,.tout-.jt,.firedir-.jt
+            dc.w    .gdone-.jt
+
+.gdone      tst.w   v_gdone(a5)             ; the level's goal is reached (once a level)
+            beq     .clear
+            bra     .edge
 
 .firedir    move.w  v_joy(a5),d0            ; fire pressed with the stick held way n (0 up,
             btst    #4,d0                   ; 1 down, 2 left, 3 right): once a press, like WHEN 1
@@ -8713,21 +8720,46 @@ act_safe:   cmp.w   H_NACT(a4),d4
             move.w  #SAFE_TIME,v_safe(a5,d5.w)
             rts
 
-; one more towards the level goal; reaching it finishes the level
+; one more towards the level goal; reaching it finishes the level - unless a WHEN 24
+; 'the level's goal is reached' rule is on the disk: then v_gdone is set, those rules
+; fire (show the exit door) and the counter stops at the goal
 act_goal:   move.l  v_game(a5),d0
             beq     act_none
             move.l  d0,a0
             move.w  G_GOAL(a0),d1
             beq     act_none
+            tst.w   v_gdone(a5)             ; reached already: the rules have it
+            bne     act_none
             addq.w  #1,v_goal(a5)
             bsr     draw_hud
             move.w  v_goal(a5),d0
             cmp.w   d1,d0
             blt     act_none
-            move.w  v_level(a5),d0          ; last level done: congratulations
+            bsr     goal_rules
+            beq.s   .end
+            move.w  #1,v_gdone(a5)
+            rts
+.end        move.w  v_level(a5),d0          ; last level done: congratulations
             cmp.w   G_NLEVELS(a0),d0
             bge     act_win
             bra     level_next
+
+; Z clear when a rule is WHEN 24 'the level's goal is reached' (d0 = 1), else Z set (d0 = 0)
+goal_rules: movem.l d6/a3,-(sp)
+            move.w  H_NRULE(a4),d6
+            beq.s   .no
+            move.l  H_RULES(a4),d0
+            lea     0(a4,d0.l),a3
+            subq.w  #1,d6
+.l          cmp.w   #24,R_WHEN(a3)
+            beq.s   .yes
+            bsr     rule_next
+            dbra    d6,.l
+.no         moveq   #0,d0
+            bra.s   .r
+.yes        moveq   #1,d0
+.r          movem.l (sp)+,d6/a3             ; (leaves the flags alone)
+            rts
 
 ; a patrol's limits: d0 where it starts, d2 1 = it starts going left / up, d3 the screen
 ; limit -> d2 the low end, d3 the high end. A_CARRY byte 0 = the distance / 8 it goes from

@@ -516,7 +516,7 @@ function levels_side_panel(_px, _y1, _x2, _y2)
 
     ui_heading(_fx, _y, "Level goal");
     _y += 20;
-    set_val(proj, "goal_on", ui_toggle("lvl_goal_on", _fx, _y, "Count things to collect", proj.goal_on, "Goal counter|Shows a counter like GEMS 00/20 at the top. The 'Count towards the level goal' action adds one; reaching the target finishes the level (or wins on the last one)."), "goalon");
+    set_val(proj, "goal_on", ui_toggle("lvl_goal_on", _fx, _y, "Count things to collect", proj.goal_on, "Goal counter|Shows a counter like GEMS 00/20 at the top. The 'Count towards the level goal' action adds one, and so do tiles that count towards it; reaching the target finishes the level (or wins on the last one) - unless a rule uses WHEN 'The level's goal is reached': then that rule decides (show the exit door) and a 'Go to the next level' rule ends the level."), "goalon");
     _y += 34;
     ui_heading(_fx, _y, "Label");
     set_val(proj, "goal_label", string_upper(ui_textfield("lvl_goal_label", _fx, _y + 18, _half, 30, proj.goal_label, 6, "Goal label|The word shown before the counter, e.g. GEMS, STARS or KEYS.")), "goallabel");

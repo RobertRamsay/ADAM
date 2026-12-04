@@ -1839,12 +1839,24 @@ function adam_data_block_raw(_p, _measure = false)
     // health and the time limit (version 18): rules that need them, and where they show
     var _uses_hp = false;
     var _uses_tout = false;
+    var _uses_gdone = false;
     for (var rh = 0; rh < _nr; rh++)
     {
         if (rule_has_act(_rules[rh], 33) || rule_has_act(_rules[rh], 34)) { _uses_hp = true; }
         if (_rules[rh].when == 22) { _uses_tout = true; }
+        if (_rules[rh].when == 24) { _uses_gdone = true; }
     }
     if (_uses_hp && _p.health <= 0) { array_push(_warn, "Lose health / Add health rules do nothing until the game has health - set 'Health a life starts with' on the Home page."); }
+    if (_uses_gdone && !_p.goal_on) { array_push(_warn, "A 'The level's goal is reached' rule never fires - switch on 'Count things to collect' on the Levels page."); }
+    if (_uses_gdone)
+    {
+        var _next_rule = false;
+        for (var rg = 0; rg < _nr; rg++)
+        {
+            if (rule_has_act(_rules[rg], 44)) { _next_rule = true; }
+        }
+        if (!_next_rule) { array_push(_warn, "With a 'The level's goal is reached' rule, reaching the goal no longer ends the level by itself - add a rule with 'Go to the next level' (WHEN the player touches the exit)."); }
+    }
     if (_uses_tout && !_tl_any) { array_push(_warn, "A 'The time runs out' rule never fires - give a level a time limit on the Levels page."); }
     if (_p.health > 0 || _tl_any)
     {
