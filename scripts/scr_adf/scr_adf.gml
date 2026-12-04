@@ -1232,7 +1232,8 @@ function adam_data_block_raw(_p, _measure = false)
         be32(_b, _tg.ring);
         be32(_b, 0);                    // T_ANIM, filled in below
         // T_PROPS: a TP_* record of 8 bytes per tile type: TP_FLAGS (bit 0 solid, 1 dig, 2 goal,
-        // 3 ladder; bit 5 is the engine's), TP_SOUND ($ff none), TP_HARD, TP_POINTS, TP_BECOMES
+        // 3 ladder, 4 taken when touched, 6 hurts (touch_tiles); bit 5 is the engine's), TP_SOUND
+        // ($ff none), TP_HARD, TP_POINTS, TP_BECOMES
         for (var ti = 0; ti < _nt; ti++)
         {
             var _td = _p.tiles[ti];
@@ -1241,6 +1242,8 @@ function adam_data_block_raw(_p, _measure = false)
             if (_td.dig) { _fl = _fl | 2; }
             if (_td.goal) { _fl = _fl | 4; }
             if (_td.ladder) { _fl = _fl | 8; }
+            if (_td.touch == 1) { _fl = _fl | 16; }
+            if (_td.touch == 2) { _fl = _fl | 64; }
             var _snd = 0xff;
             if (_td.sound >= 0) { _snd = clamp(_td.sound, 0, _nsnd - 1); }
             buffer_write(_b, buffer_u8, _fl);

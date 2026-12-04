@@ -284,7 +284,9 @@ TL_TILE     equ 2          ; the tile it puts down; a weapon: its reach in pixel
 TL_NAME     equ 4          ; 8 bytes, 0 ends it early
 TL_SIZE     equ 12
 TP_FLAGS    equ 0          ; byte: bit 0 solid, bit 1 can be dug, bit 2 counts towards the level goal,
-                           ; bit 3 ladder (a platform player climbs it);
+                           ; bit 3 ladder (a platform player climbs it), bit 4 taken when the player
+                           ; touches it (as if dug: points, sound, goal, leaves TP_BECOMES), bit 6 hurts
+                           ; (touch_tiles);
                            ; bit 5 (set by the engine) = its picture changed, redraw it in view
 TP_SOUND    equ 1          ; byte: sound 0..63, $ff = none
 TP_HARD     equ 2          ; frames of digging it takes
@@ -594,6 +596,12 @@ v_camy      rs.w 1
 v_tx0       rs.w 1         ; tiles drawn in the scrolling picture: NCOL x NROW from here
 v_ty0       rs.w 1
 v_tmode     rs.w 1         ; 1 while the tile world is on screen
+v_ttouch    rs.w 1         ; 1 when a tile type is taken when touched or hurts (tiles_on; touch_tiles)
+v_tbx0      rs.w 1         ; touch_tiles: the player's box less a pixel all round (map pixels)
+v_tbx1      rs.w 1
+v_tby0      rs.w 1
+v_tby1      rs.w 1
+v_tbs       rs.w 1         ; touch_tiles: the tile size in pixels
 v_tanim     rs.l 1         ; animated tiles (TA_*), 0 = none
 v_tpic      rs.l 1         ; their TA_PICS: tile type -> picture, 0 = none
 v_tarow     rs.w 1         ; animated tiles: next row of the view to redraw, -1 = none
@@ -1676,6 +1684,7 @@ frame:
             bsr     bob_draw
             bsr     vb_poll
             bsr     item_tick               ; the player picks up items it touches
+            bsr     touch_tiles             ; tile world: tiles taken or hurting when touched
             bsr     run_rules
 .wait       rts
 
@@ -4375,6 +4384,19 @@ tile_anim:  tst.w   v_tmode(a5)
 tiles_on:   tst.l   v_tiles(a5)
             beq     .r
             move.w  #1,v_tmode(a5)
+            movem.l d0-d1/a0,-(sp)          ; any tile taken when touched, or hurting? (touch_tiles)
+            move.w  #0,v_ttouch(a5)
+            move.l  v_tiles(a5),a0
+            move.w  T_NT(a0),d0
+            lea     T_PROPS+TP_FLAGS(a0),a0
+            bra.s   .ttc
+.tt         move.b  (a0),d1
+            and.b   #$50,d1                 ; bits 4 and 6
+            beq.s   .ttn
+            move.w  #1,v_ttouch(a5)
+.ttn        addq.l  #8,a0
+.ttc        dbf     d0,.tt
+            movem.l (sp)+,d0-d1/a0
             move.w  #1,v_split(a5)
             move.w  v_tline(a5),d0          ; modulo under the split: the picture's line less the 42 bytes fetched
             sub.w   #42,d0
@@ -5150,6 +5172,119 @@ dig_px:     movem.l d0-d4/a0-a1,-(sp)
 .none       movem.l (sp)+,d0-d4/a0-a1
             moveq   #0,d0
             rts
+
+; Tile world, each frame: the tiles under the player's box (less a pixel all round).
+; One taken when touched (TP_FLAGS bit 4) is collected as if dug: it becomes TP_BECOMES,
+; its points and sound, and the level goal when it counts towards it (but it is not
+; carried). One that hurts (bit 6) costs a life unless the player is still flashing from
+; the last: its sound, a life lost, back to the start, SAFE_TIME of flashing immunity.
+touch_tiles:
+            tst.w   v_tmode(a5)
+            beq     .r
+            tst.w   v_ttouch(a5)
+            beq     .r
+            movem.l d0-d7/a0-a3,-(sp)
+            move.w  H_PLAYER(a4),d4
+            bmi     .o
+            cmp.w   H_NACT(a4),d4
+            bhs     .o
+            move.w  d4,d5
+            lsl.w   #ACTV_SHIFT,d5
+            tst.w   v_vis(a5,d5.w)
+            beq     .o
+            bsr     actor_rec
+            tst.w   A_OFF(a0)
+            bne     .o
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX0(a0),d0
+            addq.w  #1,d0
+            move.w  d0,v_tbx0(a5)
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX1(a0),d0
+            subq.w  #1,d0
+            move.w  d0,v_tbx1(a5)
+            move.w  v_ay(a5,d5.w),d0
+            add.w   A_BY0(a0),d0
+            addq.w  #1,d0
+            move.w  d0,v_tby0(a5)
+            move.w  v_ay(a5,d5.w),d0
+            add.w   A_BY1(a0),d0
+            subq.w  #1,d0
+            move.w  d0,v_tby1(a5)
+            moveq   #1,d0
+            move.w  v_tsh(a5),d1
+            lsl.w   d1,d0
+            move.w  d0,v_tbs(a5)
+            move.w  v_tby0(a5),d7           ; d7 = y, d6 = x: a point in each cell the box covers
+.row        move.w  v_tbx0(a5),d6
+.col        move.w  d6,d0
+            move.w  d7,d1
+            bsr     px_cell                 ; d0 / d1 column / row, d2 cell, d3 tile
+            beq     .nx
+            move.w  d3,d4
+            lsl.w   #3,d4
+            move.l  v_tiles(a5),a1
+            lea     T_PROPS(a1,d4.w),a1     ; a1 = its properties
+            btst    #4,TP_FLAGS(a1)
+            bne.s   .take
+            btst    #6,TP_FLAGS(a1)
+            bne     .hurt
+.nx         cmp.w   v_tbx1(a5),d6           ; next cell across (the last at the box's edge)
+            bge.s   .nrow
+            add.w   v_tbs(a5),d6
+            cmp.w   v_tbx1(a5),d6
+            ble.s   .col
+            move.w  v_tbx1(a5),d6
+            bra.s   .col
+.nrow       cmp.w   v_tby1(a5),d7           ; next row down
+            bge     .o
+            add.w   v_tbs(a5),d7
+            cmp.w   v_tby1(a5),d7
+            ble.s   .row
+            move.w  v_tby1(a5),d7
+            bra.s   .row
+
+.take       move.w  TP_BECOMES(a1),d3       ; collected: what it leaves behind
+            bsr     map_put
+            bsr     redraw_cell
+            movem.l d0-d7/a0-a3,-(sp)
+            moveq   #0,d0
+            move.w  TP_POINTS(a1),d0        ; score
+            beq.s   .tnsc
+            add.l   v_score(a5),d0
+            cmp.l   #SCORE_MAX,d0
+            bls.s   .tsc
+            move.l  #SCORE_MAX,d0
+.tsc        move.l  d0,v_score(a5)
+.tnsc       moveq   #0,d0
+            move.b  TP_SOUND(a1),d0
+            cmp.b   #$ff,d0
+            beq.s   .tnsnd
+            bsr     play_sfx
+.tnsnd      bsr     draw_hud
+            btst    #2,TP_FLAGS(a1)         ; counts towards the level goal
+            beq.s   .tng
+            bsr     act_goal                ; (may move on to the next level)
+.tng        movem.l (sp)+,d0-d7/a0-a3
+            bra     .nx
+
+.hurt       tst.w   v_safe(a5,d5.w)         ; still flashing from the last one
+            bne     .nx
+            moveq   #0,d0
+            move.b  TP_SOUND(a1),d0
+            cmp.b   #$ff,d0
+            beq.s   .hnsnd
+            bsr     play_sfx
+.hnsnd      bsr     act_loselife
+            move.w  H_PLAYER(a4),d4         ; back to the start, flashing a while
+            move.w  d4,d5
+            lsl.w   #ACTV_SHIFT,d5
+            bsr     act_home
+            move.w  H_PLAYER(a4),d5
+            lsl.w   #ACTV_SHIFT,d5
+            move.w  #SAFE_TIME,v_safe(a5,d5.w)
+.o          movem.l (sp)+,d0-d7/a0-a3
+.r          rts
 
 ; puts the tile carried at map pixel d0 / d1 if that place is not solid
 place_px:   movem.l d0-d4/a0-a1,-(sp)
