@@ -429,6 +429,15 @@ PLANE_SIZE  equ 10240      ; 320 x 256 / 8
 SPR_H       equ 24
 SFX_PERIOD  equ 322        ; ~11015 Hz on PAL
 SCORE_MAX   equ 99999
+; v_hudq: which HUD fields changed (bit = custom HUD field type); hud_q redraws only their digits
+HQ_SCORE    equ 1<<1
+HQ_LIVES    equ 1<<2
+HQ_GOAL     equ 1<<3
+HQ_TILE     equ 1<<4
+HQ_ITEMS    equ 1<<7
+HQ_HEALTH   equ 1<<8
+HQ_TIME     equ 1<<9
+HQ_COUNT    equ 1<<10
 GRAVITY     equ 4          ; 1/16 pixel per frame per frame
 MAX_FALL    equ 96
 HOP_SQUAT   equ 14         ; frames a hopper crouches before it jumps
@@ -703,7 +712,7 @@ v_ctb       rs.w 1
 v_ptm       rs.l 1         ; a bit for every actor that touches the player now (ptouch_mask)
 v_ptok      rs.w 1         ; 0 = v_ptm is not made yet (or a DO has run since), 1 = made, -1 = not usable
 v_vbn       rs.w 1         ; vertical blanks since this frame started (vb_poll; the 25 frames a second lock)
-v_hudq      rs.w 1         ; ui_hud: 1 = only the score fields' digits (act_score), 0 = everything
+v_hudq      rs.w 1         ; draw_hud: 0 = everything, else HQ_* bits = only those fields' digits (hud_q)
 v_spalt     rs.w 1         ; DO 25: the way the next one breaks off
 v_items     rs.l 1         ; items block, 0 = none
 v_icnt      rs.w ITEM_MAX  ; how many of each item the player carries
@@ -4400,11 +4409,17 @@ tiles_on:   tst.l   v_tiles(a5)
 .ttn        addq.l  #8,a0
 .ttc        dbf     d0,.tt
             movem.l (sp)+,d0-d1/a0
+            move.w  #0,v_hudrow(a5)
+            move.w  #-100,v_tx0(a5)         ; draw the whole picture and the HUD first, while the
+            bsr     cam_follow              ; level card's backdrop is still shown (switching
+            bsr     cam_window              ; first showed the last level's picture being drawn
+            bsr     draw_hud                ; over for a few frames, and no HUD)
+            bsr     wait_vbl                ; then switch the display in the vertical blank,
+            move.w  #$0100,$96(a6)          ; bitplanes off for that frame (DMACON; tile_blank_end)
             move.w  #1,v_split(a5)
             move.w  v_tline(a5),d0          ; modulo under the split: the picture's line less the 42 bytes fetched
             sub.w   #42,d0
             move.w  d0,v_smod(a5)
-            move.w  #0,v_hudrow(a5)
             move.w  #$0030,$92(a6)          ; DDFSTRT one word early: room for the fine scroll
             move.w  #$00d0,$94(a6)          ; DDFSTOP: 21 words a line
             btst    #0,H_FLAGS+1(a4)
@@ -4419,15 +4434,15 @@ tiles_on:   tst.l   v_tiles(a5)
             bsr     set_bpl
             move.w  v_gradfix(a5),d1
             bsr     build_grad
-            move.w  #-100,v_tx0(a5)         ; draw the whole picture
-            bsr     cam_follow
-            bsr     cam_window
             bsr     cop_scroll
+            bsr     tile_blank_end
 .r          rts
 
 ; back to the normal display (title, level cards, messages)
 tiles_off:  tst.w   v_tmode(a5)
             beq     .r
+            bsr     wait_vbl                ; switch in the vertical blank with the bitplanes off: changing
+            move.w  #$0100,$96(a6)          ; them mid-frame showed a frame of memory (red garbage)
             move.w  #0,v_tmode(a5)
             move.w  #0,v_split(a5)
             move.w  v_hudrow0(a5),v_hudrow(a5)
@@ -4445,7 +4460,17 @@ tiles_off:  tst.w   v_tmode(a5)
             bsr     set_bpl
             move.w  v_gradfix(a5),d1
             bsr     build_grad
+            bsr     tile_blank_end
 .r          rts
+
+; after tiles_on / tiles_off changed the display: the next vertical blank, then the
+; bitplanes on again (one frame of colour 0 / the sky instead of a torn one)
+tile_blank_end:
+            move.l  d0,-(sp)
+            bsr     wait_vbl
+            move.w  #$8100,$96(a6)          ; DMACON: bitplanes on
+            move.l  (sp)+,d0
+            rts
 
 ; camera on the player, kept inside the map
 cam_follow: tst.w   v_tmode(a5)
@@ -5160,7 +5185,8 @@ dig_px:     movem.l d0-d4/a0-a1,-(sp)
             cmp.b   #$ff,d0
             beq.s   .nosnd
             bsr     play_sfx
-.nosnd      bsr     draw_hud
+.nosnd      move.w  #HQ_SCORE|HQ_TILE,v_hudq(a5)   ; the score and the tile carried (act_goal: the goal)
+            bsr     hud_q
             btst    #2,TP_FLAGS(a1)         ; counts towards the level goal
             beq.s   .busy
             movem.l (sp)+,d0-d4/a0-a1
@@ -5264,7 +5290,8 @@ touch_tiles:
             cmp.b   #$ff,d0
             beq.s   .tnsnd
             bsr     play_sfx
-.tnsnd      bsr     draw_hud
+.tnsnd      move.w  #HQ_SCORE,v_hudq(a5)    ; the score (act_goal: the goal)
+            bsr     hud_q
             btst    #2,TP_FLAGS(a1)         ; counts towards the level goal
             beq.s   .tng
             bsr     act_goal                ; (may move on to the next level)
@@ -5303,7 +5330,8 @@ place_px:   movem.l d0-d4/a0-a1,-(sp)
             lea     v_inv(a5),a0
             subq.w  #1,0(a0,d3.w)
             bsr     redraw_cell
-            bsr     draw_hud
+            move.w  #HQ_TILE,v_hudq(a5)     ; how many of the tile carried
+            bsr     hud_q
 .r          movem.l (sp)+,d0-d4/a0-a1
             rts
 
@@ -6383,7 +6411,8 @@ run_rules:
             cmp.w   R_N(a3),d0
             blo     .next
             move.w  #0,v_counter(a5)
-            bsr     draw_hud
+            move.w  #HQ_COUNT,v_hudq(a5)
+            bsr     hud_q
             bsr     fire_action
             bra     .next
 
@@ -6780,7 +6809,8 @@ act_idrop:  move.w  R_VAL(a3),d0
 act_count:  cmp.w   #9999,v_counter(a5)
             bhs.s   .r
             addq.w  #1,v_counter(a5)
-.r          bra     draw_hud
+.r          move.w  #HQ_COUNT,v_hudq(a5)
+            bra     hud_q
 
 ; DO 33: lose value health; at 0 a life goes (act_loselife fills health up again)
 act_hurt:   move.w  v_health(a5),d0
@@ -6791,7 +6821,8 @@ act_hurt:   move.w  v_health(a5),d0
 .h          sub.w   d1,d0
             ble     act_loselife
             move.w  d0,v_health(a5)
-            bra     draw_hud
+            move.w  #HQ_HEALTH,v_hudq(a5)
+            bra     hud_q
 
 ; DO 34: add value health, never more than a life starts with
 act_heal:   move.l  v_logic(a5),d0
@@ -6805,7 +6836,8 @@ act_heal:   move.l  v_logic(a5),d0
             ble.s   .s
             move.w  d1,d0
 .s          move.w  d0,v_health(a5)
-            bra     draw_hud
+            move.w  #HQ_HEALTH,v_hudq(a5)
+            bra     hud_q
 
 ; health a life starts with (LG_HEALTH; 0 = no health) -> v_health
 health_fill:
@@ -6879,7 +6911,8 @@ time_tick:  tst.w   v_tleft(a5)
             subq.w  #1,v_tleft(a5)
             bne.s   .h
             move.w  #1,v_tout(a5)
-.h          bra     draw_hud
+.h          move.w  #HQ_TIME,v_hudq(a5)     ; only the time's digits (every second)
+            bra     hud_q
 .r          rts
 
 ; DO 35: target d4 turns round - value 0 left-right, 1 up-down, 2 both. Patrols, bouncers
@@ -7240,7 +7273,8 @@ item_spend: movem.l d0-d1/a0-a1,-(sp)
 .one        tst.w   0(a1,d0.w)
             beq.s   .o
             subq.w  #1,0(a1,d0.w)
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d1/a0-a1
             rts
 
@@ -7266,7 +7300,8 @@ item_give:  movem.l d0-d3/a0-a1,-(sp)
             move.w  v_igot(a5),d1
             bset    d0,d1
             move.w  d1,v_igot(a5)
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d3/a0-a1
             rts
 
@@ -7281,7 +7316,8 @@ item_take:  movem.l d0-d2/a0-a1,-(sp)
             bpl.s   .put
             moveq   #0,d2
 .put        move.w  d2,0(a1,d0.w)
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d2/a0-a1
             rts
 
@@ -7389,7 +7425,8 @@ item_drop:  movem.l d0-d7/a0-a1,-(sp)
             move.w  #1,v_vis(a5,d5.w)
             move.w  #SAFE_TIME,v_safe(a5,d5.w)
             bsr     stop_fall
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)    ; one item fewer
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d7/a0-a1
             rts
 
@@ -8756,7 +8793,8 @@ act_goal:   move.l  v_game(a5),d0
             tst.w   v_gdone(a5)             ; reached already: the rules have it
             bne     act_none
             addq.w  #1,v_goal(a5)
-            bsr     draw_hud
+            move.w  #HQ_GOAL,v_hudq(a5)
+            bsr     hud_q
             move.w  v_goal(a5),d0
             cmp.w   d1,d0
             blt     act_none
@@ -9032,10 +9070,8 @@ act_score:  moveq   #0,d0
             bls.s   .ok
             move.l  #SCORE_MAX,d0
 .ok         move.l  d0,v_score(a5)
-            move.w  #1,v_hudq(a5)           ; only the score changed: a custom HUD redraws just
-            bsr     draw_hud                ; its digits (all its fields cost a busy game a frame)
-            move.w  #0,v_hudq(a5)
-            rts
+            move.w  #HQ_SCORE,v_hudq(a5)    ; only the score changed: just its digits (the
+            bra     hud_q                   ; whole HUD cost a busy game a frame)
 
 ; DO 1: one life less (never below 0; WHEN 4 'lives run out' rules end the game),
 ; items lost with a life go, HUD redrawn
@@ -9055,7 +9091,8 @@ act_addlife:
             cmp.w   #9,v_lives(a5)
             bhs.s   .z
             addq.w  #1,v_lives(a5)
-.z          bra     draw_hud
+.z          move.w  #HQ_LIVES,v_hudq(a5)
+            bra     hud_q
 
 ; DO 2: play sound R_VAL (0..63)
 act_sound:  move.w  R_VAL(a3),d0
@@ -10311,15 +10348,41 @@ draw_char:
             add.l   d4,a2
             move.l  v_work(a5),a3
             add.l   d4,a3                   ; backdrop + hills under the cell
+            move.l  a2,-(sp)                ; (the cell, for the BOB copies below)
             move.w  H_DEPTH(a4),d6
             subq.w  #1,d6
             moveq   #0,d5                   ; plane number
 .plane      move.l  a1,a0
             moveq   #7,d7
+            tst.w   v_shadow(a5)            ; a shadow: the full line below
+            bpl.s   .line
+            moveq   #0,d2                   ; no shadow (most text): d2 = this plane's bit of
+            btst    d5,d3                   ; the colour in all 8 pixels
+            beq.s   .c0
+            moveq   #-1,d2
+.c0         tst.w   v_opaque(a5)
+            bne.s   .op
+.fl         move.b  (a0)+,d0                ; glyph bits
+            move.b  (a3),d1                 ; the background, the letter cut out
+            move.b  d0,d4
+            not.b   d4
+            and.b   d4,d1
+            and.b   d2,d0                   ; the letter in its colour
+            or.b    d0,d1
+            move.b  d1,(a2)
+            lea     40(a2),a2
+            lea     40(a3),a3
+            dbf     d7,.fl
+            bra.s   .pn
+.op         move.b  (a0)+,d0                ; opaque text: the letter on colour 0
+            and.b   d2,d0
+            move.b  d0,(a2)
+            lea     40(a2),a2
+            lea     40(a3),a3
+            dbf     d7,.op
+            bra.s   .pn
 .line       move.b  (a0)+,d0                ; glyph bits
             moveq   #0,d4                   ; shadow bits: the line above, one pixel right
-            tst.w   v_shadow(a5)
-            bmi.s   .ns
             cmp.w   #7,d7
             beq.s   .ns
             move.b  -2(a0),d4
@@ -10337,7 +10400,6 @@ draw_char:
             beq.s   .clr
             or.b    d0,d1
 .clr        move.w  v_shadow(a5),d2         ; the shadow where there is no letter
-            bmi.s   .wr
             btst    d5,d2
             beq.s   .wr
             move.b  d0,d2
@@ -10345,18 +10407,30 @@ draw_char:
             and.b   d4,d2
             or.b    d2,d1
 .wr         move.b  d1,(a2)
-            move.l  v_dd2(a5),d2            ; BOBs: the second display too (0 = same byte)
-            move.b  d1,0(a2,d2.l)
-            move.l  v_ddk(a5),d2            ; and the BOB background, so wiping a BOB keeps the text
-            move.b  d1,0(a2,d2.l)
             lea     40(a2),a2
             lea     40(a3),a3
             dbf     d7,.line
-            add.l   #PLANE_SIZE-320,a2
+.pn         add.l   #PLANE_SIZE-320,a2
             add.l   #PLANE_SIZE-320,a3
             addq.w  #1,d5
             dbf     d6,.plane
-            movem.l (sp)+,d0-d7/a0-a3
+            move.l  (sp)+,a2
+            move.l  v_dd2(a5),d0            ; BOBs: the same bytes into the second display and
+            move.l  v_ddk(a5),d1            ; the BOB background, so wiping a BOB keeps the text
+            move.l  d0,d2                   ; (offsets from v_disp; both 0 without BOBs)
+            or.l    d1,d2
+            beq.s   .x
+            move.w  H_DEPTH(a4),d6
+            subq.w  #1,d6
+.cp         moveq   #7,d7
+.cb         move.b  (a2),d2
+            move.b  d2,0(a2,d0.l)
+            move.b  d2,0(a2,d1.l)
+            lea     40(a2),a2
+            dbf     d7,.cb
+            add.l   #PLANE_SIZE-320,a2
+            dbf     d6,.cp
+.x          movem.l (sp)+,d0-d7/a0-a3
 .off        rts
 
 ; d0 = 0..99 drawn as two digits at d1 (d1 moves on)
@@ -10390,9 +10464,12 @@ draw_hud:
             move.w  H_HUDCOL(a4),d3
             tst.w   H_SHOWSC(a4)
             beq.s   .nosc
+            moveq   #1,d0
+            bsr     hud_want
+            beq.s   .nosc
             lea     str_score(pc),a0
             moveq   #1,d1
-            bsr     draw_text
+            bsr     hud_label
             move.l  v_score(a5),d0          ; 5 decimal digits
             lea     v_digits+5(a5),a0
             move.b  #0,(a0)
@@ -10411,12 +10488,15 @@ draw_hud:
             move.l  d0,a1
             tst.w   G_GOAL(a1)
             beq.s   .nogoal
+            moveq   #3,d0
+            bsr     hud_want
+            beq.s   .nogoal
             lea     G_LABEL(a1),a0
             moveq   #15,d1
             bsr     hud_digging
             beq.s   .gl
             moveq   #13,d1                  ; digging: room for the tile carried
-.gl         bsr     draw_text
+.gl         bsr     hud_label
 .lab        tst.b   (a0)+                   ; column after the label
             beq.s   .labd
             addq.w  #1,d1
@@ -10430,6 +10510,9 @@ draw_hud:
             bsr     level_goal
             bsr     two_digits
 .nogoal     bsr     hud_digging             ; digging: the tile the player places, and how many
+            beq.s   .notile
+            moveq   #4,d0
+            bsr     hud_want
             beq.s   .notile
             move.w  v_sel(a5),d0
             move.l  v_tiles(a5),a0
@@ -10466,9 +10549,12 @@ draw_hud:
             bne.s   .nolg
 .tg         bsr     level_tlimit            ; TIME nnn at column 13
             beq.s   .th
+            moveq   #9,d0
+            bsr     hud_want
+            beq.s   .th
             lea     str_time(pc),a0
             moveq   #13,d1
-            bsr     draw_text
+            bsr     hud_label
             moveq   #18,d1
             moveq   #0,d0
             move.w  v_tleft(a5),d0
@@ -10476,15 +10562,21 @@ draw_hud:
             bsr     ui_number
 .th         tst.w   v_health(a5)            ; HEALTH nn at column 22
             beq.s   .nolg
+            moveq   #8,d0
+            bsr     hud_want
+            beq.s   .nolg
             lea     str_health(pc),a0
             moveq   #22,d1
-            bsr     draw_text
+            bsr     hud_label
             moveq   #29,d1
             moveq   #0,d0
             move.w  v_health(a5),d0
             moveq   #2,d4
             bsr     ui_number
 .nolg       tst.w   H_SHOWLV(a4)
+            beq.s   .nolv
+            moveq   #2,d0
+            bsr     hud_want
             beq.s   .nolv
             lea     str_lives(pc),a0
             moveq   #31,d1
@@ -10493,13 +10585,35 @@ draw_hud:
             bsr     hud_digging
             beq.s   .lv
 .lv1        moveq   #32,d1
-.lv         bsr     draw_text
+.lv         bsr     hud_label
             moveq   #'0',d0
             add.w   v_lives(a5),d0
             addq.w  #6,d1
             bsr     draw_char
 .nolv       movem.l (sp)+,d0-d4/a0-a1
             rts
+
+; draws the HUD fields the caller put in v_hudq (HQ_* bits: only their digits), then
+; v_hudq = 0 again. Keeps the registers.
+hud_q:      bsr     draw_hud
+            move.w  #0,v_hudq(a5)
+            rts
+
+; Z clear when HUD field type d0 is to be drawn: v_hudq 0 = all of them, else its bit.
+; Keeps the registers.
+hud_want:   movem.l d1,-(sp)
+            move.w  v_hudq(a5),d1
+            bne.s   .b
+            moveq   #-1,d1
+.b          btst    d0,d1
+            movem.l (sp)+,d1
+            rts
+
+; draw_text, only when the whole HUD is drawn (v_hudq 0): the label is there already
+hud_label:  tst.w   v_hudq(a5)
+            bne.s   .r
+            bra     draw_text
+.r          rts
 
 ;  the custom HUD panel picture -> the work copy (top or bottom strip)
 ui_panel_blit:
@@ -10545,11 +10659,10 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             move.w  F_SHADOW(a2),v_shadow(a5)
             lea     F_LABEL(a2),a0
             move.w  F_TYPE(a2),d6
-            tst.w   v_hudq(a5)              ; the score changed and nothing else: only score fields,
-            beq.s   .all                    ; and not their labels (they are there already)
-            cmp.w   #1,d6
-            bne     .nx
-.all        cmp.w   #3,d6                   ; goal: only with a goal; no label of its own -> the goal's name
+            move.w  d6,d0                   ; v_hudq: only the fields that changed (hud_q),
+            bsr     hud_want                ; and not their labels (they are there already)
+            beq     .nx
+            cmp.w   #3,d6                   ; goal: only with a goal; no label of its own -> the goal's name
             bne.s   .lb
             move.l  v_game(a5),d0
             beq     .nx
