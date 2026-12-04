@@ -163,6 +163,39 @@ function scroll_on_disk(_p)
     return !_p.tiles_on && (_p.scroll_dir > 0 || _p.shmup_map);
 }
 
+/// The disk's actors as disk_expand counts them: each actor of _p, then its copies, up to
+/// .lim (a tile world 7, else the edition's 12 / 32). -> { first (per actor: its first disk
+/// actor, -1 = not on the disk), used (disk actors taken), lim }
+function actors_disk_places(_p)
+{
+    var _lim = lim_actors();
+    if (_p.tiles_on) { _lim = ACT_MAX_TILE; }
+    var _first = [];
+    var _used = 0;
+    for (var i = 0; i < array_length(_p.actors); i++)
+    {
+        if (_used >= _lim)
+        {
+            array_push(_first, -1);
+            continue;
+        }
+        array_push(_first, _used);
+        _used = min(_lim, _used + clamp(_p.actors[i].copies, 1, COPIES_MAX));
+    }
+    return { first : _first, used : _used, lim : _lim };
+}
+
+/// After adding an actor: a warning when the newest one does not fit on the disk
+function actor_disk_toast()
+{
+    var _dp = actors_disk_places(proj);
+    var _n = array_length(_dp.first);
+    if (_n == 0 || _dp.first[_n - 1] >= 0) { return; }
+    var _t = "Not on the disk: it takes " + string(_dp.lim) + " actors (copies count)";
+    if (proj.tiles_on) { _t = "Not on the disk: a tile world takes " + string(_dp.lim) + " actors (copies count)"; }
+    toast(_t, 1);
+}
+
 /// How many actors go on the disk: up to 12 in ADAM Lite, 32 in ADAM Pro
 function actors_on_disk()
 {
@@ -276,9 +309,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     sel_actor = clamp(sel_actor, 0, max(0, _na - 1));
     var _alloc = actors_alloc_channels();
     var _amax = lim_actors();
+    var _dplaces = actors_disk_places(proj);    // which actors (and copies) fit on the disk
 
     // ---------------- cast list ----------------
-    ui_panel(_x1, _y1, _x1 + _lw, _y2, "Cast  (" + string(_na) + " / " + string(_amax) + ")");
+    // the title counts places on the disk (copies take one each): a tile world takes 7
+    var _ctitle = "Cast  (" + string(_na) + " / " + string(_amax) + ")";
+    if (proj.tiles_on || _dplaces.used > _na) { _ctitle = "Cast  (" + string(_dplaces.used) + " / " + string(_dplaces.lim) + " on the disk)"; }
+    ui_panel(_x1, _y1, _x1 + _lw, _y2, _ctitle);
     var _ly = _y1 + 54;
     var _rowh = 58;
     var _by = _y2 - 130;        // top of the three buttons under the list (42 apart)
@@ -291,7 +328,15 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         var _ry = _ly + i * _rowh - _loff;
         if (_ry < _y1 - _rowh || _ry > _by) { continue; }
         var _id = "act_slot_" + string(i);
-        var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + _rowh - 6, _ac.name + "|Click to select this actor and change its settings on the right.");
+        var _offdisk = (i >= array_length(_dplaces.first) || _dplaces.first[i] < 0);
+        var _rhelp = _ac.name + "|Click to select this actor and change its settings on the right.";
+        if (_offdisk)
+        {
+            _rhelp += " NOT ON THE DISK: the disk takes " + string(_dplaces.lim) + " actors (each copy counts as one)";
+            if (proj.tiles_on) { _rhelp += " - a tile world uses hardware sprites only"; }
+            _rhelp += ". Rules that name it are left out of the game. Remove an actor, or use fewer copies.";
+        }
+        var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + _rowh - 6, _rhelp);
         var _tgt = 0;
         if (_hot) { _tgt = 1; }
         var _a = ui_anim_to(_id, _tgt);
@@ -306,8 +351,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         ui_rrect(_x1 + 16, _ry + 5, _x1 + 50, _ry + _rowh - 11, 6, pal_col(0), pal_col(0), 1);
         var _ts = proj.sprites[clamp(_ac.sprite, 0, SPR_COUNT - 1)];
         var _tsc = min(1, SPR_H / max(_ts.w, _ts.h));
-        draw_sprite_amiga_cols(_ac.sprite, _x1 + 33 - _ts.w * _tsc / 2, _ry + 7 + (SPR_H - _ts.h * _tsc) / 2, _tsc, actor_cols_from(_alloc, i), 1);
-        ui_text(_x1 + 60, _ry + 16, ui_text_fit(_ac.name, global.f_bold, _lw - 84), global.TH.text, fa_left, fa_middle, global.f_bold, 1);
+        var _ralpha = 1;
+        if (_offdisk) { _ralpha = 0.4; }
+        draw_sprite_amiga_cols(_ac.sprite, _x1 + 33 - _ts.w * _tsc / 2, _ry + 7 + (SPR_H - _ts.h * _tsc) / 2, _tsc, actor_cols_from(_alloc, i), _ralpha);
+        ui_text(_x1 + 60, _ry + 16, ui_text_fit(_ac.name, global.f_bold, _lw - 84), global.TH.text, fa_left, fa_middle, global.f_bold, _ralpha);
         var _sub = _role_short[clamp(_ac.role, 0, 12)];
         var _subc = global.TH.text_dim;
         if (i < array_length(_alloc.conflict))
@@ -319,6 +366,11 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 _subc = global.TH.warn;
             }
             if (_alloc.chan[i] < 0) { _sub += "  -  BOB"; }
+        }
+        if (_offdisk)
+        {
+            _sub = "Not on the disk";
+            _subc = global.TH.warn;
         }
         ui_text(_x1 + 60, _ry + 35, ui_text_fit(_sub, global.f_small, _lw - 80), _subc, fa_left, fa_middle, global.f_small, 1);
         if (_hot && ui_pressed)
@@ -343,6 +395,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             if (_na == 0) { _n.role = 0; _n.name = "Player"; }
             array_push(proj.actors, _n);
             sel_actor = _na;
+            actor_disk_toast();
         }
         else
         {
@@ -359,6 +412,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             _cp.x = min(world_w() - actor_dims(_cp)[0], _cp.x + 30);
             array_push(proj.actors, _cp);
             sel_actor = _na;
+            actor_disk_toast();
         }
     }
     if (ui_button("act_del", _x1 + 16, _by + 84, _bw, 34, "Remove", "Remove actor|Deletes the selected actor. Rules that used it will point at the first actor instead. You can Undo this.", BTN_DANGER))
