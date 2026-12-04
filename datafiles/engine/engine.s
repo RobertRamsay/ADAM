@@ -122,7 +122,8 @@ HDR_SIZE    equ 120
 LG_HEALTH   equ 0          ; health a life starts with, 0 = no health (DO 33 / 34)
 LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit (WHEN 22)
 LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
-LG_SIZE     equ 32
+LG_GOAL     equ 32         ; 10 words (version 23): things to collect on each level (the goal counter / WHEN 24)
+LG_SIZE     equ 52
 
 ; a BOB frame (version 14): this header, then the mask and the planes (A_BSIZE's size);
 ; bob_draw only blits the part where something is drawn
@@ -284,7 +285,9 @@ TL_TILE     equ 2          ; the tile it puts down; a weapon: its reach in pixel
 TL_NAME     equ 4          ; 8 bytes, 0 ends it early
 TL_SIZE     equ 12
 TP_FLAGS    equ 0          ; byte: bit 0 solid, bit 1 can be dug, bit 2 counts towards the level goal,
-                           ; bit 3 ladder (a platform player climbs it);
+                           ; bit 3 ladder (a platform player climbs it), bit 4 taken when the player
+                           ; touches it (as if dug: points, sound, goal, leaves TP_BECOMES), bit 6 hurts
+                           ; (touch_tiles);
                            ; bit 5 (set by the engine) = its picture changed, redraw it in view
 TP_SOUND    equ 1          ; byte: sound 0..63, $ff = none
 TP_HARD     equ 2          ; frames of digging it takes
@@ -426,6 +429,15 @@ PLANE_SIZE  equ 10240      ; 320 x 256 / 8
 SPR_H       equ 24
 SFX_PERIOD  equ 322        ; ~11015 Hz on PAL
 SCORE_MAX   equ 99999
+; v_hudq: which HUD fields changed (bit = custom HUD field type); hud_q redraws only their digits
+HQ_SCORE    equ 1<<1
+HQ_LIVES    equ 1<<2
+HQ_GOAL     equ 1<<3
+HQ_TILE     equ 1<<4
+HQ_ITEMS    equ 1<<7
+HQ_HEALTH   equ 1<<8
+HQ_TIME     equ 1<<9
+HQ_COUNT    equ 1<<10
 GRAVITY     equ 4          ; 1/16 pixel per frame per frame
 MAX_FALL    equ 96
 HOP_SQUAT   equ 14         ; frames a hopper crouches before it jumps
@@ -550,6 +562,7 @@ v_cnt0      rs.w 1         ; the counter when run_rules started this frame (IF c
 v_health    rs.w 1         ; health left (LG_HEALTH a life), 0 = no health
 v_tleft     rs.w 1         ; seconds of the level's time limit left, 0 = none / ran out
 v_tout      rs.w 1         ; 1 for the frame the time ran out (WHEN 22)
+v_gdone     rs.w 1         ; 1 = the level's goal is reached and WHEN 24 rules decide (0 at level start)
 v_music     rs.l 1         ; music table address, 0 = no music
 v_song      rs.w 1         ; song playing, -1 = none
 v_sfx       rs.b 12        ; ptplayer sfx structure: ptr.l len.w per.w vol.w cha.b pri.b
@@ -594,6 +607,12 @@ v_camy      rs.w 1
 v_tx0       rs.w 1         ; tiles drawn in the scrolling picture: NCOL x NROW from here
 v_ty0       rs.w 1
 v_tmode     rs.w 1         ; 1 while the tile world is on screen
+v_ttouch    rs.w 1         ; 1 when a tile type is taken when touched or hurts (tiles_on; touch_tiles)
+v_tbx0      rs.w 1         ; touch_tiles: the player's box less a pixel all round (map pixels)
+v_tbx1      rs.w 1
+v_tby0      rs.w 1
+v_tby1      rs.w 1
+v_tbs       rs.w 1         ; touch_tiles: the tile size in pixels
 v_tanim     rs.l 1         ; animated tiles (TA_*), 0 = none
 v_tpic      rs.l 1         ; their TA_PICS: tile type -> picture, 0 = none
 v_tarow     rs.w 1         ; animated tiles: next row of the view to redraw, -1 = none
@@ -693,7 +712,7 @@ v_ctb       rs.w 1
 v_ptm       rs.l 1         ; a bit for every actor that touches the player now (ptouch_mask)
 v_ptok      rs.w 1         ; 0 = v_ptm is not made yet (or a DO has run since), 1 = made, -1 = not usable
 v_vbn       rs.w 1         ; vertical blanks since this frame started (vb_poll; the 25 frames a second lock)
-v_hudq      rs.w 1         ; ui_hud: 1 = only the score fields' digits (act_score), 0 = everything
+v_hudq      rs.w 1         ; draw_hud: 0 = everything, else HQ_* bits = only those fields' digits (hud_q)
 v_spalt     rs.w 1         ; DO 25: the way the next one breaks off
 v_items     rs.l 1         ; items block, 0 = none
 v_icnt      rs.w ITEM_MAX  ; how many of each item the player carries
@@ -834,6 +853,7 @@ level_start:
             bsr     init_actors
             bsr     clear_latches
             move.w  #0,v_goal(a5)
+            move.w  #0,v_gdone(a5)
             move.w  #0,v_ltime(a5)
             move.w  #0,v_counter(a5)        ; the counter starts again each level
             bsr     time_reset              ; the level's time limit
@@ -1676,6 +1696,7 @@ frame:
             bsr     bob_draw
             bsr     vb_poll
             bsr     item_tick               ; the player picks up items it touches
+            bsr     touch_tiles             ; tile world: tiles taken or hurting when touched
             bsr     run_rules
 .wait       rts
 
@@ -4375,11 +4396,30 @@ tile_anim:  tst.w   v_tmode(a5)
 tiles_on:   tst.l   v_tiles(a5)
             beq     .r
             move.w  #1,v_tmode(a5)
+            movem.l d0-d1/a0,-(sp)          ; any tile taken when touched, or hurting? (touch_tiles)
+            move.w  #0,v_ttouch(a5)
+            move.l  v_tiles(a5),a0
+            move.w  T_NT(a0),d0
+            lea     T_PROPS+TP_FLAGS(a0),a0
+            bra.s   .ttc
+.tt         move.b  (a0),d1
+            and.b   #$50,d1                 ; bits 4 and 6
+            beq.s   .ttn
+            move.w  #1,v_ttouch(a5)
+.ttn        addq.l  #8,a0
+.ttc        dbf     d0,.tt
+            movem.l (sp)+,d0-d1/a0
+            move.w  #0,v_hudrow(a5)
+            move.w  #-100,v_tx0(a5)         ; draw the whole picture and the HUD first, while the
+            bsr     cam_follow              ; level card's backdrop is still shown (switching
+            bsr     cam_window              ; first showed the last level's picture being drawn
+            bsr     draw_hud                ; over for a few frames, and no HUD)
+            bsr     wait_vbl                ; then switch the display in the vertical blank,
+            move.w  #$0100,$96(a6)          ; bitplanes off for that frame (DMACON; tile_blank_end)
             move.w  #1,v_split(a5)
             move.w  v_tline(a5),d0          ; modulo under the split: the picture's line less the 42 bytes fetched
             sub.w   #42,d0
             move.w  d0,v_smod(a5)
-            move.w  #0,v_hudrow(a5)
             move.w  #$0030,$92(a6)          ; DDFSTRT one word early: room for the fine scroll
             move.w  #$00d0,$94(a6)          ; DDFSTOP: 21 words a line
             btst    #0,H_FLAGS+1(a4)
@@ -4394,15 +4434,15 @@ tiles_on:   tst.l   v_tiles(a5)
             bsr     set_bpl
             move.w  v_gradfix(a5),d1
             bsr     build_grad
-            move.w  #-100,v_tx0(a5)         ; draw the whole picture
-            bsr     cam_follow
-            bsr     cam_window
             bsr     cop_scroll
+            bsr     tile_blank_end
 .r          rts
 
 ; back to the normal display (title, level cards, messages)
 tiles_off:  tst.w   v_tmode(a5)
             beq     .r
+            bsr     wait_vbl                ; switch in the vertical blank with the bitplanes off: changing
+            move.w  #$0100,$96(a6)          ; them mid-frame showed a frame of memory (red garbage)
             move.w  #0,v_tmode(a5)
             move.w  #0,v_split(a5)
             move.w  v_hudrow0(a5),v_hudrow(a5)
@@ -4420,7 +4460,17 @@ tiles_off:  tst.w   v_tmode(a5)
             bsr     set_bpl
             move.w  v_gradfix(a5),d1
             bsr     build_grad
+            bsr     tile_blank_end
 .r          rts
+
+; after tiles_on / tiles_off changed the display: the next vertical blank, then the
+; bitplanes on again (one frame of colour 0 / the sky instead of a torn one)
+tile_blank_end:
+            move.l  d0,-(sp)
+            bsr     wait_vbl
+            move.w  #$8100,$96(a6)          ; DMACON: bitplanes on
+            move.l  (sp)+,d0
+            rts
 
 ; camera on the player, kept inside the map
 cam_follow: tst.w   v_tmode(a5)
@@ -5135,7 +5185,8 @@ dig_px:     movem.l d0-d4/a0-a1,-(sp)
             cmp.b   #$ff,d0
             beq.s   .nosnd
             bsr     play_sfx
-.nosnd      bsr     draw_hud
+.nosnd      move.w  #HQ_SCORE|HQ_TILE,v_hudq(a5)   ; the score and the tile carried (act_goal: the goal)
+            bsr     hud_q
             btst    #2,TP_FLAGS(a1)         ; counts towards the level goal
             beq.s   .busy
             movem.l (sp)+,d0-d4/a0-a1
@@ -5151,6 +5202,120 @@ dig_px:     movem.l d0-d4/a0-a1,-(sp)
             moveq   #0,d0
             rts
 
+; Tile world, each frame: the tiles under the player's box (less a pixel all round).
+; One taken when touched (TP_FLAGS bit 4) is collected as if dug: it becomes TP_BECOMES,
+; its points and sound, and the level goal when it counts towards it (but it is not
+; carried). One that hurts (bit 6) costs a life unless the player is still flashing from
+; the last: its sound, a life lost, back to the start, SAFE_TIME of flashing immunity.
+touch_tiles:
+            tst.w   v_tmode(a5)
+            beq     .r
+            tst.w   v_ttouch(a5)
+            beq     .r
+            movem.l d0-d7/a0-a3,-(sp)
+            move.w  H_PLAYER(a4),d4
+            bmi     .o
+            cmp.w   H_NACT(a4),d4
+            bhs     .o
+            move.w  d4,d5
+            lsl.w   #ACTV_SHIFT,d5
+            tst.w   v_vis(a5,d5.w)
+            beq     .o
+            bsr     actor_rec
+            tst.w   A_OFF(a0)
+            bne     .o
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX0(a0),d0
+            addq.w  #1,d0
+            move.w  d0,v_tbx0(a5)
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX1(a0),d0
+            subq.w  #1,d0
+            move.w  d0,v_tbx1(a5)
+            move.w  v_ay(a5,d5.w),d0
+            add.w   A_BY0(a0),d0
+            addq.w  #1,d0
+            move.w  d0,v_tby0(a5)
+            move.w  v_ay(a5,d5.w),d0
+            add.w   A_BY1(a0),d0
+            subq.w  #1,d0
+            move.w  d0,v_tby1(a5)
+            moveq   #1,d0
+            move.w  v_tsh(a5),d1
+            lsl.w   d1,d0
+            move.w  d0,v_tbs(a5)
+            move.w  v_tby0(a5),d7           ; d7 = y, d6 = x: a point in each cell the box covers
+.row        move.w  v_tbx0(a5),d6
+.col        move.w  d6,d0
+            move.w  d7,d1
+            bsr     px_cell                 ; d0 / d1 column / row, d2 cell, d3 tile
+            beq     .nx
+            move.w  d3,d4
+            lsl.w   #3,d4
+            move.l  v_tiles(a5),a1
+            lea     T_PROPS(a1,d4.w),a1     ; a1 = its properties
+            btst    #4,TP_FLAGS(a1)
+            bne.s   .take
+            btst    #6,TP_FLAGS(a1)
+            bne     .hurt
+.nx         cmp.w   v_tbx1(a5),d6           ; next cell across (the last at the box's edge)
+            bge.s   .nrow
+            add.w   v_tbs(a5),d6
+            cmp.w   v_tbx1(a5),d6
+            ble.s   .col
+            move.w  v_tbx1(a5),d6
+            bra.s   .col
+.nrow       cmp.w   v_tby1(a5),d7           ; next row down
+            bge     .o
+            add.w   v_tbs(a5),d7
+            cmp.w   v_tby1(a5),d7
+            ble.s   .row
+            move.w  v_tby1(a5),d7
+            bra.s   .row
+
+.take       move.w  TP_BECOMES(a1),d3       ; collected: what it leaves behind
+            bsr     map_put
+            bsr     redraw_cell
+            movem.l d0-d7/a0-a3,-(sp)
+            moveq   #0,d0
+            move.w  TP_POINTS(a1),d0        ; score
+            beq.s   .tnsc
+            add.l   v_score(a5),d0
+            cmp.l   #SCORE_MAX,d0
+            bls.s   .tsc
+            move.l  #SCORE_MAX,d0
+.tsc        move.l  d0,v_score(a5)
+.tnsc       moveq   #0,d0
+            move.b  TP_SOUND(a1),d0
+            cmp.b   #$ff,d0
+            beq.s   .tnsnd
+            bsr     play_sfx
+.tnsnd      move.w  #HQ_SCORE,v_hudq(a5)    ; the score (act_goal: the goal)
+            bsr     hud_q
+            btst    #2,TP_FLAGS(a1)         ; counts towards the level goal
+            beq.s   .tng
+            bsr     act_goal                ; (may move on to the next level)
+.tng        movem.l (sp)+,d0-d7/a0-a3
+            bra     .nx
+
+.hurt       tst.w   v_safe(a5,d5.w)         ; still flashing from the last one
+            bne     .nx
+            moveq   #0,d0
+            move.b  TP_SOUND(a1),d0
+            cmp.b   #$ff,d0
+            beq.s   .hnsnd
+            bsr     play_sfx
+.hnsnd      bsr     act_loselife
+            move.w  H_PLAYER(a4),d4         ; back to the start, flashing a while
+            move.w  d4,d5
+            lsl.w   #ACTV_SHIFT,d5
+            bsr     act_home
+            move.w  H_PLAYER(a4),d5
+            lsl.w   #ACTV_SHIFT,d5
+            move.w  #SAFE_TIME,v_safe(a5,d5.w)
+.o          movem.l (sp)+,d0-d7/a0-a3
+.r          rts
+
 ; puts the tile carried at map pixel d0 / d1 if that place is not solid
 place_px:   movem.l d0-d4/a0-a1,-(sp)
             bsr     px_cell
@@ -5165,7 +5330,8 @@ place_px:   movem.l d0-d4/a0-a1,-(sp)
             lea     v_inv(a5),a0
             subq.w  #1,0(a0,d3.w)
             bsr     redraw_cell
-            bsr     draw_hud
+            move.w  #HQ_TILE,v_hudq(a5)     ; how many of the tile carried
+            bsr     hud_q
 .r          movem.l (sp)+,d0-d4/a0-a1
             rts
 
@@ -6205,7 +6371,7 @@ run_rules:
             add.w   d5,a2                   ; a2 = this rule's latch
             move.l  #-1,v_cta(a5)           ; no copies matched yet (v_cta and v_ctb)
             move.w  R_WHEN(a3),d0
-            cmp.w   #23,d0
+            cmp.w   #24,d0
             bhi     .next
             add.w   d0,d0
             move.w  .jt(pc,d0.w),d0
@@ -6213,6 +6379,11 @@ run_rules:
 .jt         dc.w    .touch-.jt,.fire-.jt,.timer-.jt,.score-.jt,.lives-.jt,.next-.jt,.jump-.jt,.next-.jt
             dc.w    .hold-.jt,.inview-.jt,.strike-.jt,.thrown-.jt,.pickup-.jt,.ltime-.jt,.auto-.jt,.mapend-.jt
             dc.w    .aend-.jt,.iget-.jt,.iuse-.jt,.atedge-.jt,.scen-.jt,.count-.jt,.tout-.jt,.firedir-.jt
+            dc.w    .gdone-.jt
+
+.gdone      tst.w   v_gdone(a5)             ; the level's goal is reached (once a level)
+            beq     .clear
+            bra     .edge
 
 .firedir    move.w  v_joy(a5),d0            ; fire pressed with the stick held way n (0 up,
             btst    #4,d0                   ; 1 down, 2 left, 3 right): once a press, like WHEN 1
@@ -6240,7 +6411,8 @@ run_rules:
             cmp.w   R_N(a3),d0
             blo     .next
             move.w  #0,v_counter(a5)
-            bsr     draw_hud
+            move.w  #HQ_COUNT,v_hudq(a5)
+            bsr     hud_q
             bsr     fire_action
             bra     .next
 
@@ -6637,7 +6809,8 @@ act_idrop:  move.w  R_VAL(a3),d0
 act_count:  cmp.w   #9999,v_counter(a5)
             bhs.s   .r
             addq.w  #1,v_counter(a5)
-.r          bra     draw_hud
+.r          move.w  #HQ_COUNT,v_hudq(a5)
+            bra     hud_q
 
 ; DO 33: lose value health; at 0 a life goes (act_loselife fills health up again)
 act_hurt:   move.w  v_health(a5),d0
@@ -6648,7 +6821,8 @@ act_hurt:   move.w  v_health(a5),d0
 .h          sub.w   d1,d0
             ble     act_loselife
             move.w  d0,v_health(a5)
-            bra     draw_hud
+            move.w  #HQ_HEALTH,v_hudq(a5)
+            bra     hud_q
 
 ; DO 34: add value health, never more than a life starts with
 act_heal:   move.l  v_logic(a5),d0
@@ -6662,7 +6836,8 @@ act_heal:   move.l  v_logic(a5),d0
             ble.s   .s
             move.w  d1,d0
 .s          move.w  d0,v_health(a5)
-            bra     draw_hud
+            move.w  #HQ_HEALTH,v_hudq(a5)
+            bra     hud_q
 
 ; health a life starts with (LG_HEALTH; 0 = no health) -> v_health
 health_fill:
@@ -6690,6 +6865,28 @@ time_reset: movem.l d0-d1/a0,-(sp)
 .r          movem.l (sp)+,d0-d1/a0
             rts
 
+; d0.w = how many to collect on this level (LG_GOAL; G_GOAL when there is no logic block or the
+; level's word is 0). Keeps the other registers.
+level_goal: movem.l d1/a0,-(sp)
+            moveq   #0,d0
+            move.l  v_logic(a5),d1
+            beq.s   .g
+            move.l  d1,a0
+            move.w  v_level(a5),d1
+            subq.w  #1,d1
+            cmp.w   #9,d1
+            bls.s   .l
+            moveq   #0,d1
+.l          add.w   d1,d1
+            move.w  LG_GOAL(a0,d1.w),d0
+            bne.s   .r
+.g          move.l  v_game(a5),d1
+            beq.s   .r
+            move.l  d1,a0
+            move.w  G_GOAL(a0),d0
+.r          movem.l (sp)+,d1/a0
+            rts
+
 ; Z clear when this level has a time limit (LG_TIME). Keeps the registers.
 level_tlimit:
             movem.l d0-d1/a0,-(sp)
@@ -6714,7 +6911,8 @@ time_tick:  tst.w   v_tleft(a5)
             subq.w  #1,v_tleft(a5)
             bne.s   .h
             move.w  #1,v_tout(a5)
-.h          bra     draw_hud
+.h          move.w  #HQ_TIME,v_hudq(a5)     ; only the time's digits (every second)
+            bra     hud_q
 .r          rts
 
 ; DO 35: target d4 turns round - value 0 left-right, 1 up-down, 2 both. Patrols, bouncers
@@ -7075,7 +7273,8 @@ item_spend: movem.l d0-d1/a0-a1,-(sp)
 .one        tst.w   0(a1,d0.w)
             beq.s   .o
             subq.w  #1,0(a1,d0.w)
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d1/a0-a1
             rts
 
@@ -7101,7 +7300,8 @@ item_give:  movem.l d0-d3/a0-a1,-(sp)
             move.w  v_igot(a5),d1
             bset    d0,d1
             move.w  d1,v_igot(a5)
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d3/a0-a1
             rts
 
@@ -7116,7 +7316,8 @@ item_take:  movem.l d0-d2/a0-a1,-(sp)
             bpl.s   .put
             moveq   #0,d2
 .put        move.w  d2,0(a1,d0.w)
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d2/a0-a1
             rts
 
@@ -7224,7 +7425,8 @@ item_drop:  movem.l d0-d7/a0-a1,-(sp)
             move.w  #1,v_vis(a5,d5.w)
             move.w  #SAFE_TIME,v_safe(a5,d5.w)
             bsr     stop_fall
-            bsr     draw_hud
+            move.w  #HQ_ITEMS,v_hudq(a5)    ; one item fewer
+            bsr     hud_q
 .o          movem.l (sp)+,d0-d7/a0-a1
             rts
 
@@ -8578,21 +8780,49 @@ act_safe:   cmp.w   H_NACT(a4),d4
             move.w  #SAFE_TIME,v_safe(a5,d5.w)
             rts
 
-; one more towards the level goal; reaching it finishes the level
+; one more towards the level goal; reaching it finishes the level - unless a WHEN 24
+; 'the level's goal is reached' rule is on the disk: then v_gdone is set, those rules
+; fire (show the exit door) and the counter stops at the goal
 act_goal:   move.l  v_game(a5),d0
             beq     act_none
             move.l  d0,a0
-            move.w  G_GOAL(a0),d1
+            tst.w   G_GOAL(a0)              ; a goal counter at all
             beq     act_none
+            bsr     level_goal              ; how many on this level
+            move.w  d0,d1
+            tst.w   v_gdone(a5)             ; reached already: the rules have it
+            bne     act_none
             addq.w  #1,v_goal(a5)
-            bsr     draw_hud
+            move.w  #HQ_GOAL,v_hudq(a5)
+            bsr     hud_q
             move.w  v_goal(a5),d0
             cmp.w   d1,d0
             blt     act_none
-            move.w  v_level(a5),d0          ; last level done: congratulations
+            bsr     goal_rules
+            beq.s   .end
+            move.w  #1,v_gdone(a5)
+            rts
+.end        move.w  v_level(a5),d0          ; last level done: congratulations
             cmp.w   G_NLEVELS(a0),d0
             bge     act_win
             bra     level_next
+
+; Z clear when a rule is WHEN 24 'the level's goal is reached' (d0 = 1), else Z set (d0 = 0)
+goal_rules: movem.l d6/a3,-(sp)
+            move.w  H_NRULE(a4),d6
+            beq.s   .no
+            move.l  H_RULES(a4),d0
+            lea     0(a4,d0.l),a3
+            subq.w  #1,d6
+.l          cmp.w   #24,R_WHEN(a3)
+            beq.s   .yes
+            bsr     rule_next
+            dbra    d6,.l
+.no         moveq   #0,d0
+            bra.s   .r
+.yes        moveq   #1,d0
+.r          movem.l (sp)+,d6/a3             ; (leaves the flags alone)
+            rts
 
 ; a patrol's limits: d0 where it starts, d2 1 = it starts going left / up, d3 the screen
 ; limit -> d2 the low end, d3 the high end. A_CARRY byte 0 = the distance / 8 it goes from
@@ -8840,10 +9070,8 @@ act_score:  moveq   #0,d0
             bls.s   .ok
             move.l  #SCORE_MAX,d0
 .ok         move.l  d0,v_score(a5)
-            move.w  #1,v_hudq(a5)           ; only the score changed: a custom HUD redraws just
-            bsr     draw_hud                ; its digits (all its fields cost a busy game a frame)
-            move.w  #0,v_hudq(a5)
-            rts
+            move.w  #HQ_SCORE,v_hudq(a5)    ; only the score changed: just its digits (the
+            bra     hud_q                   ; whole HUD cost a busy game a frame)
 
 ; DO 1: one life less (never below 0; WHEN 4 'lives run out' rules end the game),
 ; items lost with a life go, HUD redrawn
@@ -8863,7 +9091,8 @@ act_addlife:
             cmp.w   #9,v_lives(a5)
             bhs.s   .z
             addq.w  #1,v_lives(a5)
-.z          bra     draw_hud
+.z          move.w  #HQ_LIVES,v_hudq(a5)
+            bra     hud_q
 
 ; DO 2: play sound R_VAL (0..63)
 act_sound:  move.w  R_VAL(a3),d0
@@ -10119,15 +10348,41 @@ draw_char:
             add.l   d4,a2
             move.l  v_work(a5),a3
             add.l   d4,a3                   ; backdrop + hills under the cell
+            move.l  a2,-(sp)                ; (the cell, for the BOB copies below)
             move.w  H_DEPTH(a4),d6
             subq.w  #1,d6
             moveq   #0,d5                   ; plane number
 .plane      move.l  a1,a0
             moveq   #7,d7
+            tst.w   v_shadow(a5)            ; a shadow: the full line below
+            bpl.s   .line
+            moveq   #0,d2                   ; no shadow (most text): d2 = this plane's bit of
+            btst    d5,d3                   ; the colour in all 8 pixels
+            beq.s   .c0
+            moveq   #-1,d2
+.c0         tst.w   v_opaque(a5)
+            bne.s   .op
+.fl         move.b  (a0)+,d0                ; glyph bits
+            move.b  (a3),d1                 ; the background, the letter cut out
+            move.b  d0,d4
+            not.b   d4
+            and.b   d4,d1
+            and.b   d2,d0                   ; the letter in its colour
+            or.b    d0,d1
+            move.b  d1,(a2)
+            lea     40(a2),a2
+            lea     40(a3),a3
+            dbf     d7,.fl
+            bra.s   .pn
+.op         move.b  (a0)+,d0                ; opaque text: the letter on colour 0
+            and.b   d2,d0
+            move.b  d0,(a2)
+            lea     40(a2),a2
+            lea     40(a3),a3
+            dbf     d7,.op
+            bra.s   .pn
 .line       move.b  (a0)+,d0                ; glyph bits
             moveq   #0,d4                   ; shadow bits: the line above, one pixel right
-            tst.w   v_shadow(a5)
-            bmi.s   .ns
             cmp.w   #7,d7
             beq.s   .ns
             move.b  -2(a0),d4
@@ -10145,7 +10400,6 @@ draw_char:
             beq.s   .clr
             or.b    d0,d1
 .clr        move.w  v_shadow(a5),d2         ; the shadow where there is no letter
-            bmi.s   .wr
             btst    d5,d2
             beq.s   .wr
             move.b  d0,d2
@@ -10153,18 +10407,30 @@ draw_char:
             and.b   d4,d2
             or.b    d2,d1
 .wr         move.b  d1,(a2)
-            move.l  v_dd2(a5),d2            ; BOBs: the second display too (0 = same byte)
-            move.b  d1,0(a2,d2.l)
-            move.l  v_ddk(a5),d2            ; and the BOB background, so wiping a BOB keeps the text
-            move.b  d1,0(a2,d2.l)
             lea     40(a2),a2
             lea     40(a3),a3
             dbf     d7,.line
-            add.l   #PLANE_SIZE-320,a2
+.pn         add.l   #PLANE_SIZE-320,a2
             add.l   #PLANE_SIZE-320,a3
             addq.w  #1,d5
             dbf     d6,.plane
-            movem.l (sp)+,d0-d7/a0-a3
+            move.l  (sp)+,a2
+            move.l  v_dd2(a5),d0            ; BOBs: the same bytes into the second display and
+            move.l  v_ddk(a5),d1            ; the BOB background, so wiping a BOB keeps the text
+            move.l  d0,d2                   ; (offsets from v_disp; both 0 without BOBs)
+            or.l    d1,d2
+            beq.s   .x
+            move.w  H_DEPTH(a4),d6
+            subq.w  #1,d6
+.cp         moveq   #7,d7
+.cb         move.b  (a2),d2
+            move.b  d2,0(a2,d0.l)
+            move.b  d2,0(a2,d1.l)
+            lea     40(a2),a2
+            dbf     d7,.cb
+            add.l   #PLANE_SIZE-320,a2
+            dbf     d6,.cp
+.x          movem.l (sp)+,d0-d7/a0-a3
 .off        rts
 
 ; d0 = 0..99 drawn as two digits at d1 (d1 moves on)
@@ -10198,9 +10464,12 @@ draw_hud:
             move.w  H_HUDCOL(a4),d3
             tst.w   H_SHOWSC(a4)
             beq.s   .nosc
+            moveq   #1,d0
+            bsr     hud_want
+            beq.s   .nosc
             lea     str_score(pc),a0
             moveq   #1,d1
-            bsr     draw_text
+            bsr     hud_label
             move.l  v_score(a5),d0          ; 5 decimal digits
             lea     v_digits+5(a5),a0
             move.b  #0,(a0)
@@ -10219,12 +10488,15 @@ draw_hud:
             move.l  d0,a1
             tst.w   G_GOAL(a1)
             beq.s   .nogoal
+            moveq   #3,d0
+            bsr     hud_want
+            beq.s   .nogoal
             lea     G_LABEL(a1),a0
             moveq   #15,d1
             bsr     hud_digging
             beq.s   .gl
             moveq   #13,d1                  ; digging: room for the tile carried
-.gl         bsr     draw_text
+.gl         bsr     hud_label
 .lab        tst.b   (a0)+                   ; column after the label
             beq.s   .labd
             addq.w  #1,d1
@@ -10235,9 +10507,12 @@ draw_hud:
             moveq   #'/',d0
             bsr     draw_char
             addq.w  #1,d1
-            move.w  G_GOAL(a1),d0
+            bsr     level_goal
             bsr     two_digits
 .nogoal     bsr     hud_digging             ; digging: the tile the player places, and how many
+            beq.s   .notile
+            moveq   #4,d0
+            bsr     hud_want
             beq.s   .notile
             move.w  v_sel(a5),d0
             move.l  v_tiles(a5),a0
@@ -10274,9 +10549,12 @@ draw_hud:
             bne.s   .nolg
 .tg         bsr     level_tlimit            ; TIME nnn at column 13
             beq.s   .th
+            moveq   #9,d0
+            bsr     hud_want
+            beq.s   .th
             lea     str_time(pc),a0
             moveq   #13,d1
-            bsr     draw_text
+            bsr     hud_label
             moveq   #18,d1
             moveq   #0,d0
             move.w  v_tleft(a5),d0
@@ -10284,15 +10562,21 @@ draw_hud:
             bsr     ui_number
 .th         tst.w   v_health(a5)            ; HEALTH nn at column 22
             beq.s   .nolg
+            moveq   #8,d0
+            bsr     hud_want
+            beq.s   .nolg
             lea     str_health(pc),a0
             moveq   #22,d1
-            bsr     draw_text
+            bsr     hud_label
             moveq   #29,d1
             moveq   #0,d0
             move.w  v_health(a5),d0
             moveq   #2,d4
             bsr     ui_number
 .nolg       tst.w   H_SHOWLV(a4)
+            beq.s   .nolv
+            moveq   #2,d0
+            bsr     hud_want
             beq.s   .nolv
             lea     str_lives(pc),a0
             moveq   #31,d1
@@ -10301,13 +10585,35 @@ draw_hud:
             bsr     hud_digging
             beq.s   .lv
 .lv1        moveq   #32,d1
-.lv         bsr     draw_text
+.lv         bsr     hud_label
             moveq   #'0',d0
             add.w   v_lives(a5),d0
             addq.w  #6,d1
             bsr     draw_char
 .nolv       movem.l (sp)+,d0-d4/a0-a1
             rts
+
+; draws the HUD fields the caller put in v_hudq (HQ_* bits: only their digits), then
+; v_hudq = 0 again. Keeps the registers.
+hud_q:      bsr     draw_hud
+            move.w  #0,v_hudq(a5)
+            rts
+
+; Z clear when HUD field type d0 is to be drawn: v_hudq 0 = all of them, else its bit.
+; Keeps the registers.
+hud_want:   movem.l d1,-(sp)
+            move.w  v_hudq(a5),d1
+            bne.s   .b
+            moveq   #-1,d1
+.b          btst    d0,d1
+            movem.l (sp)+,d1
+            rts
+
+; draw_text, only when the whole HUD is drawn (v_hudq 0): the label is there already
+hud_label:  tst.w   v_hudq(a5)
+            bne.s   .r
+            bra     draw_text
+.r          rts
 
 ;  the custom HUD panel picture -> the work copy (top or bottom strip)
 ui_panel_blit:
@@ -10353,11 +10659,10 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             move.w  F_SHADOW(a2),v_shadow(a5)
             lea     F_LABEL(a2),a0
             move.w  F_TYPE(a2),d6
-            tst.w   v_hudq(a5)              ; the score changed and nothing else: only score fields,
-            beq.s   .all                    ; and not their labels (they are there already)
-            cmp.w   #1,d6
-            bne     .nx
-.all        cmp.w   #3,d6                   ; goal: only with a goal; no label of its own -> the goal's name
+            move.w  d6,d0                   ; v_hudq: only the fields that changed (hud_q),
+            bsr     hud_want                ; and not their labels (they are there already)
+            beq     .nx
+            cmp.w   #3,d6                   ; goal: only with a goal; no label of its own -> the goal's name
             bne.s   .lb
             move.l  v_game(a5),d0
             beq     .nx
@@ -10447,7 +10752,7 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             moveq   #'/',d0
             bsr     draw_char
             addq.w  #1,d1
-            move.w  G_GOAL(a1),d0
+            bsr     level_goal
             bsr     two_digits
             bra     .nx
 .ntl        cmp.w   #6,d6

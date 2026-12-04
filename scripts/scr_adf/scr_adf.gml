@@ -7,7 +7,7 @@
 
 #macro ADF_SIZE 901120
 #macro ADF_HDR 120
-#macro WHEN_DISK_MAX 23         // the last WHEN the engine knows (run_rules' jump table)
+#macro WHEN_DISK_MAX 24         // the last WHEN the engine knows (run_rules' jump table)
 #macro DO_DISK_MAX 44           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
@@ -1232,7 +1232,8 @@ function adam_data_block_raw(_p, _measure = false)
         be32(_b, _tg.ring);
         be32(_b, 0);                    // T_ANIM, filled in below
         // T_PROPS: a TP_* record of 8 bytes per tile type: TP_FLAGS (bit 0 solid, 1 dig, 2 goal,
-        // 3 ladder; bit 5 is the engine's), TP_SOUND ($ff none), TP_HARD, TP_POINTS, TP_BECOMES
+        // 3 ladder, 4 taken when touched, 6 hurts (touch_tiles); bit 5 is the engine's), TP_SOUND
+        // ($ff none), TP_HARD, TP_POINTS, TP_BECOMES
         for (var ti = 0; ti < _nt; ti++)
         {
             var _td = _p.tiles[ti];
@@ -1241,6 +1242,8 @@ function adam_data_block_raw(_p, _measure = false)
             if (_td.dig) { _fl = _fl | 2; }
             if (_td.goal) { _fl = _fl | 4; }
             if (_td.ladder) { _fl = _fl | 8; }
+            if (_td.touch == 1) { _fl = _fl | 16; }
+            if (_td.touch == 2) { _fl = _fl | 64; }
             var _snd = 0xff;
             if (_td.sound >= 0) { _snd = clamp(_td.sound, 0, _nsnd - 1); }
             buffer_write(_b, buffer_u8, _fl);
@@ -1698,6 +1701,18 @@ function adam_data_block_raw(_p, _measure = false)
         if (_kc < 0 || _kc > 127) { _kc = 255; }
         buffer_write(_b, buffer_u8, _kc);
     }
+    // version 23: LG_GOAL = how many to collect on each level (10 words; level 1's = proj.goal,
+    // 0 on a level = level 1's; all 0 without a goal counter)
+    for (var gq = 0; gq < LEVEL_MAX; gq++)
+    {
+        var _gv = 0;
+        if (_p.goal_on)
+        {
+            _gv = clamp(_p.goal, 1, 99);
+            if (_p.levels_on && gq > 0 && _p.level_goal[gq] > 0) { _gv = clamp(_p.level_goal[gq], 1, 99); }
+        }
+        be16(_b, _gv);
+    }
     buf_align(_b, 8);
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
     // (version 17) the map buffer are
@@ -1775,6 +1790,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 23: LG_GOAL (a goal of its own for each level; WHEN 24 / the goal counter use it)
     // 22: A_LAST / A_OFF (an actor's last level; actor records 74 bytes), DO 44 next level
     // 21: LG_KEYS (keyboard keys for the stick and fire; the logic block is always written)
     // 20: A_JUMP, F_NUMCOLOUR, and fixed tile screen (T_FLAGS bit 3)
@@ -1782,7 +1798,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 22);
+    poke16(_b, 4, 23);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -1836,12 +1852,24 @@ function adam_data_block_raw(_p, _measure = false)
     // health and the time limit (version 18): rules that need them, and where they show
     var _uses_hp = false;
     var _uses_tout = false;
+    var _uses_gdone = false;
     for (var rh = 0; rh < _nr; rh++)
     {
         if (rule_has_act(_rules[rh], 33) || rule_has_act(_rules[rh], 34)) { _uses_hp = true; }
         if (_rules[rh].when == 22) { _uses_tout = true; }
+        if (_rules[rh].when == 24) { _uses_gdone = true; }
     }
     if (_uses_hp && _p.health <= 0) { array_push(_warn, "Lose health / Add health rules do nothing until the game has health - set 'Health a life starts with' on the Home page."); }
+    if (_uses_gdone && !_p.goal_on) { array_push(_warn, "A 'The level's goal is reached' rule never fires - switch on 'Count things to collect' on the Levels page."); }
+    if (_uses_gdone)
+    {
+        var _next_rule = false;
+        for (var rg = 0; rg < _nr; rg++)
+        {
+            if (rule_has_act(_rules[rg], 44)) { _next_rule = true; }
+        }
+        if (!_next_rule) { array_push(_warn, "With a 'The level's goal is reached' rule, reaching the goal no longer ends the level by itself - add a rule with 'Go to the next level' (WHEN the player touches the exit)."); }
+    }
     if (_uses_tout && !_tl_any) { array_push(_warn, "A 'The time runs out' rule never fires - give a level a time limit on the Levels page."); }
     if (_p.health > 0 || _tl_any)
     {
