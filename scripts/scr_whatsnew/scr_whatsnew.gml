@@ -9,6 +9,13 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.3.6",
+            items : [
+                "Fixed: games built with ADAM 1.3.5 loaded and then stopped on a dark blue screen. Sorry! Build your game again with 1.3.6 and it plays as before.",
+                "Everything new in 1.3.5 is still here: 'Leaves after level', copies placed on the map, and 'Go to the next level'."
+            ]
+        },
+        {
             ver : "1.3.5",
             items : [
                 "Actors page: 'Leaves after level' next to 'Joins on level', so each level can have actors of its own - a room of its own in a tile world. The Levels page and the Tiles page map show only the actors on the level you pick.",
