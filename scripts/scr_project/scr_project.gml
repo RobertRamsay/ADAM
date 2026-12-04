@@ -261,6 +261,30 @@ function do_target_is_actor(_act)
     return _act < 27 || (_act >= 35 && _act <= 37) || _act == 41 || _act == 42;
 }
 
+/// Does DO action _act really act on its target actor in the engine (4 home, 5 random spot,
+/// 6 / 7 hide / show, 11 / 12 speed, 14 move to, 15 / 16 moment / safe, 20 place a tile at,
+/// 22 the shot, 24 the effect, 25 spawn, 26 animation, 35..37 bounce / stick / let go,
+/// 41 / 42 stop / go)? The others ignore it (do_target_is_actor is wider: it is what the
+/// Logic page offers and the writers remap).
+function do_target_used(_act)
+{
+    return (_act >= 4 && _act <= 7) || _act == 11 || _act == 12 || (_act >= 14 && _act <= 16) || _act == 20
+        || _act == 22 || (_act >= 24 && _act <= 26) || (_act >= 35 && _act <= 37) || _act == 41 || _act == 42;
+}
+
+/// Does WHEN _when name actor a (0 touches, 6 jumps, 9 in view, 11 thrown / shot, 12 picked up,
+/// 16 animation ends, 19 edge, 20 scenery)?
+function when_uses_a(_when)
+{
+    return _when == 0 || _when == 6 || _when == 9 || _when == 11 || _when == 12 || _when == 16 || _when == 19 || _when == 20;
+}
+
+/// Does WHEN _when name actor b (0 touches, 10 strikes, 11 hits, 18 uses an item on)?
+function when_uses_b(_when)
+{
+    return _when == 0 || _when == 10 || _when == 11 || _when == 18;
+}
+
 /// Does DO action _act use its value as an amount of health (33 Lose / 34 Add health)?
 function do_value_is_health(_act)
 {

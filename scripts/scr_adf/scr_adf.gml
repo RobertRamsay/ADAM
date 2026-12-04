@@ -399,7 +399,7 @@ function adam_data_block(_p, _measure = false, _two = false)
     var _lwarn = [];
     var _q = _p;
     if (!pro_edition()) { _q = lite_trim(_p, _lwarn); }
-    _q = disk_expand(_q);
+    _q = disk_expand(_q, _lwarn);
     _q.d2_on = (_p.disk2_music || _two);
     var _keep = proj;
     proj = _q;                      // the helpers (actors_on_disk, anim_plan ...) read proj
@@ -452,12 +452,27 @@ function adf_level_maps_used(_p)
     return _out;
 }
 
+/// Is project actor _i on the disk? (_first as disk_actor)
+function disk_has(_first, _i)
+{
+    return (_i >= 0 && _i < array_length(_first) && _first[_i] >= 0);
+}
+
 /// Actor _i of the project -> its first actor on the disk (0 when it is not on the disk).
+/// disk_expand leaves out rules and DO lines that need an actor not on the disk, so this
+/// 0 never turns a rule into one about the player.
 /// _first = disk_expand's .disk_first (project actor -> first disk actor, -1 = not on the disk)
 function disk_actor(_first, _i)
 {
     if (_i >= 0 && _i < array_length(_first) && _first[_i] >= 0) { return _first[_i]; }
     return 0;
+}
+
+/// Project actor _i's name for a Build warning
+function adf_actor_name(_acts, _i)
+{
+    if (_i >= 0 && _i < array_length(_acts)) { return "'" + _acts[_i].name + "'"; }
+    return "actor " + string(_i + 1);
 }
 
 /// A DO line (a rule or an AND DO line) naming disk actors
@@ -477,7 +492,7 @@ function disk_do_line(_d, _first)
 /// its copies). Returns a shallow copy of _p: .actors / .rules replaced (each actor with
 /// disk_type = the disk actor of the first of its copies, disk_fire = the shot it fires),
 /// .disk_first[i] = actor i's first disk actor (-1 = not on the disk), .src_actors = _p.actors
-function disk_expand(_p)
+function disk_expand(_p, _warn = undefined)
 {
     var _q = struct_overlay({}, _p);
     var _lim = lim_actors();
@@ -539,15 +554,57 @@ function disk_expand(_p)
         if (_f >= 0 && _f < array_length(_first) && _first[_f] >= 0) { _ac.disk_fire = _first[_f]; }
         array_push(_dacts, _ac);
     }
+    // rules: one whose WHEN or IF names an actor that is not on the disk (past the 7 of a
+    // tile world, the edition's limit) is left out, and so is a DO line that acts on one - else
+    // disk_actor would make it actor 0 (MightyAxle, Dec 2026: 'Player touches Spikes' with the
+    // Spikes past the 7th became 'Player touches Player' = touches anything: every gem killed)
+    var _why = " is not on the disk (only the first " + string(_lim) + " actors go on it)";
     var _rules = [];
     for (var r = 0; r < array_length(_p.rules); r++)
     {
         var _ru = _p.rules[r];
+        var _rn = "Rule " + string(r + 1) + " names ";
+        var _say = !is_undefined(_warn) && !group_off_in(_p.groups, _ru.group);     // (a rule switched off is not on the disk anyway)
+        var _gone = -1;                 // the actor that keeps the whole rule off the disk
+        if (when_uses_a(_ru.when) && !disk_has(_first, _ru.a)) { _gone = _ru.a; }
+        else if (when_uses_b(_ru.when) && !disk_has(_first, _ru.b)) { _gone = _ru.b; }
+        for (var f0 = 0; f0 < array_length(_ru.ifs) && _gone < 0; f0++)
+        {
+            var _fi = _ru.ifs[f0];
+            if (_fi.kind == 1 && !disk_has(_first, _fi.a)) { _gone = _fi.a; }
+            else if (_fi.kind == 1 && !disk_has(_first, _fi.b)) { _gone = _fi.b; }
+        }
+        if (_gone >= 0)
+        {
+            if (_say) { array_push(_warn, _rn + adf_actor_name(_acts, _gone) + ", which" + _why + " - the rule is left out."); }
+            continue;
+        }
+        var _lines = [_ru];             // its DO line and AND DO lines, less those acting on an actor not on the disk
+        for (var m0 = 0; m0 < array_length(_ru.more); m0++) { array_push(_lines, _ru.more[m0]); }
+        var _keepl = [];
+        for (var l0 = 0; l0 < array_length(_lines); l0++)
+        {
+            var _ln = _lines[l0];
+            var _miss = -1;
+            if (do_target_used(_ln.act) && !disk_has(_first, _ln.target)) { _miss = _ln.target; }
+            else if (do_value_is_actor(_ln.act) && !disk_has(_first, _ln.value)) { _miss = _ln.value; }
+            if (_miss >= 0)
+            {
+                if (_say) { array_push(_warn, _rn + adf_actor_name(_acts, _miss) + " in a DO line, which" + _why + " - that line is left out."); }
+                continue;
+            }
+            array_push(_keepl, _ln);
+        }
+        if (array_length(_keepl) == 0) { continue; }
         var _r2 = disk_do_line(_ru, _first);
+        var _d0 = disk_do_line(_keepl[0], _first);
+        _r2.act = _d0.act;
+        _r2.target = _d0.target;
+        _r2.value = _d0.value;
         _r2.a = disk_actor(_first, _ru.a);
         _r2.b = disk_actor(_first, _ru.b);
         var _mo = [];
-        for (var m = 0; m < array_length(_ru.more); m++) { array_push(_mo, disk_do_line(_ru.more[m], _first)); }
+        for (var m = 1; m < array_length(_keepl); m++) { array_push(_mo, disk_do_line(_keepl[m], _first)); }
         _r2.more = _mo;
         var _fs = [];                   // IF position lines name two actors
         for (var f = 0; f < array_length(_ru.ifs); f++)

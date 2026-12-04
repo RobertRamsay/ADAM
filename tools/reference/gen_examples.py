@@ -961,10 +961,21 @@ def disk_project(p):
         f=dict(f)
         if f.get('kind',0)==1: f['a']=m(f['a']); f['b']=m(f['b'])
         return f
+    # (scr_adf disk_expand) a rule whose WHEN or IF names an actor not on the disk is left out,
+    # and so is a DO line acting on one (when_uses_a / when_uses_b / do_target_used in scr_project)
+    def on(i): return 0<=i<len(first) and first[i]>=0
+    WA=(0,6,9,11,12,16,19,20); WB=(0,10,11,18)
+    TU=(4,5,6,7,11,12,14,15,16,20,22,24,25,26,35,36,37,41,42); VA=(14,22,24,25,36)
     rules=[]
     for r in p['rules']:
+        if (r['when'] in WA and not on(r['a'])) or (r['when'] in WB and not on(r['b'])): continue
+        if any(f.get('kind',0)==1 and not (on(f['a']) and on(f['b'])) for f in r.get('ifs',[])): continue
+        lines=[d for d in [r]+r.get('more',[])
+               if not ((d['act'] in TU and not on(d['target'])) or (d['act'] in VA and not on(d['value'])))]
+        if not lines: continue
         r2=rl(r); r2['a']=m(r['a']); r2['b']=m(r['b'])
-        r2['more']=[rl(x) for x in r.get('more',[])]
+        d0=rl(lines[0]); r2['act'],r2['target'],r2['value']=d0['act'],d0['target'],d0['value']
+        r2['more']=[rl(x) for x in lines[1:]]
         r2['ifs']=[fl(x) for x in r.get('ifs',[])]
         rules.append(r2)
     pd=dict(p,actors=acts,rules=rules)
