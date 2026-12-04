@@ -19,7 +19,7 @@ if ($FsUae -eq "" -or -not (Test-Path $FsUae)) { Write-Error "fs-uae.exe not fou
 $chip = 1024
 if ($Model -eq "A1200") { $chip = 2048 }
 $fsargs = @("--amiga_model=$Model", "--chip_memory=$chip", "--slow_memory=0", "--fast_memory=0",
-          "--floppy_drive_0=$Adf", "--floppy_drive_speed=0", "--fullscreen=0",
+          "--floppy_drive_0=`"$Adf`"", "--floppy_drive_speed=0", "--fullscreen=0",
           "--automatic_input_grab=0", "--initial_input_grab=0")
 if ($Kick -ne "") { $fsargs += "--kickstart_file=$Kick" }
 Get-Process fs-uae -ErrorAction SilentlyContinue | Stop-Process -Force
