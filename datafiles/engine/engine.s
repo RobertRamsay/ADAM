@@ -6523,7 +6523,7 @@ do_action:
             move.w  d4,d5                   ; -> d5 = offset
             lsl.w   #ACTV_SHIFT,d5
             move.w  R_ACT(a3),d0
-            cmp.w   #43,d0
+            cmp.w   #44,d0
             bhi     act_none
             add.w   d0,d0
             move.w  acttab(pc,d0.w),d0
@@ -6574,6 +6574,7 @@ acttab:     dc.w    act_score-acttab
             dc.w    act_stop-acttab         ; 41 (version 19)
             dc.w    act_go-acttab
             dc.w    act_again-acttab        ; 43
+            dc.w    level_skip-acttab       ; 44 (version 22): go to the next level
 
 ; DO that does nothing (also the 'no such actor' way out of the other act_*)
 act_none:   rts
@@ -8764,8 +8765,8 @@ plat_carry: tst.l   v_platm(a5)
             movem.l (sp)+,d0-d7/a0/a2
 .r          rts
 
-; God mode's F8: the level ends as if its goal were met (the last one, or a game with no
-; levels, is won)
+; God mode's F8, and DO 44 'Go to the next level': the level ends as if its goal were
+; met (the last one, or a game with no levels, is won). Leaves the rule and the frame.
 level_skip: move.l  v_game(a5),d0
             beq     act_win
             move.l  d0,a0

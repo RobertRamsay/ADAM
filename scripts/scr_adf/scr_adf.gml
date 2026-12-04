@@ -8,7 +8,7 @@
 #macro ADF_SIZE 901120
 #macro ADF_HDR 120
 #macro WHEN_DISK_MAX 23         // the last WHEN the engine knows (run_rules' jump table)
-#macro DO_DISK_MAX 43           // the last DO the engine knows (acttab)
+#macro DO_DISK_MAX 44           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
 #macro D2_RAW_BYTES 12800       // engine.s RAW_WORDS x 2: the raw track buffer
@@ -1710,7 +1710,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
-    // 22: A_LAST / A_OFF (an actor's last level; actor records 74 bytes)
+    // 22: A_LAST / A_OFF (an actor's last level; actor records 74 bytes), DO 44 next level
     // 21: LG_KEYS (keyboard keys for the stick and fire; the logic block is always written)
     // 20: A_JUMP, F_NUMCOLOUR, and fixed tile screen (T_FLAGS bit 3)
     // 19: DO 41..43, IF counter lines, WHEN 1 once a press; 18: H_LOGIC, WHEN 19..22, DO 32..40, IF position lines

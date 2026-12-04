@@ -37,7 +37,7 @@ function project_defs_init()
                          "Give the player an item", "Take an item away", "Make a recipe", "Drop an item",
                          "Add one to the counter", "Lose health", "Add health", "Bounce actor back",
                          "Stick actor to another", "Let go of actor", "Stop all sounds", "Pause music", "Resume music",
-                         "Stop actor where it is", "Start actor moving again", "Start the level again"];
+                         "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level"];
     global.PAL_FADES = [0, 12, 25, 50, 100, 200];   // DO 27 target: frames the fade takes
     global.PAL_FADE_NAMES = ["at once", "fading 1/4 s", "fading 1/2 s", "fading 1 s", "fading 2 s", "fading 4 s"];
     global.HD_NAMES = ["Hit", "Die", "Hit or Die"];       // DO 26 value (0 / 1), WHEN 16 n (0 / 1 / 2 either)
@@ -252,7 +252,7 @@ function do_value_is_actor(_act)
 
 /// False for the DO actions whose target is not an actor (27 Switch palette: fade frames;
 /// 28 Give / 29 Take an item: how many; 30 Make a recipe, 31 Drop an item, 32 counter,
-/// 33 / 34 health, 38..40 sound and music, 43 start the level again: unused). 35 Bounce,
+/// 33 / 34 health, 38..40 sound and music, 43 start the level again, 44 next level: unused). 35 Bounce,
 /// 36 Stick, 37 Let go, 41 Stop, 42 Start moving again: an actor.
 function do_target_is_actor(_act)
 {
