@@ -131,13 +131,48 @@ function backdrop_gfx_init()
     bd_dirty = true;
     bd_upload = true;
     bd_buf = buffer_create(BD_W * BD_H * 4, buffer_fixed, 1);
-    bd_uniform = shader_get_uniform(sh_palette, "u_pal");
-    bd_pal_floats = array_create(PAL_MAX * 3, 0);
+    bd_u_pal_tex = shader_get_sampler_index(sh_palette, "u_pal_tex");
+    bd_pal_surf = -1;           // 128 x 1: the colour of each palette number (pal_strip_surface)
+    bd_pal_cols = array_create(PAL_MAX, -1);    // what bd_pal_surf was drawn from
     bd_u_sky_on = shader_get_uniform(sh_palette, "u_sky_on");
     bd_u_sky_tex = shader_get_sampler_index(sh_palette, "u_sky_tex");
     bd_u_sky_map = shader_get_uniform(sh_palette, "u_sky_map");
     bd_sky_surf = -1;           // 256 x 1: the copper sky's colour on each line
     bd_sky_key = "";            // what bd_sky_surf was drawn from
+}
+
+/// The 128 x 1 strip of palette colours the shader reads (one texel per colour
+/// number), redrawn only when a colour shown changes (palette edits, a named
+/// palette looked at, the machine).
+function pal_strip_surface()
+{
+    var _redraw = false;
+    if (!surface_exists(bd_pal_surf))
+    {
+        bd_pal_surf = surface_create(PAL_MAX, 1);
+        _redraw = true;
+    }
+    for (var i = 0; i < PAL_MAX; i++)
+    {
+        var _c = rgb_machine(pal_shown(i));
+        if (_c != bd_pal_cols[i])
+        {
+            bd_pal_cols[i] = _c;
+            _redraw = true;
+        }
+    }
+    if (_redraw)
+    {
+        surface_set_target(bd_pal_surf);
+        draw_clear_alpha(c_black, 1);
+        for (var i = 0; i < PAL_MAX; i++)
+        {
+            var _c = bd_pal_cols[i];
+            draw_point_colour(i, 0, make_colour_rgb(rgb_r(_c), rgb_g(_c), rgb_b(_c)));
+        }
+        surface_reset_target();
+    }
+    return bd_pal_surf;
 }
 
 /// The 256 x 1 strip of copper sky colours the shader reads, redrawn only
@@ -216,18 +251,13 @@ function backdrop_plot(_x, _y, _v)
 /// Palette shader on, with the current palette and copper sky
 function backdrop_shader_begin()
 {
-    for (var i = 0; i < PAL_MAX; i++)
-    {
-        var _c = rgb_machine(pal_shown(i));
-        bd_pal_floats[i * 3] = rgb_r(_c) / 255;
-        bd_pal_floats[i * 3 + 1] = rgb_g(_c) / 255;
-        bd_pal_floats[i * 3 + 2] = rgb_b(_c) / 255;
-    }
+    var _pal = pal_strip_surface();     // before shader_set: they draw to a surface
     var _strip = -1;
-    if (proj.sky_on) { _strip = sky_strip_surface(); }   // before shader_set: it draws to a surface
+    if (proj.sky_on) { _strip = sky_strip_surface(); }
     gpu_set_texfilter(false);
     shader_set(sh_palette);
-    shader_set_uniform_f_array(bd_uniform, bd_pal_floats);
+    gpu_set_texfilter_ext(bd_u_pal_tex, false);
+    texture_set_stage(bd_u_pal_tex, surface_get_texture(_pal));
     var _on = 0;
     if (proj.sky_on) { _on = 1; }
     shader_set_uniform_f(bd_u_sky_on, _on);
@@ -265,14 +295,16 @@ function backdrop_draw(_x, _y, _scale)
     backdrop_shader_end();
 }
 
-/// Frees the backdrop index surface, its pixel buffer bd_buf and the Levels
-/// page terrain surface (terr_surf, made in scr_levels). Called from the
+/// Frees the backdrop index surface, its pixel buffer bd_buf, the palette and
+/// sky strips and the Levels page terrain surface (terr_surf, made in scr_levels). Called from the
 /// CleanUp event; the surfaces are remade on demand if drawn again.
 function backdrop_gfx_free()
 {
     if (surface_exists(bd_surf)) { surface_free(bd_surf); }
     if (buffer_exists(bd_buf)) { buffer_delete(bd_buf); }
     if (surface_exists(terr_surf)) { surface_free(terr_surf); }
+    if (surface_exists(bd_pal_surf)) { surface_free(bd_pal_surf); }
+    if (surface_exists(bd_sky_surf)) { surface_free(bd_sky_surf); }
 }
 
 // ---------------------------------------------------------------------------
