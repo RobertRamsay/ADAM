@@ -2535,6 +2535,8 @@ function dev_shots_end()
 // official FS-UAE disk image (.dmg), opened in Finder for the user to drag
 // into Applications. Windows-only calls must stay behind os_type checks.
 // ---------------------------------------------------------------------------
+/// Linux: ADAM has no FS-UAE of its own there - the one from the package manager is used
+#macro FSUAE_LINUX_HELP "FS-UAE was not found. It is the free Amiga emulator that plays your games: on Ubuntu or Debian install it with  sudo apt install fs-uae  (Fedora: sudo dnf install fs-uae; or the Flatpak from fs-uae.net), then press Build & play again. If it is somewhere unusual, click Find."
 #macro ADAM_DEV_TOOLS true
 #macro FSUAE_HOME_URL "https://fs-uae.net"
 #macro FSUAE_BUNDLED_VERSION "FS-UAE 3.2.35"   // the copy tools/release_build.ps1 puts next to ADAM.exe
@@ -2578,6 +2580,26 @@ function fsuae_find_installed()
         for (var m = 0; m < array_length(_mac); m++)
         {
             if (directory_exists(_mac[m])) { return _mac[m]; }
+        }
+        return "";
+    }
+    if (os_type == os_linux)
+    {
+        // a package (apt / dnf: /usr/bin, Debian's /usr/games), a pip or own build in
+        // ~/.local/bin, a snap, or the Flatpak (net.fsuae.FS-UAE)
+        var _lh = environment_get_variable("HOME");
+        var _lin = [
+            "/usr/bin/fs-uae",
+            "/usr/local/bin/fs-uae",
+            "/usr/games/fs-uae",
+            _lh + "/.local/bin/fs-uae",
+            "/snap/bin/fs-uae",
+            "/var/lib/flatpak/exports/bin/net.fsuae.FS-UAE",
+            _lh + "/.local/share/flatpak/exports/bin/net.fsuae.FS-UAE"
+        ];
+        for (var l = 0; l < array_length(_lin); l++)
+        {
+            if (file_exists(_lin[l])) { return _lin[l]; }
         }
         return "";
     }
@@ -2647,7 +2669,8 @@ function fsuae_download(_then_run)
     }
     if (os_type != os_windows)
     {
-        toast("The FS-UAE test copy is for Windows and macOS - use Find on other systems", 1);
+        build_log_add(FSUAE_LINUX_HELP, 1);
+        toast("The FS-UAE test copy is for Windows and macOS - install FS-UAE, or use Find", 1);
         return;
     }
     fsuae_dl_zip = game_save_id + "fsuae_download.zip";
@@ -2724,9 +2747,16 @@ function launch_fsuae(_adf, _machine = "")
     {
         return launch_vamiga(_adf);
     }
-    if (os_type != os_windows && os_type != os_macosx)
+    if (os_type != os_windows && os_type != os_macosx && os_type != os_linux)
     {
         toast("Open " + filename_name(_adf) + " in FS-UAE to play", 1);
+        return false;
+    }
+    if (fsuae_exe() == "" && os_type == os_linux)
+    {
+        ws_set(WS_BUILD);
+        build_log_add(FSUAE_LINUX_HELP, 1);
+        toast("FS-UAE not found - install it, or click Find", 1);
         return false;
     }
     if (fsuae_exe() == "")
@@ -2746,7 +2776,8 @@ function launch_fsuae(_adf, _machine = "")
     {
         return launch_fsuae_mac(_adf);
     }
-    execute_shell_simple("taskkill.exe", "/F /IM fs-uae.exe", "open", 0);
+    if (os_type == os_linux) { execute_shell_simple("/usr/bin/pkill", "-x fs-uae", "open", 0); }
+    else { execute_shell_simple("taskkill.exe", "/F /IM fs-uae.exe", "open", 0); }
     launch_pending = _adf;
     launch_timer = 20;
     toast("Launching FS-UAE...", 0);
@@ -2801,7 +2832,7 @@ function fsuae_disk2_arg(_adf)
 /// Called from the Step event once the old emulator has had time to close
 function launch_fsuae_now(_adf)
 {
-    if (os_type != os_windows) { return; }
+    if (os_type != os_windows && os_type != os_linux) { return; }
     var _exe = fsuae_exe();
     if (_exe == "") { return; }
     var _args = fsuae_args(_adf);
