@@ -611,6 +611,14 @@ shot_h = 1080;
 shot_surf = -1;
 shot_sx = 1;
 shot_sy = 1;
+// -adam_prof (with -adam_shots): time each page instead of saving pictures
+prof_on = false;
+prof_step_t0 = 0;
+prof_step_us = 0;
+prof_page_us = 0;
+prof_rest_us = 0;
+prof_n = 0;
+prof_report = "";
 shot_pages = [
     { ws : WS_HOME,     panel : 0, name : "home" },
     { ws : WS_BACKDROP, panel : 0, name : "backdrop" },

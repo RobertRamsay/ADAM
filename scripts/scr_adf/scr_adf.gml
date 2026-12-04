@@ -2389,6 +2389,7 @@ function dev_cli_shots()
         for (var t = 0; t < _n; t++)
         {
             if (parameter_string(t) == "-adam_shots_tut") { shot_tut_on = true; }
+            if (parameter_string(t) == "-adam_prof") { prof_on = true; }
         }
         if (shot_tut_on) { shot_pages = shot_tut_pages; }
         try
@@ -2488,6 +2489,7 @@ function dev_shots_begin()
     ui_pressed_raw = false;
     ui_wheel = 0;
     if (shot_wait < 40 || shot_i >= array_length(shot_pages)) { return false; }
+    if (prof_on) { return false; }     // timed, not saved
     if (!surface_exists(shot_surf) || surface_get_width(shot_surf) != gui_w || surface_get_height(shot_surf) != gui_h)
     {
         if (surface_exists(shot_surf)) { surface_free(shot_surf); }
@@ -2502,6 +2504,38 @@ function dev_shots_begin()
     global.ui_sy = 1;
     gpu_set_scissor(0, 0, gui_w, gui_h);
     return true;
+}
+
+/// Draw GUI with -adam_prof: adds one frame's times (microseconds: the page, then the
+/// bars, cards and help on top), from frame 40 on each page; after 180 frames writes
+/// the page's averages (with the Step's) to <shot_dir>/prof.txt and moves on
+function dev_prof_frame(_page_us, _rest_us)
+{
+    if (shot_i >= array_length(shot_pages)) { return; }
+    if (shot_wait < 40)
+    {
+        prof_step_us = 0;
+        return;
+    }
+    prof_page_us += _page_us;
+    prof_rest_us += _rest_us;
+    prof_n += 1;
+    if (prof_n < 180) { return; }
+    var _line = string_format(prof_page_us / prof_n / 1000, 3, 2) + " ms page   "
+        + string_format(prof_rest_us / prof_n / 1000, 3, 2) + " ms bars   "
+        + string_format(prof_step_us / prof_n / 1000, 3, 2) + " ms step   "
+        + shot_pages[shot_i].name + chr(10);
+    prof_report += _line;
+    show_debug_message("ADAM prof: " + _line);
+    var _f = file_text_open_write(shot_dir + "/prof.txt");
+    file_text_write_string(_f, "ADAM " + ADAM_VERSION + " draw times, " + string(gui_w) + " x " + string(gui_h) + chr(10) + prof_report);
+    file_text_close(_f);
+    prof_page_us = 0;
+    prof_rest_us = 0;
+    prof_step_us = 0;
+    prof_n = 0;
+    shot_i += 1;
+    shot_wait = 0;
 }
 
 /// Draw GUI, after drawing into shot_surf: saves it as <shot_dir>/<n>_<page name>.png

@@ -8,6 +8,8 @@
 /// Mouse clicks on controls are not handled here: the widgets read them
 /// while they draw in Draw_64.
 
+if (prof_on) { prof_step_t0 = get_timer(); }
+
 // full-screen window on launch (done a frame late so the runner has a window)
 startup_frames += 1;
 if (startup_frames == 2)
@@ -76,6 +78,7 @@ if (keyboard_check_pressed(vk_f12) && keyboard_check(vk_shift))
 // step right back while another window (FS-UAE) has the focus, so the
 // emulator gets the CPU and GPU instead of ADAM redrawing at full speed
 var _focus = window_has_focus();
+if (prof_on) { _focus = true; }     // dev profiling runs at full speed in the background
 if (_focus != app_focused)
 {
     app_focused = _focus;
@@ -159,3 +162,5 @@ if (_cap != caption_last)
     caption_last = _cap;
     window_set_caption(_cap);
 }
+
+if (prof_on) { prof_step_us += get_timer() - prof_step_t0; }
