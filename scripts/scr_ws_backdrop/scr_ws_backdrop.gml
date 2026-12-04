@@ -206,12 +206,13 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
     if (bd_show_hills && proj.levels_on && proj.hills_on) { terrain_draw(_ox - bd_pan_x * _scale, _oy - bd_pan_y * _scale, _scale); }
     if (bd_show_actors)
     {
+        var _alloc = actors_alloc_channels();
         for (var a = 0; a < array_length(proj.actors); a++)
         {
             var _ac = proj.actors[a];
             var _al = 0.85;
             if (!_ac.visible) { _al = 0.35; }
-            draw_sprite_amiga_cols(_ac.sprite, _ox + (_ac.x - bd_pan_x) * _scale, _oy + (_ac.y - bd_pan_y) * _scale, _scale, actor_shown_cols(a), _al);
+            draw_sprite_amiga_cols(_ac.sprite, _ox + (_ac.x - bd_pan_x) * _scale, _oy + (_ac.y - bd_pan_y) * _scale, _scale, actor_cols_from(_alloc, a), _al);
         }
     }
     if (bd_show_hud)
