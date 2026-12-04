@@ -524,7 +524,15 @@ function disk_expand(_p)
     {
         var _ai = _out[d][0];
         var _ac = struct_overlay({}, _acts[_ai]);
-        if (d > _first[_ai] || _spawned[_ai]) { _ac.visible = false; }     // copies wait for a spawner / Shoot / Spawn
+        var _ck = d - _first[_ai];
+        if (_acts[_ai].copies_placed && _ck > 0 && !_spawned[_ai])
+        {
+            // copies placed on the map: each starts where it was put, shown as the actor is
+            var _cxy = actor_copy_xy(_acts[_ai], _ck);
+            _ac.x = _cxy[0];
+            _ac.y = _cxy[1];
+        }
+        else if (_ck > 0 || _spawned[_ai]) { _ac.visible = false; }     // copies wait for a spawner / Shoot / Spawn
         _ac.disk_type = _out[d][1];
         _ac.disk_fire = -1;
         var _f = _acts[_ai].fire;

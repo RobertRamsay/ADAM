@@ -583,6 +583,7 @@ function shmup_set_cols(_w)
     {
         var _ad = actor_dims(proj.actors[a]);
         proj.actors[a].x = clamp(proj.actors[a].x + _px, 0, max(0, _w * 16 - _ad[0]));
+        actor_copies_shift(proj.actors[a], _px, _w * 16 - _ad[0], BD_H - _ad[1]);
     }
     tile_map_dirty = true;
 }
@@ -1112,6 +1113,7 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
             {
                 proj.actors[a].x = clamp(proj.actors[a].x + _xo0, 0, world_w() - SPR_W);
                 proj.actors[a].y = clamp(proj.actors[a].y, 0, world_h() - SPR_H);
+                actor_copies_shift(proj.actors[a], _xo0, world_w() - SPR_W, world_h() - SPR_H);
             }
         }
         else
@@ -1124,6 +1126,7 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
                 var _ad = actor_dims(proj.actors[b]);
                 proj.actors[b].x = clamp(proj.actors[b].x + _xo0 - _xo1, 0, world_w() - _ad[0]);
                 proj.actors[b].y = clamp(proj.actors[b].y, 0, BD_H - _ad[1]);
+                actor_copies_shift(proj.actors[b], _xo0 - _xo1, world_w() - _ad[0], BD_H - _ad[1]);
             }
         }
     }
@@ -1610,19 +1613,29 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     var _alloc = actors_alloc_channels();
     var _hover = -1;
     var _inview = ui_hit(_dx, _dy, _dx + _vw * _sc, _dy + _vh * _sc);
+    var _hover_k = 0;           // which of its places: 0 the actor, k its copy k (copies placed on the map)
     var _sphover = -1;
     if (_shm) { _sphover = spawners_draw(_dx, _dy, _vw, _vh, _sc, _alloc, _inview); }
     for (var d = array_length(proj.actors) - 1; d >= 0 && !_shm; d--)
     {
         var _ac = proj.actors[d];
         if (proj.levels_on && !actor_on_level(_ac, tmap_lvl + 1)) { continue; }   // not on the level 'Map for' shows
-        var _ax = _dx + (_ac.x - tile_camx) * _sc;
-        var _ay = _dy + (_ac.y - tile_camy) * _sc;
-        if (_ax < _dx - SPR_W * _sc || _ay < _dy - SPR_H * _sc || _ax > _dx + _vw * _sc || _ay > _dy + _vh * _sc) { continue; }
         var _alpha = 1;
         if (!_ac.visible) { _alpha = 0.4; }
-        draw_sprite_amiga_cols(actor_preview_sprite(_ac), _ax, _ay, _sc, actor_cols_from(_alloc, d), _alpha);
-        if (_inview && point_in_rectangle(ui_mx, ui_my, _ax, _ay, _ax + SPR_W * _sc, _ay + SPR_H * _sc) && _hover < 0) { _hover = d; }
+        for (var k = actor_place_count(_ac) - 1; k >= 0; k--)
+        {
+            var _kxy = actor_copy_xy(_ac, k);
+            var _ax = _dx + (_kxy[0] - tile_camx) * _sc;
+            var _ay = _dy + (_kxy[1] - tile_camy) * _sc;
+            if (_ax < _dx - SPR_W * _sc || _ay < _dy - SPR_H * _sc || _ax > _dx + _vw * _sc || _ay > _dy + _vh * _sc) { continue; }
+            draw_sprite_amiga_cols(actor_preview_sprite(_ac), _ax, _ay, _sc, actor_cols_from(_alloc, d), _alpha);
+            if (k > 0) { ui_text(_ax + 2, _ay + 1, string(k + 1), c_white, fa_left, fa_top, global.f_small, 0.8); }
+            if (_inview && point_in_rectangle(ui_mx, ui_my, _ax, _ay, _ax + SPR_W * _sc, _ay + SPR_H * _sc) && (_hover < 0 || _hover == d))
+            {
+                _hover = d;
+                _hover_k = k;
+            }
+        }
     }
     ui_scissor_reset();
     var _help = "Map|Paint with the tile picked on the left (right-click: air). Drag an actor to move where it starts. Mouse wheel scrolls (Shift: sideways, Ctrl: zoom); drag with the middle button or Space held to move the view. The white box is the first screen the Amiga shows.";
@@ -1664,8 +1677,10 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     {
         sel_actor = _hover;
         tile_drag_actor = _hover;
-        tile_drag_dx = ui_mx - (_dx + (proj.actors[_hover].x - tile_camx) * _sc);
-        tile_drag_dy = ui_my - (_dy + (proj.actors[_hover].y - tile_camy) * _sc);
+        tile_drag_copy = _hover_k;
+        var _hxy = actor_copy_xy(proj.actors[_hover], _hover_k);
+        tile_drag_dx = ui_mx - (_dx + (_hxy[0] - tile_camx) * _sc);
+        tile_drag_dy = ui_my - (_dy + (_hxy[1] - tile_camy) * _sc);
         undo_mark("tileactor" + string(current_time));
         ui_take_click();
     }
@@ -1675,8 +1690,8 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
         else if (tile_drag_actor < array_length(proj.actors))
         {
             var _da = proj.actors[tile_drag_actor];
-            _da.x = clamp(round((ui_mx - tile_drag_dx - _dx) / _sc + tile_camx), 0, _mw - SPR_W);
-            _da.y = clamp(round((ui_my - tile_drag_dy - _dy) / _sc + tile_camy), 0, _mh - SPR_H);
+            if (tile_drag_copy >= actor_place_count(_da)) { tile_drag_copy = 0; }
+            actor_copy_set(_da, tile_drag_copy, clamp(round((ui_mx - tile_drag_dx - _dx) / _sc + tile_camx), 0, _mw - SPR_W), clamp(round((ui_my - tile_drag_dy - _dy) / _sc + tile_camy), 0, _mh - SPR_H));
             proj_dirty = true;
         }
     }

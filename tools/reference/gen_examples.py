@@ -937,7 +937,12 @@ def disk_project(p):
     for d,(i,typ) in enumerate(out):
         a=dict(p['actors'][i])
         k=d-first[i]
-        if k>0 or i in spawned: a['visible']=False     # copies wait for a spawner / Shoot / Spawn
+        if a.get('copies_placed') and k>0 and i not in spawned:
+            # copies placed on the map (scr_ws_actors actor_copy_xy): each where it was put, shown as the actor is
+            at=a.get('copy_at',[])
+            if k-1<len(at): a['x'],a['y']=at[k-1]['x'],at[k-1]['y']
+            else: a['x']=a['x']+24*k
+        elif k>0 or i in spawned: a['visible']=False     # copies wait for a spawner / Shoot / Spawn
         a['_type']=typ
         f=a.get('fire',-1)
         a['_fire']=first[f] if 0<=f<len(first) and first[f]>=0 else -1

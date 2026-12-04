@@ -176,6 +176,8 @@ function actor_new(_name)
         comeback : true,        // a flyer that leaves the far edge comes in again (else it hides)
         hits : 1,               // shots it takes before WHEN 'Thrown or shot actor hits' fires (toughness)
         copies : 1,             // how many of it go on the disk (a wave, a pool of shots); rules name them all
+        copies_placed : false,  // its copies start shown, each where it is placed (gems, spikes), not hidden
+        copy_at : [],           // with copies_placed: { x, y } of copy 1, 2 ... (actor_copy_xy; missing = 24 px on)
         fire : -1,              // the shot (role 9) it fires by itself while on the screen, -1 = none
         fire_rate : 60,         // frames between its volleys (a little random is added)
         fire_pat : 0            // 0 the shot's own aim, 1 at the player, 2 three at the player, 3 ring of 8, 4 fan of three
@@ -1060,6 +1062,26 @@ function project_from_loaded(_raw)
             _lact.aim = clamp(floor(_lact.aim), 0, 6);
             if (!is_numeric(_lact.copies)) { _lact.copies = 1; }
             _lact.copies = clamp(floor(_lact.copies), 1, COPIES_MAX);
+            if (!is_bool(_lact.copies_placed))
+            {
+                var _cpv = false;
+                if (is_numeric(_lact.copies_placed)) { _cpv = (_lact.copies_placed != 0); }
+                _lact.copies_placed = _cpv;
+            }
+            var _cat = [];
+            if (is_array(_lact.copy_at))
+            {
+                for (var ck = 0; ck < min(array_length(_lact.copy_at), COPIES_MAX - 1); ck++)
+                {
+                    var _cel = _lact.copy_at[ck];
+                    if (!is_struct(_cel)) { break; }
+                    var _cx = _cel[$ "x"];
+                    var _cy = _cel[$ "y"];
+                    if (!is_numeric(_cx) || !is_numeric(_cy)) { break; }
+                    array_push(_cat, { x : max(0, floor(_cx)), y : max(0, floor(_cy)) });
+                }
+            }
+            _lact.copy_at = _cat;
             if (!is_numeric(_lact.fire)) { _lact.fire = -1; }
             _lact.fire = clamp(floor(_lact.fire), -1, ACT_MAX_ALL - 1);
             if (!is_numeric(_lact.fire_rate)) { _lact.fire_rate = 60; }
