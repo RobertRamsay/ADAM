@@ -991,8 +991,14 @@ function adam_data_block_raw(_p, _measure = false)
         be16(_b, _a_y);
         // its place on each level, kept in the world the same way (LG_POS table, written below
         // only when some actor starts somewhere else on some level)
+        var _lpwarn = false;
         for (var lp = 0; lp < LEVEL_MAX; lp++)
         {
+            if (_p.tiles_on && _p.tile_fixed && lp > 0 && lp < array_length(_p.levels) && !_lpwarn && (_ac.disk_lvl[lp][0] > _ww - _aw || _ac.disk_lvl[lp][1] > _wh - _ahy))
+            {
+                _lpwarn = true;
+                array_push(_warn, "Actor '" + _ac.name + "' starts outside the fixed screen on level " + string(lp + 1) + ". The disk places it at the screen edge.");
+            }
             var _lpx = clamp(_ac.disk_lvl[lp][0], 0, _ww - _aw);
             var _lpy = clamp(_ac.disk_lvl[lp][1], 0, _wh - _ahy);
             array_push(_lvpos, _lpx);

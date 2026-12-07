@@ -1361,7 +1361,16 @@ function lvl_places_selftest(_file)
     // removing level 1: level 2's places become level 1's, level 3's become level 2's
     var _q2 = [_a.lvl_at[1][0].x, _a.lvl_at[1][0].y];
     var _q3 = [_a.lvl_at[2][0].x, _a.lvl_at[2][0].y];
+    // and an actor with a place of its own on level 2 only: level 3 started where level 1 does
+    actor_lvl_reset(_c, 1);
+    actor_lvl_reset(_c, 2);
+    var _cb2 = actor_base_xy(_c, 0);
+    place_level_set(1);
+    actor_copy_set(_c, 0, _cb2[0] + 40, _cb2[1]);
     level_remove(0);
+    var _c3 = actor_lvl_xy(_c, 0, 1);
+    lvt_check(_out, "remove level 1: an actor's own level 2 place is level 1's", _c.x == _cb2[0] + 40 && _c.y == _cb2[1]);
+    lvt_check(_out, "remove level 1: a level that used level 1's place keeps it (" + string(_c3[0]) + ", " + string(_c3[1]) + ")", _c3[0] == _cb2[0] && _c3[1] == _cb2[1]);
     lvt_check(_out, "remove level 1: level 2's place is level 1's", _a.x == _q2[0] && _a.y == _q2[1]);
     lvt_check(_out, "remove level 1: level 3's place is level 2's", actor_lvl_own(_a, 1) && _a.lvl_at[1][0].x == _q3[0] && _a.lvl_at[1][0].y == _q3[1]);
     lvt_check(_out, "remove level 1: level 3 has no place of its own", !actor_lvl_own(_a, 2));
