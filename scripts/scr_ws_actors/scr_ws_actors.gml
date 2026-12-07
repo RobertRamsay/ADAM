@@ -414,7 +414,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     // ---------------- cast list ----------------
     // the title counts places on the disk (copies take one each): a tile world takes 7
     var _ctitle = "Cast  (" + string(_na) + " / " + string(_amax) + ")";
-    if (proj.tiles_on || _dplaces.used > _na) { _ctitle = "Cast  (" + string(_dplaces.used) + " / " + string(_dplaces.lim) + " on the disk)"; }
+    // ("... on the disk)" was cut off at 240 px: 'Cast  (7 / 7 on the di')
+    if (proj.tiles_on || _dplaces.used > _na) { _ctitle = "Cast  (disk " + string(_dplaces.used) + " / " + string(_dplaces.lim) + ")"; }
     ui_panel(_x1, _y1, _x1 + _lw, _y2, _ctitle);
     var _ly = _y1 + 54;
     var _rowh = 58;
@@ -435,6 +436,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             _rhelp += " NOT ON THE DISK: the disk takes " + string(_dplaces.lim) + " actors (each copy counts as one)";
             if (proj.tiles_on) { _rhelp += " - a tile world uses hardware sprites only"; }
             _rhelp += ". Rules that name it are left out of the game. Remove an actor, or use fewer copies.";
+        }
+        else if (i < array_length(_alloc.conflict) && _alloc.conflict[i])
+        {
+            _rhelp += " COLOURS SHARED: the Amiga's 8 hardware sprites come in 4 pairs, and both sprites of a pair show the same 3 colours. ADAM pairs actors whose sprites use the same 3 colours, but there are more different colour sets than pairs, so this one is shown in its partner's colours. Give it the same 3 colours as another actor";
+            if (proj.tiles_on) { _rhelp += " (a tile world has 3 pairs and one single sprite: 4 colour sets for its 7 actors)"; }
+            else { _rhelp += ", or make it a BOB (ADAM Pro), which uses the backdrop's colours"; }
+            _rhelp += ".";
         }
         var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + _rowh - 6, _rhelp);
         var _tgt = 0;
@@ -558,6 +566,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         _ox = act_camx;
         _oy = act_camy;
         tile_map_draw(_fx, _fy, _ox, _oy, BD_W, BD_H, _scale);
+        // the tiles only set the scene here: dimmed half way to the background colour
+        // (colour 0) so the actors stand out; the Tiles page and the game show them in full
+        var _bg = pal_col(0);
+        draw_set_alpha(0.5);
+        draw_rectangle_colour(_fx, _fy, _fx + _fw - 1, _fy + _fh - 1, _bg, _bg, _bg, _bg, false);
+        draw_set_alpha(1);
     }
     else
     {
@@ -1017,11 +1031,40 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     if (proj.levels_on)
     {
         ui_heading(_fx2, _y, "Joins on level");
-        set_val(_s, "from_level", ui_stepper("act_from", _fx2, _y + 18, _half, _s.from_level, 1, LEVEL_MAX, "Joins on level|The first level this actor appears on - add an extra enemy every level."), "actfrom");
+        // (the steppers set a run of levels: they clear 'On levels' ticks with a gap in them)
+        if (set_val(_s, "from_level", ui_stepper("act_from", _fx2, _y + 18, _half, _s.from_level, 1, LEVEL_MAX, "Joins on level|The first level this actor appears on - add an extra enemy every level."), "actfrom")) { _s.lvl_mask = 0; }
         if (_s.to_level < _s.from_level) { _s.to_level = _s.from_level; }
         ui_heading(_fx2 + _half + 12, _y, "Leaves after level");
-        set_val(_s, "to_level", ui_stepper("act_to", _fx2 + _half + 12, _y + 18, _half, _s.to_level, _s.from_level, LEVEL_MAX, "Leaves after level|The last level this actor appears on. Joins on 2 and leaves after 2 = only on level 2, so each level can have actors of its own (a room of its own in a tile world). 10 = it stays to the end."), "actto");
+        if (set_val(_s, "to_level", ui_stepper("act_to", _fx2 + _half + 12, _y + 18, _half, _s.to_level, _s.from_level, LEVEL_MAX, "Leaves after level|The last level this actor appears on. Joins on 2 and leaves after 2 = only on level 2, so each level can have actors of its own (a room of its own in a tile world). 10 = it stays to the end."), "actto")) { _s.lvl_mask = 0; }
         _y += 62;
+        // On levels: one switch per level, so an actor can skip levels (3, 4 and 6)
+        ui_heading(_fx2, _y, "On levels");
+        var _nlev = clamp(array_length(proj.levels), 1, LEVEL_MAX);
+        var _lbits = actor_lvl_bits(_s) & ((1 << _nlev) - 1);   // (levels the game has)
+        // two rows of 5 (ten in one row left '10' too narrow: it showed '1...')
+        var _lgap = 6;
+        var _lper = 5;
+        var _lbw = floor((_fw2 - (_lper - 1) * _lgap) / _lper);
+        for (var lv = 0; lv < _nlev; lv++)
+        {
+            var _lon = ((_lbits >> lv) & 1) == 1;
+            var _lst = BTN_GHOST;
+            if (_lon) { _lst = BTN_ACCENT; }
+            if (ui_button("act_lvl_" + string(lv), _fx2 + (lv mod _lper) * (_lbw + _lgap), _y + 18 + (lv div _lper) * 34, _lbw, 30, string(lv + 1), "On levels|Click a level to put this actor on it or take it off. It can skip levels - only on levels 3, 4 and 6, say. 'Joins on level' and 'Leaves after level' set a run of levels with no gap.", _lst))
+            {
+                if ((_lbits ^ (1 << lv)) == 0)
+                {
+                    toast("An actor is on one level at least - remove it on the left instead", 1);
+                }
+                else
+                {
+                    undo_mark("actlvls" + string(current_time));
+                    actor_lvl_apply(_s, _lbits ^ (1 << lv), _nlev);
+                    proj_dirty = true;
+                }
+            }
+        }
+        _y += 60 + ((_nlev - 1) div _lper) * 34;
         ui_heading(_fx2, _y, "+1 speed every");
         set_val(_s, "faster_every", ui_stepper("act_fast", _fx2, _y + 18, _half, _s.faster_every, 0, LEVEL_MAX, "Faster on later levels|0 = never. 3 = one step faster on levels 4, 7 and 10."), "actfast");
         _y += 62;
@@ -1324,13 +1367,32 @@ function lvl_places_selftest(_file)
     var _on2 = actor_on_place_level(_c);
     _c.from_level = _f;
     lvt_check(_out, "an actor joining on level 2 is not on level 1's stage", !_on1 && _on2);
-    // the disk: version 24, LG_POS table = each level's place
+    // 'On levels' switches: a run with no gap stays a range, a gap is kept as bits
+    var _kf = [_c.from_level, _c.to_level, _c.lvl_mask];
+    actor_lvl_apply(_c, 0x0c, 10);
+    lvt_check(_out, "On levels 3, 4: a range 3..4", _c.lvl_mask == 0 && _c.from_level == 3 && _c.to_level == 4);
+    actor_lvl_apply(_c, 0x2c, 10);
+    lvt_check(_out, "On levels 3, 4, 6: bits", _c.lvl_mask == 0x2c && actor_on_level(_c, 4) && !actor_on_level(_c, 5) && actor_on_level(_c, 6) && !actor_on_level(_c, 7));
+    actor_lvl_apply(_c, 0x06, 3);
+    lvt_check(_out, "On levels 2, 3 of 3: to the end", _c.lvl_mask == 0 && _c.from_level == 2 && _c.to_level == LEVEL_MAX);
+    _c.from_level = _kf[0];
+    _c.to_level = _kf[1];
+    _c.lvl_mask = _kf[2];
+    // the disk: version 25, LG_POS table = each level's place, A_LAST = $8000 | bits
+    var _ka = [_a.from_level, _a.to_level, _a.lvl_mask];
+    _a.lvl_mask = 0x2c;
     var _r = adam_data_block(proj);
+    _a.from_level = _ka[0];
+    _a.to_level = _ka[1];
+    _a.lvl_mask = _ka[2];
     var _bf = _r.buf;
     var _ver = (buffer_peek(_bf, 4, buffer_u8) << 8) | buffer_peek(_bf, 5, buffer_u8);
     var _lg = peek32(_bf, 116);
     var _pos = peek32(_bf, _lg + 52);
-    lvt_check(_out, "disk: version 24", _ver == 24);
+    lvt_check(_out, "disk: version 25", _ver == 25);
+    var _alast = peek32(_bf, 40) + 70;
+    var _alv = (buffer_peek(_bf, _alast, buffer_u8) << 8) | buffer_peek(_bf, _alast + 1, buffer_u8);
+    lvt_check(_out, "disk: actor 0 A_LAST = $802c (got " + string(_alv) + ")", _alv == 0x802c);
     lvt_check(_out, "disk: LG_POS table written", _pos > 0);
     if (_pos > 0)
     {

@@ -588,6 +588,12 @@ function level_remove(_i)
         _ac.from_level = max(1, _ac.from_level);
         if (_ac.to_level > _i + 1 && _ac.to_level < LEVEL_MAX) { _ac.to_level -= 1; }
         _ac.to_level = max(_ac.from_level, _ac.to_level);
+        if (_ac.lvl_mask != 0)
+        {
+            // 'On levels' ticks: the removed level's bit goes, later ones move down
+            var _mk = _ac.lvl_mask;
+            actor_lvl_apply(_ac, (_mk & ((1 << _i) - 1)) | ((_mk >> (_i + 1)) << _i), array_length(proj.levels));
+        }
         // its own places on a level move up too; removing level 1 makes level 2's places level 1's
         if (_i == 0 && array_length(_ac.lvl_at[1]) > 0)
         {
@@ -612,8 +618,50 @@ function level_remove(_i)
     }
 }
 
-/// True when actor _ac is on level _lv (1..10): 'Joins on level' .. 'Leaves after level'
+/// True when actor _ac is on level _lv (1..10): its 'On levels' ticks (lvl_mask), else
+/// 'Joins on level' .. 'Leaves after level'
 function actor_on_level(_ac, _lv)
 {
+    if (_ac.lvl_mask != 0)
+    {
+        if (_lv < 1 || _lv > LEVEL_MAX) { return false; }
+        return ((_ac.lvl_mask >> (_lv - 1)) & 1) == 1;
+    }
     return (_ac.from_level <= _lv && _ac.to_level >= _lv);
+}
+
+/// The levels actor _ac is on as bits (bit 0 = level 1), from its ticks or its range
+function actor_lvl_bits(_ac)
+{
+    if (_ac.lvl_mask != 0) { return _ac.lvl_mask; }
+    var _m = 0;
+    for (var l = _ac.from_level; l <= _ac.to_level; l++) { _m |= (1 << (l - 1)); }
+    return _m;
+}
+
+/// Puts actor _ac on the levels in _m (bits, bit 0 = level 1). A run of levels with no gap
+/// is kept as 'Joins on level' .. 'Leaves after level' (lvl_mask 0), anything else as ticks.
+/// _nlev = levels in the game: a run reaching the last one stays to the end (to_level 10).
+/// No level at all is not allowed: it keeps level 1.
+function actor_lvl_apply(_ac, _m, _nlev)
+{
+    _m = _m & ((1 << LEVEL_MAX) - 1);
+    if (_m == 0) { _m = 1; }
+    var _lo = 0;
+    while (((_m >> _lo) & 1) == 0) { _lo += 1; }
+    var _hi = _lo;
+    while (_hi + 1 < LEVEL_MAX && ((_m >> (_hi + 1)) & 1) == 1) { _hi += 1; }
+    if ((_m >> (_hi + 1)) == 0)
+    {
+        _ac.lvl_mask = 0;
+        _ac.from_level = _lo + 1;
+        if (_hi + 1 >= _nlev) { _ac.to_level = LEVEL_MAX; }
+        else { _ac.to_level = _hi + 1; }
+    }
+    else
+    {
+        _ac.lvl_mask = _m;
+        _ac.from_level = _lo + 1;
+        _ac.to_level = LEVEL_MAX;
+    }
 }

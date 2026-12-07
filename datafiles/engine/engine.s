@@ -289,7 +289,8 @@ TL_SIZE     equ 12
 TP_FLAGS    equ 0          ; byte: bit 0 solid, bit 1 can be dug, bit 2 counts towards the level goal,
                            ; bit 3 ladder (a platform player climbs it), bit 4 taken when the player
                            ; touches it (as if dug: points, sound, goal, leaves TP_BECOMES), bit 6 hurts
-                           ; (touch_tiles);
+                           ; (touch_tiles); bit 7 bouncy (a platform player landing on it springs
+                           ; up, tile_bounce);
                            ; bit 5 (set by the engine) = its picture changed, redraw it in view
 TP_SOUND    equ 1          ; byte: sound 0..63, $ff = none
 TP_HARD     equ 2          ; frames of digging it takes
@@ -372,9 +373,10 @@ A_FRATE     equ 64         ; frames between its volleys
 A_FPAT      equ 66         ; its volley: 0 the shot's own aim, 1 at the player, 2 three at the
                            ; player, 3 a ring of 8, 4 three fanned the shot's own way
 A_JUMP      equ 68         ; platform player launch speed, in 1/16 pixels per frame
-A_LAST      equ 70         ; last level this actor appears on (A_FROM..10; v21)
+A_LAST      equ 70         ; last level this actor appears on (A_FROM..10; v21), or (v25) bit 15
+                           ; set: bits 0..9 = the levels it is on (bit 0 = level 1), A_FROM unused
 A_OFF       equ 72         ; set by init_actors at each level start: 1 = not on this level
-                           ; (before A_FROM or after A_LAST), 0 = on it. Written as 0.
+                           ; (before A_FROM or after A_LAST, or its bit clear), 0 = on it. Written as 0.
 ACT_SIZE    equ 74
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
@@ -1390,16 +1392,31 @@ level_offs: movem.l d0-d1/a0,-(sp)
             move.l  H_ACTORS(a4),d0
             lea     0(a4,d0.l),a0
             subq.w  #1,d1
-.lp         move.w  #0,A_OFF(a0)
-            move.w  v_level(a5),d0
+.lp         bsr     lvl_off
+            move.w  d0,A_OFF(a0)
+            lea     ACT_SIZE(a0),a0
+            dbf     d1,.lp
+.r          movem.l (sp)+,d0-d1/a0
+            rts
+
+; a0 = an actor record -> d0.w = 1 when it is not on level v_level, 0 when it is:
+; A_FROM..A_LAST, or (A_LAST bit 15 set, v25) A_LAST's bit v_level - 1. Keeps the rest.
+lvl_off:    move.w  v_level(a5),d0
+            tst.w   A_LAST(a0)
+            bmi.s   .mask
             cmp.w   A_FROM(a0),d0
             blt.s   .off
             cmp.w   A_LAST(a0),d0
-            ble.s   .nx
-.off        move.w  #1,A_OFF(a0)
-.nx         lea     ACT_SIZE(a0),a0
-            dbf     d1,.lp
-.r          movem.l (sp)+,d0-d1/a0
+            bgt.s   .off
+.on         moveq   #0,d0
+            rts
+.mask       move.l  d1,-(sp)
+            move.w  A_LAST(a0),d1
+            subq.w  #1,d0
+            btst    d0,d1
+            movem.l (sp)+,d1                ; (movem leaves the flags alone)
+            bne.s   .on
+.off        moveq   #1,d0
             rts
 
 ; Where each actor starts on level v_level (version 24, an actor's own place on each level -
@@ -1500,14 +1517,13 @@ init_actors:
             moveq   #8,d0
 .spd        move.w  d0,v_spd(a5,d5.w)
             move.w  A_VIS(a2),v_vis(a5,d5.w)
-            move.w  #0,A_OFF(a2)            ; on this level (A_FROM..A_LAST)?
-            move.w  v_level(a5),d0
-            cmp.w   A_FROM(a2),d0
-            blt.s   .off
-            cmp.w   A_LAST(a2),d0
-            ble.s   .here
-.off        move.w  #1,A_OFF(a2)            ; not on this level: hidden, and left alone
-            move.w  #0,v_vis(a5,d5.w)
+            move.l  a0,-(sp)                ; on this level (A_FROM..A_LAST, or its bit)?
+            move.l  a2,a0
+            bsr     lvl_off
+            move.l  (sp)+,a0
+            move.w  d0,A_OFF(a2)
+            beq.s   .here
+            move.w  #0,v_vis(a5,d5.w)       ; not on this level: hidden, and left alone
 .here       move.w  A_LEFT(a2),v_dx(a5,d5.w)
             move.w  A_UP(a2),v_dy(a5,d5.w)
             move.w  A_X(a2),v_px(a5,d5.w)
@@ -4982,7 +4998,9 @@ tile_phys:  bsr     tile_hres
             dbf     d3,.dl
             move.w  #0,v_gnd(a5,d5.w)
             rts
-.land       move.w  #0,v_vy(a5,d5.w)
+.land       bsr     tile_bounce             ; a springy tile under a platform player: up again
+            bne.s   .r
+            move.w  #0,v_vy(a5,d5.w)
             move.w  #0,v_ysub(a5,d5.w)
             move.w  #1,v_gnd(a5,d5.w)
             rts
@@ -5005,6 +5023,8 @@ tile_phys:  bsr     tile_hres
             addq.w  #1,d1
             bsr     box_solid
             beq.s   .air
+            bsr     tile_bounce             ; (walked onto one: it springs up too)
+            bne.s   .r
             move.w  #1,v_gnd(a5,d5.w)
             tst.w   v_vy(a5,d5.w)
             ble.s   .r
@@ -5481,6 +5501,62 @@ on_ladder:  movem.l d0-d3/a0,-(sp)
             move.l  v_tiles(a5),a0
             btst    #3,T_PROPS+TP_FLAGS(a0,d3.w)
 .no         rts
+
+; a platform player (d5 / a2) landed or stands: a tile under its feet (left, right or middle
+; of its box) with TP_FLAGS bit 7 (Tiles page 'Bouncy') springs it up at 1.5 x its jump
+; speed (A_JUMP) and plays the tile's sound. Z clear when it bounced. Keeps the registers.
+tile_bounce:
+            movem.l d0-d3/a0,-(sp)
+            cmp.w   #6,A_ROLE(a2)
+            bne.s   .no
+            move.w  v_ay(a5,d5.w),d1
+            add.w   A_BY1(a2),d1
+            addq.w  #1,d1                   ; the row under its feet
+            move.w  d1,-(sp)
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX0(a2),d0
+            bsr.s   .bt                     ; left
+            bne.s   .yes
+            move.w  (sp),d1
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX1(a2),d0
+            bsr.s   .bt                     ; right
+            bne.s   .yes
+            move.w  (sp),d1
+            move.w  A_BX0(a2),d0
+            add.w   A_BX1(a2),d0
+            asr.w   #1,d0
+            add.w   v_ax(a5,d5.w),d0
+            bsr.s   .bt                     ; middle
+            bne.s   .yes
+            addq.l  #2,sp
+.no         movem.l (sp)+,d0-d3/a0
+            move.w  #0,-(sp)                ; Z set: no bounce
+            tst.w   (sp)+
+            rts
+.yes        addq.l  #2,sp
+            move.b  T_PROPS+TP_SOUND(a0,d3.w),d0
+            cmp.b   #$ff,d0
+            beq.s   .ns
+            bsr     play_sfx
+.ns         move.w  A_JUMP(a2),d0
+            move.w  d0,d1
+            lsr.w   #1,d1
+            add.w   d1,d0
+            neg.w   d0
+            move.w  d0,v_vy(a5,d5.w)
+            move.w  #0,v_ysub(a5,d5.w)
+            move.w  #0,v_gnd(a5,d5.w)
+            movem.l (sp)+,d0-d3/a0
+            move.w  #1,-(sp)                ; Z clear: it bounced
+            tst.w   (sp)+
+            rts
+.bt         bsr     px_cell                 ; d3 = the tile (Z set: off the map)
+            beq.s   .btn
+            lsl.w   #3,d3
+            move.l  v_tiles(a5),a0
+            btst    #7,T_PROPS+TP_FLAGS(a0,d3.w)
+.btn        rts
 
 ; 8 directions from (3 x vertical + horizontal): up-left, up, up-right,
 ; left, (still), right, down-left, down, down-right

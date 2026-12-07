@@ -1071,8 +1071,11 @@ function adam_data_block_raw(_p, _measure = false)
         be16(_b, clamp(_ac.fire_rate, 10, 500));
         be16(_b, clamp(_ac.fire_pat, 0, 4));
         be16(_b, 29 + 6 * _ac.jump_strength);    // A_JUMP, in 1/16 px per frame (5 gives the original speed of 59)
-        // version 22: A_LAST = the last level it is on (A_FROM..10), A_OFF = 0 (the engine sets it each level)
-        be16(_b, clamp(_ac.to_level, clamp(_ac.from_level, 1, LEVEL_MAX), LEVEL_MAX));
+        // version 22: A_LAST = the last level it is on (A_FROM..10), A_OFF = 0 (the engine sets it each level);
+        // version 25: or $8000 | the levels it is on (bit 0 = level 1) when its 'On levels' ticks skip a level
+        var _lmask = _ac.lvl_mask & ((1 << LEVEL_MAX) - 1);
+        if (_lmask != 0) { be16(_b, 0x8000 | _lmask); }
+        else { be16(_b, clamp(_ac.to_level, clamp(_ac.from_level, 1, LEVEL_MAX), LEVEL_MAX)); }
         be16(_b, 0);
         if (_alloc.conflict[a2]) { array_push(_warn, "Actor '" + _ac.name + "' shares a sprite colour pair with different colours - it will borrow its partner's colours."); }
         if (_bob[a2] && !_ac.bob)
@@ -1262,7 +1265,7 @@ function adam_data_block_raw(_p, _measure = false)
         be32(_b, _tg.ring);
         be32(_b, 0);                    // T_ANIM, filled in below
         // T_PROPS: a TP_* record of 8 bytes per tile type: TP_FLAGS (bit 0 solid, 1 dig, 2 goal,
-        // 3 ladder, 4 taken when touched, 6 hurts (touch_tiles); bit 5 is the engine's), TP_SOUND
+        // 3 ladder, 4 taken when touched, 6 hurts (touch_tiles), 7 bouncy; bit 5 is the engine's), TP_SOUND
         // ($ff none), TP_HARD, TP_POINTS, TP_BECOMES
         for (var ti = 0; ti < _nt; ti++)
         {
@@ -1274,6 +1277,7 @@ function adam_data_block_raw(_p, _measure = false)
             if (_td.ladder) { _fl = _fl | 8; }
             if (_td.touch == 1) { _fl = _fl | 16; }
             if (_td.touch == 2) { _fl = _fl | 64; }
+            if (_td.bounce) { _fl = _fl | 128; }    // bouncy (engine tile_bounce)
             var _snd = 0xff;
             if (_td.sound >= 0) { _snd = clamp(_td.sound, 0, _nsnd - 1); }
             buffer_write(_b, buffer_u8, _fl);
@@ -1830,6 +1834,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 25: A_LAST bit 15 = bits 0..9 are the levels the actor is on (Actors page 'On levels')
     // 24: LG_POS (an actor's own place on each level)
     // 23: LG_GOAL (a goal of its own for each level; WHEN 24 / the goal counter use it)
     // 22: A_LAST / A_OFF (an actor's last level; actor records 74 bytes), DO 44 next level
@@ -1839,7 +1844,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 24);
+    poke16(_b, 4, 25);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
