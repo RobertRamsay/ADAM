@@ -9,6 +9,14 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.3.8",
+            items : [
+                "Actors can start in a different place on each level: show level 2 or later (Actors page 'Places on level', or the Tiles page 'Map for' in a tile world) and drag them - level 1 and the other levels keep their places. 'Same as level 1' puts one back.",
+                "'Send actor back to start' (and a hurting tile) sends it back to its place on the level being played.",
+                "Tiles page: picking another level moves the view to where the player starts on it."
+            ]
+        },
+        {
             ver : "1.3.7",
             items : [
                 "Tiles page: 'When touched' - a tile can be taken (gems, coins: points, sound and the goal counter, without using any of a tile world's 7 actors) or hurt the player (spikes, lava).",
