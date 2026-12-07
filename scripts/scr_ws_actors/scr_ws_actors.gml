@@ -414,7 +414,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     // ---------------- cast list ----------------
     // the title counts places on the disk (copies take one each): a tile world takes 7
     var _ctitle = "Cast  (" + string(_na) + " / " + string(_amax) + ")";
-    if (proj.tiles_on || _dplaces.used > _na) { _ctitle = "Cast  (" + string(_dplaces.used) + " / " + string(_dplaces.lim) + " on the disk)"; }
+    // ("... on the disk)" was cut off at 240 px: 'Cast  (7 / 7 on the di')
+    if (proj.tiles_on || _dplaces.used > _na) { _ctitle = "Cast  (disk " + string(_dplaces.used) + " / " + string(_dplaces.lim) + ")"; }
     ui_panel(_x1, _y1, _x1 + _lw, _y2, _ctitle);
     var _ly = _y1 + 54;
     var _rowh = 58;
@@ -435,6 +436,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             _rhelp += " NOT ON THE DISK: the disk takes " + string(_dplaces.lim) + " actors (each copy counts as one)";
             if (proj.tiles_on) { _rhelp += " - a tile world uses hardware sprites only"; }
             _rhelp += ". Rules that name it are left out of the game. Remove an actor, or use fewer copies.";
+        }
+        else if (i < array_length(_alloc.conflict) && _alloc.conflict[i])
+        {
+            _rhelp += " COLOURS SHARED: the Amiga's 8 hardware sprites come in 4 pairs, and both sprites of a pair show the same 3 colours. ADAM pairs actors whose sprites use the same 3 colours, but there are more different colour sets than pairs, so this one is shown in its partner's colours. Give it the same 3 colours as another actor";
+            if (proj.tiles_on) { _rhelp += " (a tile world has 3 pairs and one single sprite: 4 colour sets for its 7 actors)"; }
+            else { _rhelp += ", or make it a BOB (ADAM Pro), which uses the backdrop's colours"; }
+            _rhelp += ".";
         }
         var _hot = ui_register(_id, _x1 + 10, _ry, _x1 + _lw - 10, _ry + _rowh - 6, _rhelp);
         var _tgt = 0;
