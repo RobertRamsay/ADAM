@@ -573,7 +573,7 @@ def dig_deep():
     # ADAM Pro: a stone HUD panel, bold lettering with shadows: score, gold, the tile carried, lives
     g.dress_ui(p, "Stone", 1, 2, [(1, "SCORE ", 1, 0, 0xffffff, 0x161626, 5), (3, "", 17, 0, 0xffcc22, 0x161626, 0),
                                   (4, "", 29, 0, 0x40e8ff, 0x161626, 0), (2, "LIVES ", 1, 1, 0xff8820, 0x161626, 1),
-                                  (6, "", 17, 1, 0xd8d8e0, 0x161626, 0), (0, "SPACE:TOOLS", 27, 1, 0x9090a0, 0x161626, 0)])
+                                  (6, "", 17, 1, 0xd8d8e0, 0x161626, 0), (0, "SPACE:TOOLS", 27, 1, 0x8ad04a, 0x161626, 0)])
     # animations: walk, jump and fall, and the pickaxe on the With Fire joystick
     T = g.tf_shift
     walk = [("Miner step", miner_rows(1)), ("Miner pass", miner_rows(2)), ("Miner step 2", miner_rows(3)), ("Miner pass 2", miner_rows(2, bob=1))]
