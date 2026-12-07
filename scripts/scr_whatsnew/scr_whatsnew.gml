@@ -9,6 +9,12 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.3.9",
+            items : [
+                "The backdrop, tile map, levels and copper sky are shown in their full colours again in the editor - since 1.3.7 they were drawn at half brightness. (Your games were never affected.)"
+            ]
+        },
+        {
             ver : "1.3.8",
             items : [
                 "Actors can start in a different place on each level: show level 2 or later (Actors page 'Places on level', or the Tiles page 'Map for' in a tile world) and drag them - level 1 and the other levels keep their places. 'Same as level 1' puts one back.",

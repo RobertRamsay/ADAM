@@ -161,18 +161,27 @@ function pal_strip_surface()
             _redraw = true;
         }
     }
-    if (_redraw)
-    {
-        surface_set_target(bd_pal_surf);
-        draw_clear_alpha(c_black, 1);
-        for (var i = 0; i < PAL_MAX; i++)
-        {
-            var _c = bd_pal_cols[i];
-            draw_point_colour(i, 0, make_colour_rgb(rgb_r(_c), rgb_g(_c), rgb_b(_c)));
-        }
-        surface_reset_target();
-    }
+    if (_redraw) { strip_write(bd_pal_surf, bd_pal_cols); }
     return bd_pal_surf;
+}
+
+/// Writes colours _cols ($RRGGBB, one per texel) into the one-line strip surface _surf
+/// exactly, through a buffer as the backdrop is: drawn as points they came out at half
+/// brightness on some setups (each point covered only part of its texel), so the palette
+/// shader showed dark colours as black
+function strip_write(_surf, _cols)
+{
+    var _n = surface_get_width(_surf);
+    var _b = buffer_create(_n * 4, buffer_fixed, 1);
+    for (var i = 0; i < _n; i++)
+    {
+        var _c = 0;
+        if (i < array_length(_cols)) { _c = max(0, _cols[i]); }
+        // surface bytes are R, G, B, A: as a little-endian u32, A << 24 | B << 16 | G << 8 | R
+        buffer_write(_b, buffer_u32, 0xff000000 | (rgb_b(_c) << 16) | (rgb_g(_c) << 8) | rgb_r(_c));
+    }
+    buffer_set_surface(_b, _surf, 0);
+    buffer_delete(_b);
 }
 
 /// The 256 x 1 strip of copper sky colours the shader reads, redrawn only
@@ -188,15 +197,7 @@ function sky_strip_surface()
     if (_key != bd_sky_key)
     {
         bd_sky_key = _key;
-        var _sky = sky_table(proj);
-        surface_set_target(bd_sky_surf);
-        draw_clear_alpha(c_black, 1);
-        for (var i = 0; i < 256; i++)
-        {
-            var _c = _sky[i];
-            draw_point_colour(i, 0, make_colour_rgb(rgb_r(_c), rgb_g(_c), rgb_b(_c)));
-        }
-        surface_reset_target();
+        strip_write(bd_sky_surf, sky_table(proj));
     }
     return bd_sky_surf;
 }
