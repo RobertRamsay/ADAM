@@ -314,7 +314,7 @@ def build(proj, aga):
         blob.extend(struct.pack('>HHHHHHL',S,sh,tline,ncol,nrow,len(tools),ring))
         blob.extend(b'\0'*4)                   # T_ANIM, filled in below
         for td in t['tiles']:
-            fl=(1 if td.get('solid') else 0)|(2 if td.get('dig') else 0)|(4 if td.get('goal') else 0)|(8 if td.get('ladder') else 0)|(16 if td.get('touch',0)==1 else 0)|(64 if td.get('touch',0)==2 else 0)
+            fl=(1 if td.get('solid') else 0)|(2 if td.get('dig') else 0)|(4 if td.get('goal') else 0)|(8 if td.get('ladder') else 0)|(16 if td.get('touch',0)==1 else 0)|(64 if td.get('touch',0)==2 else 0)|(128 if td.get('bounce') else 0)
             snd=td.get('sound',-1); snd=0xff if snd<0 else max(0,min(nsnd-1,snd))
             bec=td.get('becomes',0)
             if bec>=nt: bec=0

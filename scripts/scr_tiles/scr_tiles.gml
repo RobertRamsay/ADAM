@@ -120,6 +120,7 @@ function tile_new(_name, _s)
         points : 0,                         // score for digging it
         goal : false,                       // counts towards the level goal
         ladder : false,                     // a platform player climbs it (up / down, no falling)
+        bounce : false,                     // a platform player landing on it springs up (TP_FLAGS bit 7)
         touch : 0,                          // the player touching it: 0 nothing, 1 taken (as if dug), 2 hurts (TP_FLAGS bit 4 / 6)
         sound : -1,                         // sound when it is dug, -1 = none
         becomes : 0,                        // the tile left behind
@@ -342,6 +343,7 @@ function tile_from_loaded(_raw, _s)
     if (!is_bool(_t.dig)) { _t.dig = (is_numeric(_t.dig) && _t.dig != 0); }
     if (!is_bool(_t.goal)) { _t.goal = (is_numeric(_t.goal) && _t.goal != 0); }
     if (!is_bool(_t.ladder)) { _t.ladder = (is_numeric(_t.ladder) && _t.ladder != 0); }
+    if (!is_bool(_t.bounce)) { _t.bounce = (is_numeric(_t.bounce) && _t.bounce != 0); }
     if (!is_numeric(_t.touch)) { _t.touch = 0; }
     _t.touch = clamp(floor(_t.touch), 0, 2);
     if (!is_numeric(_t.hard)) { _t.hard = 12; }
@@ -1299,6 +1301,8 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
     set_val(_t, "goal", ui_toggle("tile_goal", _fx, _y, "Counts towards the goal", _t.goal, "Counts towards the level goal|Digging it adds one to the level goal counter (Levels page) - gold, gems, treasure."), "tilegoal");
     _y += 32;
     set_val(_t, "ladder", ui_toggle("tile_ladder", _fx, _y, "Ladder (climb it)", _t.ladder, "Ladder|A platform player on it climbs with up and down instead of falling - ladders, vines, ropes. Switch Solid off for it. Give the player a ladder tool (Tools tab) to put ladder parts down, or use the rule DO 'Place a tile'."), "tileladder");
+    _y += 32;
+    set_val(_t, "bounce", ui_toggle("tile_bounce", _fx, _y, "Bouncy (a spring)", _t.bounce, "Bouncy|A platform player that lands on it, or walks onto it, springs up - higher than its own jump (half as fast again) - and the tile's sound plays - springs, trampolines, mushrooms. Keep Solid on so it can be stood on. Tile worlds only."), "tilebounce");
     _y += 36;
     var _half = floor((_fw - 12) / 2);
     ui_heading(_fx, _y, "Dig time (50ths)");
@@ -1308,7 +1312,7 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
     _y += 62;
     ui_heading(_fx, _y, "Sound (dug, taken or hurt)");
     var _sn = sfx_pick_list(true);
-    var _tsi = ui_dropdown("tile_snd", _fx, _y + 18, _fw, 30, _sn.names, sfx_pick_index(_sn, _t.sound), "Sound|Plays when the tile is dug out, taken or hurts (listed by folder). Make sounds on the Sound page.");
+    var _tsi = ui_dropdown("tile_snd", _fx, _y + 18, _fw, 30, _sn.names, sfx_pick_index(_sn, _t.sound), "Sound|Plays when the tile is dug out, taken, hurts or bounces the player (listed by folder). Make sounds on the Sound page.");
     set_val(_t, "sound", _sn.ids[_tsi], "tilesnd");
     _y += 58;
     // touch tiles (1.3.7): taken at a touch (gems, coins) or hurting (spikes, lava), no actor needed

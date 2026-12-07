@@ -289,7 +289,8 @@ TL_SIZE     equ 12
 TP_FLAGS    equ 0          ; byte: bit 0 solid, bit 1 can be dug, bit 2 counts towards the level goal,
                            ; bit 3 ladder (a platform player climbs it), bit 4 taken when the player
                            ; touches it (as if dug: points, sound, goal, leaves TP_BECOMES), bit 6 hurts
-                           ; (touch_tiles);
+                           ; (touch_tiles); bit 7 bouncy (a platform player landing on it springs
+                           ; up, tile_bounce);
                            ; bit 5 (set by the engine) = its picture changed, redraw it in view
 TP_SOUND    equ 1          ; byte: sound 0..63, $ff = none
 TP_HARD     equ 2          ; frames of digging it takes
@@ -4997,7 +4998,9 @@ tile_phys:  bsr     tile_hres
             dbf     d3,.dl
             move.w  #0,v_gnd(a5,d5.w)
             rts
-.land       move.w  #0,v_vy(a5,d5.w)
+.land       bsr     tile_bounce             ; a springy tile under a platform player: up again
+            bne.s   .r
+            move.w  #0,v_vy(a5,d5.w)
             move.w  #0,v_ysub(a5,d5.w)
             move.w  #1,v_gnd(a5,d5.w)
             rts
@@ -5020,6 +5023,8 @@ tile_phys:  bsr     tile_hres
             addq.w  #1,d1
             bsr     box_solid
             beq.s   .air
+            bsr     tile_bounce             ; (walked onto one: it springs up too)
+            bne.s   .r
             move.w  #1,v_gnd(a5,d5.w)
             tst.w   v_vy(a5,d5.w)
             ble.s   .r
@@ -5496,6 +5501,62 @@ on_ladder:  movem.l d0-d3/a0,-(sp)
             move.l  v_tiles(a5),a0
             btst    #3,T_PROPS+TP_FLAGS(a0,d3.w)
 .no         rts
+
+; a platform player (d5 / a2) landed or stands: a tile under its feet (left, right or middle
+; of its box) with TP_FLAGS bit 7 (Tiles page 'Bouncy') springs it up at 1.5 x its jump
+; speed (A_JUMP) and plays the tile's sound. Z clear when it bounced. Keeps the registers.
+tile_bounce:
+            movem.l d0-d3/a0,-(sp)
+            cmp.w   #6,A_ROLE(a2)
+            bne.s   .no
+            move.w  v_ay(a5,d5.w),d1
+            add.w   A_BY1(a2),d1
+            addq.w  #1,d1                   ; the row under its feet
+            move.w  d1,-(sp)
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX0(a2),d0
+            bsr.s   .bt                     ; left
+            bne.s   .yes
+            move.w  (sp),d1
+            move.w  v_ax(a5,d5.w),d0
+            add.w   A_BX1(a2),d0
+            bsr.s   .bt                     ; right
+            bne.s   .yes
+            move.w  (sp),d1
+            move.w  A_BX0(a2),d0
+            add.w   A_BX1(a2),d0
+            asr.w   #1,d0
+            add.w   v_ax(a5,d5.w),d0
+            bsr.s   .bt                     ; middle
+            bne.s   .yes
+            addq.l  #2,sp
+.no         movem.l (sp)+,d0-d3/a0
+            move.w  #0,-(sp)                ; Z set: no bounce
+            tst.w   (sp)+
+            rts
+.yes        addq.l  #2,sp
+            move.b  T_PROPS+TP_SOUND(a0,d3.w),d0
+            cmp.b   #$ff,d0
+            beq.s   .ns
+            bsr     play_sfx
+.ns         move.w  A_JUMP(a2),d0
+            move.w  d0,d1
+            lsr.w   #1,d1
+            add.w   d1,d0
+            neg.w   d0
+            move.w  d0,v_vy(a5,d5.w)
+            move.w  #0,v_ysub(a5,d5.w)
+            move.w  #0,v_gnd(a5,d5.w)
+            movem.l (sp)+,d0-d3/a0
+            move.w  #1,-(sp)                ; Z clear: it bounced
+            tst.w   (sp)+
+            rts
+.bt         bsr     px_cell                 ; d3 = the tile (Z set: off the map)
+            beq.s   .btn
+            lsl.w   #3,d3
+            move.l  v_tiles(a5),a0
+            btst    #7,T_PROPS+TP_FLAGS(a0,d3.w)
+.btn        rts
 
 ; 8 directions from (3 x vertical + horizontal): up-left, up, up-right,
 ; left, (still), right, down-left, down, down-right
