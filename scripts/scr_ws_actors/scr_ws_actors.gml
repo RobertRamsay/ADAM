@@ -566,6 +566,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         _ox = act_camx;
         _oy = act_camy;
         tile_map_draw(_fx, _fy, _ox, _oy, BD_W, BD_H, _scale);
+        // the tiles only set the scene here: dimmed half way to the background colour
+        // (colour 0) so the actors stand out; the Tiles page and the game show them in full
+        var _bg = pal_col(0);
+        draw_set_alpha(0.5);
+        draw_rectangle_colour(_fx, _fy, _fx + _fw - 1, _fy + _fh - 1, _bg, _bg, _bg, _bg, false);
+        draw_set_alpha(1);
     }
     else
     {
