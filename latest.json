@@ -1,6 +1,6 @@
 {
-    "version" : "1.3.9",
+    "version" : "1.4.0",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "The editor shows backdrops, tile maps and the copper sky in full colour again (since 1.3.7 they were drawn at half brightness). Also in 1.3.8: actors can start in a different place on each level."
+    "notes" : "Actors can skip levels (Actors page 'On levels': only on levels 3, 4 and 6, say), and bouncy tiles a platform player springs off (Tiles page 'Bouncy')."
 }
