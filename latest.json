@@ -1,6 +1,6 @@
 {
-    "version" : "1.3.6",
+    "version" : "1.3.7",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "A fix for 1.3.5: games built with it stopped after loading. Please build your game again."
+    "notes" : "Touch tiles (gems and spikes as tiles), an exit door that opens when the level's goal is reached, a goal for each level, smoother games (no pause when collecting) and a faster editor. Now on Linux too."
 }

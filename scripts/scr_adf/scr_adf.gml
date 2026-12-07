@@ -540,14 +540,24 @@ function disk_expand(_p, _warn = undefined)
         var _ai = _out[d][0];
         var _ac = struct_overlay({}, _acts[_ai]);
         var _ck = d - _first[_ai];
+        var _pk = 0;                    // which of its places it starts at (0 the actor, k its copy k)
         if (actor_place_count(_acts[_ai]) > 1 && _ck > 0 && !_spawned[_ai])
         {
             // copies placed on the map: each starts where it was put, shown as the actor is
-            var _cxy = actor_copy_xy(_acts[_ai], _ck);
+            _pk = _ck;
+            var _cxy = actor_base_xy(_acts[_ai], _ck);
             _ac.x = _cxy[0];
             _ac.y = _cxy[1];
         }
         else if (_ck > 0 || _spawned[_ai]) { _ac.visible = false; }     // copies wait for a spawner / Shoot / Spawn
+        // disk_lvl[i] = [x, y] it starts at on level i + 1 (its own places there, else level 1's;
+        // levels off: level 1's everywhere) - the LG_POS table (version 24)
+        _ac.disk_lvl = [];
+        for (var lv = 0; lv < LEVEL_MAX; lv++)
+        {
+            if (lv > 0 && _p.levels_on && actor_lvl_own(_acts[_ai], lv)) { array_push(_ac.disk_lvl, actor_lvl_xy(_acts[_ai], _pk, lv)); }
+            else { array_push(_ac.disk_lvl, [_ac.x, _ac.y]); }
+        }
         _ac.disk_type = _out[d][1];
         _ac.disk_fire = -1;
         var _f = _acts[_ai].fire;
@@ -910,6 +920,8 @@ function adam_data_block_raw(_p, _measure = false)
     var _alloc = actors_alloc_channels();
     var _off_act = buffer_tell(_b);
     var _player = -1;
+    var _lvpos = [];                    // each disk actor's x, y on levels 1..10 (LG_POS, version 24)
+    var _lvown = false;                 // some actor starts somewhere else on some level
     for (var a2 = 0; a2 < _na; a2++)
     {
         var _ac = _acts[a2];
@@ -973,8 +985,26 @@ function adam_data_block_raw(_p, _measure = false)
         {
             array_push(_warn, "Actor '" + _ac.name + "' starts outside the fixed screen. The disk places it at the screen edge.");
         }
-        be16(_b, clamp(_ac.x, 0, _ww - _aw));
-        be16(_b, clamp(_ac.y, 0, _wh - _ahy));
+        var _a_x = clamp(_ac.x, 0, _ww - _aw);
+        var _a_y = clamp(_ac.y, 0, _wh - _ahy);
+        be16(_b, _a_x);
+        be16(_b, _a_y);
+        // its place on each level, kept in the world the same way (LG_POS table, written below
+        // only when some actor starts somewhere else on some level)
+        var _lpwarn = false;
+        for (var lp = 0; lp < LEVEL_MAX; lp++)
+        {
+            if (_p.tiles_on && _p.tile_fixed && lp > 0 && lp < array_length(_p.levels) && !_lpwarn && (_ac.disk_lvl[lp][0] > _ww - _aw || _ac.disk_lvl[lp][1] > _wh - _ahy))
+            {
+                _lpwarn = true;
+                array_push(_warn, "Actor '" + _ac.name + "' starts outside the fixed screen on level " + string(lp + 1) + ". The disk places it at the screen edge.");
+            }
+            var _lpx = clamp(_ac.disk_lvl[lp][0], 0, _ww - _aw);
+            var _lpy = clamp(_ac.disk_lvl[lp][1], 0, _wh - _ahy);
+            array_push(_lvpos, _lpx);
+            array_push(_lvpos, _lpy);
+            if (_lpx != _a_x || _lpy != _a_y) { _lvown = true; }
+        }
         be16(_b, clamp(_ac.role, 0, 12));
         be16(_b, clamp(_ac.speed, 1, 8));
         be16(_b, _vis);
@@ -1713,6 +1743,16 @@ function adam_data_block_raw(_p, _measure = false)
         }
         be16(_b, _gv);
     }
+    // version 24: LG_POS = offset of the level places table, 0 = none (every actor starts where
+    // A_X / A_Y say on every level). The table (engine.s LP_SIZE): per disk actor, 10 x (x, y) -
+    // where it starts on levels 1..10 (actor lvl_at; engine level_place copies them into A_X / A_Y)
+    var _lg_pos = buffer_tell(_b);
+    be32(_b, 0);
+    if (_lvown)
+    {
+        poke32(_b, _lg_pos, buffer_tell(_b));
+        for (var lw = 0; lw < array_length(_lvpos); lw++) { be16(_b, _lvpos[lw]); }
+    }
     buf_align(_b, 8);
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
     // (version 17) the map buffer are
@@ -1790,6 +1830,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 24: LG_POS (an actor's own place on each level)
     // 23: LG_GOAL (a goal of its own for each level; WHEN 24 / the goal counter use it)
     // 22: A_LAST / A_OFF (an actor's last level; actor records 74 bytes), DO 44 next level
     // 21: LG_KEYS (keyboard keys for the stick and fire; the logic block is always written)
@@ -1798,7 +1839,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 23);
+    poke16(_b, 4, 24);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2396,6 +2437,7 @@ function dev_cli_build()
 
 /// Dev tool (ADAM_DEV_TOOLS): a PNG of every page, then quit.
 ///     Runner.exe -game data.win -adam_shots in.adam outdir [-adam_shots_w 1920 -adam_shots_h 1080] [-adam_shots_tut]
+///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
 /// -adam_shots_tut shoots shot_tut_pages instead: pages with one tutorial step showing.
 /// The window is set to that size at 100% scale, the mouse is ignored and nothing is
 /// saved (no autosave, settings or window place), so the session is unchanged.
@@ -2449,6 +2491,16 @@ function dev_cli_shots()
         for (var ta = array_length(proj.tiles) - 1; ta >= 1; ta--)
         {
             if (array_length(proj.tiles[ta].anim) >= 2) { tile_sel = ta; }
+        }
+        // -adam_lvtest: check actors' own places on each level first (lvtest.txt in outdir);
+        // -adam_shots_lvl N: the pages show level N's places (and map)
+        for (var q = 0; q < _n; q++)
+        {
+            if (parameter_string(q) == "-adam_lvtest") { lvl_places_selftest(shot_dir + "/lvtest.txt"); }
+        }
+        for (var q2 = 0; q2 < _n - 1; q2++)
+        {
+            if (parameter_string(q2) == "-adam_shots_lvl") { place_level_set(clamp(real(parameter_string(q2 + 1)) - 1, 0, LEVEL_MAX - 1)); }
         }
         return true;
     }

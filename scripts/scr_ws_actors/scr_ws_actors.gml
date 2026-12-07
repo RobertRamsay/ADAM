@@ -87,10 +87,73 @@ function actor_place_count(_ac)
     return 1;
 }
 
-/// Where place _k of actor _ac starts: 0 = the actor itself, k = its copy k (copy_at[k - 1];
-/// one not placed yet is 24 px right of the actor, kept in the world). Same in gen_examples
-/// disk_project. -> [x, y]
+/// The level whose actor places the stages show and drags change: 0 = level 1 (the actor's
+/// x / y and copy_at), k = level k + 1 (its lvl_at[k], when it has places of its own there).
+/// A tile world: the level whose map the Tiles page shows (tmap_lvl, 'Map for'); else the
+/// level picked on the Levels page (lvl_sel). Actors page 'Places on level' sets both.
+function place_level()
+{
+    if (!proj.levels_on) { return 0; }
+    var _n = min(LEVEL_MAX, max(1, array_length(proj.levels)));
+    if (level_maps_on()) { return clamp(tmap_lvl, 0, _n - 1); }
+    return clamp(lvl_sel, 0, _n - 1);
+}
+
+/// Shows level _lv + 1's actor places (its hills, in a tile world its map) on the stages
+function place_level_set(_lv)
+{
+    lvl_sel = _lv;
+    ground_cache_time = -10000;     // the Actors stage draws this level's hills
+    if (level_maps_on() && tmap_lvl != _lv)
+    {
+        tmap_lvl = _lv;
+        tile_map_dirty = true;
+    }
+}
+
+/// True when actor _ac is on the level the stages show (levels off: always)
+function actor_on_place_level(_ac)
+{
+    if (!proj.levels_on) { return true; }
+    return actor_on_level(_ac, place_level() + 1);
+}
+
+/// True when actor _ac has places of its own on level _lv + 1 (not level 1's)
+function actor_lvl_own(_ac, _lv)
+{
+    if (_lv <= 0 || _lv >= LEVEL_MAX) { return false; }
+    return array_length(_ac.lvl_at[_lv]) > 0;
+}
+
+/// Where place _k of actor _ac starts on level _lv + 1: its own place there (lvl_at), else
+/// where it starts on level 1 (actor_base_xy). Same in gen_examples disk_project. -> [x, y]
+function actor_lvl_xy(_ac, _k, _lv)
+{
+    if (actor_lvl_own(_ac, _lv))
+    {
+        var _l = _ac.lvl_at[_lv];
+        var _kk = max(0, _k);
+        if (_kk < array_length(_l)) { return [_l[_kk].x, _l[_kk].y]; }
+    }
+    return actor_base_xy(_ac, _k);
+}
+
+/// Where place _k of actor _ac starts on the level the stages show (place_level). -> [x, y]
 function actor_copy_xy(_ac, _k)
+{
+    return actor_lvl_xy(_ac, _k, place_level());
+}
+
+/// Actor _ac starts on level _lv + 1 where it starts on level 1 again (its own places there go)
+function actor_lvl_reset(_ac, _lv)
+{
+    if (_lv > 0 && _lv < LEVEL_MAX) { _ac.lvl_at[_lv] = []; }
+}
+
+/// Where place _k of actor _ac starts on level 1 (and every level without places of its own):
+/// 0 = the actor itself, k = its copy k (copy_at[k - 1]; one not placed yet is 24 px right of
+/// the actor, kept in the world). Same in gen_examples disk_project. -> [x, y]
+function actor_base_xy(_ac, _k)
 {
     if (_k <= 0) { return [_ac.x, _ac.y]; }
     if (_k - 1 < array_length(_ac.copy_at))
@@ -102,8 +165,8 @@ function actor_copy_xy(_ac, _k)
     return [clamp(_ac.x + 24 * _k, 0, max(0, world_w() - _d[0])), _ac.y];
 }
 
-/// The world moved under actor _ac's placed copies: each goes _ddx across, kept in
-/// 0.._xmax / 0.._ymax (the actor itself is moved by the caller)
+/// The world moved under actor _ac's placed copies and its own places on later levels: each
+/// goes _ddx across, kept in 0.._xmax / 0.._ymax (the actor itself is moved by the caller)
 function actor_copies_shift(_ac, _ddx, _xmax, _ymax)
 {
     for (var k = 0; k < array_length(_ac.copy_at); k++)
@@ -111,10 +174,47 @@ function actor_copies_shift(_ac, _ddx, _xmax, _ymax)
         _ac.copy_at[k].x = clamp(_ac.copy_at[k].x + _ddx, 0, max(0, _xmax));
         _ac.copy_at[k].y = clamp(_ac.copy_at[k].y, 0, max(0, _ymax));
     }
+    for (var lv = 1; lv < LEVEL_MAX; lv++)
+    {
+        var _l = _ac.lvl_at[lv];
+        for (var j = 0; j < array_length(_l); j++)
+        {
+            _l[j].x = clamp(_l[j].x + _ddx, 0, max(0, _xmax));
+            _l[j].y = clamp(_l[j].y, 0, max(0, _ymax));
+        }
+    }
 }
 
-/// Moves place _k of actor _ac (0 the actor, k its copy k) to (_px, _py)
+/// Moves place _k of actor _ac (0 the actor, k its copy k) to (_px, _py) on the level the
+/// stages show (place_level). On a level after the first the actor first gets places of its
+/// own there (a copy of level 1's), so level 1 and the other levels keep theirs.
 function actor_copy_set(_ac, _k, _px, _py)
+{
+    var _lv = place_level();
+    if (_lv <= 0)
+    {
+        actor_copy_set_base(_ac, _k, _px, _py);
+        return;
+    }
+    if (array_length(_ac.lvl_at[_lv]) == 0)
+    {
+        var _sxy = actor_base_xy(_ac, _k);
+        if (_sxy[0] == _px && _sxy[1] == _py) { return; }      // not moved yet: still level 1's place
+        toast(_ac.name + " starts here on level " + string(_lv + 1) + " only - level 1 keeps its place", 0);
+    }
+    var _n = max(actor_place_count(_ac), _k + 1);
+    while (array_length(_ac.lvl_at[_lv]) < _n)
+    {
+        var _bxy = actor_base_xy(_ac, array_length(_ac.lvl_at[_lv]));
+        array_push(_ac.lvl_at[_lv], { x : _bxy[0], y : _bxy[1] });
+    }
+    var _e = _ac.lvl_at[_lv][max(0, _k)];
+    _e.x = _px;
+    _e.y = _py;
+}
+
+/// Moves place _k of actor _ac to (_px, _py) on level 1 (and every level without places of its own)
+function actor_copy_set_base(_ac, _k, _px, _py)
 {
     if (_k <= 0)
     {
@@ -124,7 +224,7 @@ function actor_copy_set(_ac, _k, _px, _py)
     }
     while (array_length(_ac.copy_at) < _k)
     {
-        var _xy = actor_copy_xy(_ac, array_length(_ac.copy_at) + 1);
+        var _xy = actor_base_xy(_ac, array_length(_ac.copy_at) + 1);
         array_push(_ac.copy_at, { x : _xy[0], y : _xy[1] });
     }
     _ac.copy_at[_k - 1].x = _px;
@@ -409,7 +509,9 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             undo_mark("actdup" + string(current_time));
             var _cp = struct_overlay(actor_new(""), json_parse(json_stringify(proj.actors[sel_actor])));
             _cp.name = _cp.name + " 2";
-            _cp.x = min(world_w() - actor_dims(_cp)[0], _cp.x + 30);
+            var _cpxm = world_w() - actor_dims(_cp)[0];
+            _cp.x = min(_cpxm, _cp.x + 30);
+            actor_copies_shift(_cp, 30, _cpxm, world_h() - actor_dims(_cp)[1]);
             array_push(proj.actors, _cp);
             sel_actor = _na;
             actor_disk_toast();
@@ -449,8 +551,9 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         // (else the stage would slide away under the mouse)
         if (!act_drag && _na > 0)
         {
-            act_camx = clamp(proj.actors[sel_actor].x + 8 - BD_W div 2, 0, world_w() - BD_W);
-            act_camy = clamp(proj.actors[sel_actor].y + 12 - 136, 0, world_h() - BD_H);
+            var _cxy = actor_copy_xy(proj.actors[sel_actor], 0);
+            act_camx = clamp(_cxy[0] + 8 - BD_W div 2, 0, world_w() - BD_W);
+            act_camy = clamp(_cxy[1] + 12 - 136, 0, world_h() - BD_H);
         }
         _ox = act_camx;
         _oy = act_camy;
@@ -502,6 +605,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         for (var h = 0; h < _na && _hover < 0; h++)
         {
+            if (!actor_on_place_level(proj.actors[h])) { continue; }
             var _hd = actor_dims(proj.actors[h]);
             for (var hk = 0; hk < actor_place_count(proj.actors[h]); hk++)
             {
@@ -544,8 +648,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     for (var d = _na - 1; d >= 0; d--)
     {
         var _ac2 = proj.actors[d];
-        var _dx = _fx + (_ac2.x - _ox) * _scale;
-        var _dy = _fy + (_ac2.y - _oy) * _scale;
+        if (!actor_on_place_level(_ac2)) { continue; }
+        var _a2xy = actor_copy_xy(_ac2, 0);
+        var _dx = _fx + (_a2xy[0] - _ox) * _scale;
+        var _dy = _fy + (_a2xy[1] - _oy) * _scale;
         var _dd2 = actor_dims(_ac2);
         var _alpha = 1;
         if (!_ac2.visible) { _alpha = 0.4; }
@@ -566,12 +672,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             // a column: its last drawn row goes on down to the bottom of the screen
             var _cb = sprite_bottom(_frame_spr) + 1;
             var _cfl = col_floor();
-            if (_ac2.y + _cb > _cfl)
+            if (_a2xy[1] + _cb > _cfl)
             {
                 // a tall picture: cut off at the floor (redrawn over by the backdrop strip below it)
-                _cb = max(0, _cfl - _ac2.y);
+                _cb = max(0, _cfl - _a2xy[1]);
             }
-            var _crows = _cfl - (_ac2.y + _cb);
+            var _crows = _cfl - (_a2xy[1] + _cb);
             if (_crows > 0) { draw_sprite_column_cols(_frame_spr, max(0, sprite_bottom(_frame_spr)), _dx, _dy + _cb * _scale, _scale, _crows, actor_cols_from(_alloc, d), _alpha); }
         }
     }
@@ -580,9 +686,11 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         var _pa = proj.actors[pq];
         if (!(_pa.stand_on || _pa.solid) || _pa.role == 0 || _pa.role == 6 || _pa.role == 9) { continue; }
+        if (!actor_on_place_level(_pa)) { continue; }
         var _pd = actor_dims(_pa);
-        var _ptx = _fx + (_pa.x - _ox) * _scale;
-        var _pty = _fy + (_pa.y + sprite_top(_pa.sprite) - _oy) * _scale;
+        var _paxy = actor_copy_xy(_pa, 0);
+        var _ptx = _fx + (_paxy[0] - _ox) * _scale;
+        var _pty = _fy + (_paxy[1] + sprite_top(_pa.sprite) - _oy) * _scale;
         draw_set_alpha(0.85);
         draw_line_width_colour(_ptx, _pty - 1, _ptx + _pd[0] * _scale, _pty - 1, 2, global.TH.accent2, global.TH.accent2);
         draw_set_alpha(1);
@@ -591,7 +699,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     if (_na > 0)
     {
         var _sa = proj.actors[sel_actor];
-        if (_sa.role >= 1 && _sa.role <= 3)
+        var _saxy = actor_copy_xy(_sa, 0);
+        if (_sa.role >= 1 && _sa.role <= 3 && actor_on_place_level(_sa))
         {
             var _sd = actor_dims(_sa);
             var _sdiag = (_sa.diagonal && (_sa.role == 2 || _sa.role == 3));
@@ -615,10 +724,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 if (_across && _sa.role == 3) { continue; }
                 if (!_across && _sa.role == 2) { continue; }
                 var _rg = act_patrol_range(_sa, _across);
-                var _x0 = _sa.x;
-                var _y0 = _sa.y;
-                var _x1r = _sa.x;
-                var _y1r = _sa.y;
+                var _x0 = _saxy[0];
+                var _y0 = _saxy[1];
+                var _x1r = _saxy[0];
+                var _y1r = _saxy[1];
                 if (_across) { _x0 = _rg[0]; _x1r = _rg[1]; }
                 else { _y0 = _rg[0]; _y1r = _rg[1]; }
                 var _ga = _fx + (_x0 - _ox) * _scale;
@@ -636,8 +745,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     for (var d2 = 0; d2 < _na; d2++)
     {
         var _ac3 = proj.actors[d2];
-        var _ex = _fx + (_ac3.x - _ox) * _scale;
-        var _ey = _fy + (_ac3.y - _oy) * _scale;
+        if (!actor_on_place_level(_ac3)) { continue; }
+        var _a3xy = actor_copy_xy(_ac3, 0);
+        var _ex = _fx + (_a3xy[0] - _ox) * _scale;
+        var _ey = _fy + (_a3xy[1] - _oy) * _scale;
         var _ed = actor_dims(_ac3);
         if (_ex < _fx - _ed[0] * _scale || _ey < _fy - _ed[1] * _scale || _ex > _fx + _fw || _ey > _fy + _fh) { continue; }
         if (d2 == sel_actor)
@@ -690,7 +801,42 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         ui_rrect(_gx + 14, _gy + 14, _gx + 14 + _tw, _gy + 38, 10, global.TH.btn_top, global.TH.btn_bot, 0.95);
         ui_text(_gx + 24, _gy + 26, _txt, global.TH.warn, fa_left, fa_middle, global.f_small, 1);
     }
-    ui_text((_cx1 + _cx2) / 2, _fy + _fh + 22, "Drag actors to place them. Behaviour, speed and picture are on the right.", global.TH.text_faint, fa_center, fa_middle, global.f_small, 1);
+    var _nlv = 0;
+    if (proj.levels_on) { _nlv = min(LEVEL_MAX, array_length(proj.levels)); }
+    if (_nlv >= 2)
+    {
+        // which level's places the stage shows: each actor can start somewhere else on each level
+        var _plv = place_level();
+        var _rowy = _fy + _fh + 10;
+        var _rbw = 150;
+        var _rw0 = 120 + 8 + 110 + 12 + _rbw;
+        var _rx = floor((_cx1 + _cx2 - _rw0) / 2);
+        ui_text(_rx, _rowy + 15, "Places on level", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+        var _nplv = ui_stepper("act_plvl", _rx + 128, _rowy, 110, _plv + 1, 1, _nlv, "Places on level|The stage shows where actors start on this level, and only the actors on it. Drag one here on level 2 or later and it starts there on this level only - level 1 and the other levels keep their places. An actor you have not moved on a level starts where it does on level 1. (In a tile world this also picks the map shown: Tiles page 'Map for'.)") - 1;
+        if (_nplv != _plv) { place_level_set(_nplv); }
+        if (_na > 0)
+        {
+            var _sel = proj.actors[sel_actor];
+            var _bx = _rx + 128 + 110 + 12;
+            if (actor_lvl_own(_sel, _plv))
+            {
+                if (ui_button("act_plvl1", _bx, _rowy, _rbw, 30, "Same as level 1", "Same as level 1|" + _sel.name + " starts on level " + string(_plv + 1) + " where it starts on level 1 again (its own place here goes). You can Undo this.", BTN_GHOST))
+                {
+                    undo_mark("actplvl1" + string(current_time));
+                    actor_lvl_reset(_sel, _plv);
+                    proj_dirty = true;
+                }
+            }
+            else if (_plv > 0)
+            {
+                ui_text(_bx, _rowy + 15, "(" + _sel.name + ": as level 1)", global.TH.text_faint, fa_left, fa_middle, global.f_small, 1);
+            }
+        }
+    }
+    else
+    {
+        ui_text((_cx1 + _cx2) / 2, _fy + _fh + 22, "Drag actors to place them. Behaviour, speed and picture are on the right.", global.TH.text_faint, fa_center, fa_middle, global.f_small, 1);
+    }
 
     // ---------------- properties ----------------
     var _px = _x2 - _rw;
@@ -851,10 +997,20 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     _y += 6;
     // start position in world pixels (written into the actor record); the top limit keeps the whole picture in the world
     var _sd = actor_dims(_s);
-    ui_heading(_fx2, _y, "Start X");
-    set_val(_s, "x", ui_stepper("act_x", _fx2, _y + 18, _half, _s.x, 0, world_w() - _sd[0], "Start X|Horizontal start position in pixels (0 = left edge, " + string(world_w() - _sd[0]) + " = right edge). Hold Shift for steps of 10."), "actx");
+    // (on the level the stage shows: level 2 or later gives it a place of its own there)
+    var _sxy = actor_copy_xy(_s, 0);
+    var _slv = "";
+    if (place_level() > 0) { _slv = " (level " + string(place_level() + 1) + ")"; }
+    ui_heading(_fx2, _y, "Start X" + _slv);
+    var _nsx = ui_stepper("act_x", _fx2, _y + 18, _half, _sxy[0], 0, world_w() - _sd[0], "Start X|Horizontal start position in pixels (0 = left edge, " + string(world_w() - _sd[0]) + " = right edge) on the level the stage shows ('Places on level' under it). Hold Shift for steps of 10.");
     ui_heading(_fx2 + _half + 12, _y, "Start Y");
-    set_val(_s, "y", ui_stepper("act_y", _fx2 + _half + 12, _y + 18, _half, _s.y, 0, world_h() - _sd[1], "Start Y|Vertical start position (0 = top, " + string(world_h() - _sd[1]) + " = bottom). Hold Shift for steps of 10."), "acty");
+    var _nsy = ui_stepper("act_y", _fx2 + _half + 12, _y + 18, _half, _sxy[1], 0, world_h() - _sd[1], "Start Y|Vertical start position (0 = top, " + string(world_h() - _sd[1]) + " = bottom) on the level the stage shows. Hold Shift for steps of 10.");
+    if (_nsx != _sxy[0] || _nsy != _sxy[1])
+    {
+        undo_mark("actxy");
+        actor_copy_set(_s, 0, _nsx, _nsy);
+        proj_dirty = true;
+    }
     _y += 66;
 
     // levels
@@ -991,12 +1147,13 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
 function act_patrol_range(_a, _across)
 {
     var _d = actor_dims(_a);
-    var _start = _a.x;
+    var _axy = actor_copy_xy(_a, 0);    // where it starts on the level the stage shows
+    var _start = _axy[0];
     var _back = _a.start_left;
     var _max = world_w() - _d[0];
     if (!_across)
     {
-        _start = _a.y;
+        _start = _axy[1];
         _back = _a.start_up;
         _max = world_h() - _d[1];
     }
@@ -1031,10 +1188,11 @@ function act_diag_ends(_a)
     var _k = -1;
     if (_a.start_left == _a.start_up) { _k = 1; }
     var _out = [];
+    var _axy = actor_copy_xy(_a, 0);
     for (var e = 0; e < 2; e++)
     {
         var _ex = _rg[e];
-        var _ey = _a.y + _k * (_ex - _a.x);
+        var _ey = _axy[1] + _k * (_ex - _axy[0]);
         if (_ey < 0)
         {
             _ex += _k * (0 - _ey);
@@ -1099,4 +1257,149 @@ function actor_hitbox(_ac)
     var _tsd = min(clamp(_ac.box_side, 0, BOX_TRIM_MAX), max(0, (_bx1 - _bx0 - 1) div 2));
     var _ttp = min(clamp(_ac.box_top, 0, BOX_TRIM_MAX), max(0, _by1 - _by0 - 1));
     return [_bx0 + _tsd, _by0 + _ttp, _bx1 - _tsd, _by1];
+}
+
+/// Dev (-adam_shots in.adam outdir -adam_lvtest): checks actors' own places on each level on
+/// proj and writes PASS / FAIL lines to _file. proj needs levels on, at least 3 levels, and
+/// actor 0 with places of its own on levels 2 and 3 (tools/reference/out/level_places). Runs
+/// the functions the stages, Start X / Y and 'Same as level 1' use; proj is put back after.
+function lvl_places_selftest(_file)
+{
+    var _keep = json_stringify(proj);
+    var _out = [];
+    var _a = proj.actors[0];
+    if (!actor_lvl_own(_a, 1) || !actor_lvl_own(_a, 2))
+    {
+        array_push(_out, "FAIL actor 0 needs places of its own on levels 2 and 3");
+        lvt_write(_file, _out);
+        return;
+    }
+    var _b0 = [_a.x, _a.y];
+    var _l2 = [_a.lvl_at[1][0].x, _a.lvl_at[1][0].y];
+    var _l3 = [_a.lvl_at[2][0].x, _a.lvl_at[2][0].y];
+    // which level the stages show
+    place_level_set(0);
+    var _xy = actor_copy_xy(_a, 0);
+    lvt_check(_out, "level 1 shown: place_level() 0", place_level() == 0);
+    lvt_check(_out, "level 1: actor 0 at its x / y", _xy[0] == _b0[0] && _xy[1] == _b0[1]);
+    place_level_set(1);
+    _xy = actor_copy_xy(_a, 0);
+    lvt_check(_out, "level 2 shown: place_level() 1", place_level() == 1);
+    if (level_maps_on()) { lvt_check(_out, "tile world: Tiles map follows (tmap_lvl 1)", tmap_lvl == 1); }
+    else { lvt_check(_out, "Levels page follows (lvl_sel 1)", lvl_sel == 1); }
+    lvt_check(_out, "level 2: actor 0 at its level 2 place", _xy[0] == _l2[0] && _xy[1] == _l2[1]);
+    place_level_set(2);
+    _xy = actor_copy_xy(_a, 0);
+    lvt_check(_out, "level 3: actor 0 at its level 3 place", _xy[0] == _l3[0] && _xy[1] == _l3[1]);
+    // a drag (or Start X / Y) on level 2 moves only level 2's place
+    place_level_set(1);
+    actor_copy_set(_a, 0, _l2[0] + 16, _l2[1]);
+    lvt_check(_out, "drag on level 2 moves level 2's place", _a.lvl_at[1][0].x == _l2[0] + 16);
+    lvt_check(_out, "drag on level 2 keeps level 1's place", _a.x == _b0[0] && _a.y == _b0[1]);
+    lvt_check(_out, "drag on level 2 keeps level 3's place", _a.lvl_at[2][0].x == _l3[0] && _a.lvl_at[2][0].y == _l3[1]);
+    // an actor with no place of its own on level 2
+    var _c = proj.actors[array_length(proj.actors) - 1];
+    actor_lvl_reset(_c, 1);
+    var _cb = actor_base_xy(_c, 0);
+    actor_copy_set(_c, 0, _cb[0], _cb[1]);
+    lvt_check(_out, "click without moving: no place of its own", !actor_lvl_own(_c, 1));
+    actor_copy_set(_c, 0, _cb[0] + 32, _cb[1]);
+    _xy = actor_copy_xy(_c, 0);
+    lvt_check(_out, "first move on level 2: a place of its own", actor_lvl_own(_c, 1) && _xy[0] == _cb[0] + 32);
+    lvt_check(_out, "first move on level 2: level 1 kept", _c.x == _cb[0] && _c.y == _cb[1]);
+    actor_lvl_reset(_c, 1);
+    _xy = actor_copy_xy(_c, 0);
+    lvt_check(_out, "Same as level 1: back to level 1's place", !actor_lvl_own(_c, 1) && _xy[0] == _cb[0] && _xy[1] == _cb[1]);
+    // a drag on level 1 moves level 1's place only
+    place_level_set(0);
+    actor_copy_set(_a, 0, _b0[0] + 8, _b0[1]);
+    lvt_check(_out, "drag on level 1 moves level 1's place", _a.x == _b0[0] + 8);
+    lvt_check(_out, "drag on level 1 keeps level 2's place", _a.lvl_at[1][0].x == _l2[0] + 16);
+    // the stage shows only the level's actors
+    var _f = _c.from_level;
+    _c.from_level = 2;
+    place_level_set(0);
+    var _on1 = actor_on_place_level(_c);
+    place_level_set(1);
+    var _on2 = actor_on_place_level(_c);
+    _c.from_level = _f;
+    lvt_check(_out, "an actor joining on level 2 is not on level 1's stage", !_on1 && _on2);
+    // the disk: version 24, LG_POS table = each level's place
+    var _r = adam_data_block(proj);
+    var _bf = _r.buf;
+    var _ver = (buffer_peek(_bf, 4, buffer_u8) << 8) | buffer_peek(_bf, 5, buffer_u8);
+    var _lg = peek32(_bf, 116);
+    var _pos = peek32(_bf, _lg + 52);
+    lvt_check(_out, "disk: version 24", _ver == 24);
+    lvt_check(_out, "disk: LG_POS table written", _pos > 0);
+    if (_pos > 0)
+    {
+        var _want = [[_b0[0] + 8, _b0[1]], [_l2[0] + 16, _l2[1]], [_l3[0], _l3[1]]];
+        for (var lv = 0; lv < 3; lv++)
+        {
+            var _o = _pos + lv * 4;
+            var _dx = (buffer_peek(_bf, _o, buffer_u8) << 8) | buffer_peek(_bf, _o + 1, buffer_u8);
+            var _dy = (buffer_peek(_bf, _o + 2, buffer_u8) << 8) | buffer_peek(_bf, _o + 3, buffer_u8);
+            lvt_check(_out, "disk: actor 0 on level " + string(lv + 1) + " at " + string(_want[lv][0]) + ", " + string(_want[lv][1]) + " (got " + string(_dx) + ", " + string(_dy) + ")", _dx == _want[lv][0] && _dy == _want[lv][1]);
+        }
+    }
+    buffer_delete(_bf);
+    // save and load
+    var _re = project_from_loaded(json_parse(json_stringify(proj)));
+    lvt_check(_out, "save and load keeps the level places", _re.actors[0].lvl_at[1][0].x == _l2[0] + 16 && _re.actors[0].lvl_at[2][0].x == _l3[0]);
+    // the world moves under the actors: level places move too
+    actor_copies_shift(_a, 16, 99999, 99999);
+    lvt_check(_out, "world shift moves level places", _a.lvl_at[1][0].x == _l2[0] + 32 && _a.lvl_at[2][0].x == _l3[0] + 16);
+    if (proj.tiles_on)
+    {
+        var _p2 = _a.lvl_at[1][0].x;
+        var _s0 = proj.tile_size;
+        tile_set_size(_s0 * 2);
+        lvt_check(_out, "tile size x2 doubles level places", _a.lvl_at[1][0].x == _p2 * 2);
+        tile_set_size(_s0);
+    }
+    // removing level 1: level 2's places become level 1's, level 3's become level 2's
+    var _q2 = [_a.lvl_at[1][0].x, _a.lvl_at[1][0].y];
+    var _q3 = [_a.lvl_at[2][0].x, _a.lvl_at[2][0].y];
+    // and an actor with a place of its own on level 2 only: level 3 started where level 1 does
+    actor_lvl_reset(_c, 1);
+    actor_lvl_reset(_c, 2);
+    var _cb2 = actor_base_xy(_c, 0);
+    place_level_set(1);
+    actor_copy_set(_c, 0, _cb2[0] + 40, _cb2[1]);
+    level_remove(0);
+    var _c3 = actor_lvl_xy(_c, 0, 1);
+    lvt_check(_out, "remove level 1: an actor's own level 2 place is level 1's", _c.x == _cb2[0] + 40 && _c.y == _cb2[1]);
+    lvt_check(_out, "remove level 1: a level that used level 1's place keeps it (" + string(_c3[0]) + ", " + string(_c3[1]) + ")", _c3[0] == _cb2[0] && _c3[1] == _cb2[1]);
+    lvt_check(_out, "remove level 1: level 2's place is level 1's", _a.x == _q2[0] && _a.y == _q2[1]);
+    lvt_check(_out, "remove level 1: level 3's place is level 2's", actor_lvl_own(_a, 1) && _a.lvl_at[1][0].x == _q3[0] && _a.lvl_at[1][0].y == _q3[1]);
+    lvt_check(_out, "remove level 1: level 3 has no place of its own", !actor_lvl_own(_a, 2));
+    // put everything back
+    proj = project_from_loaded(json_parse(_keep));
+    project_after_change();
+    place_level_set(0);
+    lvt_write(_file, _out);
+}
+
+/// lvl_places_selftest: one PASS / FAIL line
+function lvt_check(_out, _name, _cond)
+{
+    if (_cond) { array_push(_out, "PASS " + _name); }
+    else { array_push(_out, "FAIL " + _name); }
+}
+
+/// lvl_places_selftest: the lines to _file, a count at the end
+function lvt_write(_file, _out)
+{
+    var _fails = 0;
+    var _f = file_text_open_write(_file);
+    for (var i = 0; i < array_length(_out); i++)
+    {
+        if (string_pos("FAIL", _out[i]) == 1) { _fails += 1; }
+        file_text_write_string(_f, _out[i]);
+        file_text_writeln(_f);
+    }
+    file_text_write_string(_f, string(array_length(_out) - _fails) + " passed, " + string(_fails) + " failed");
+    file_text_writeln(_f);
+    file_text_close(_f);
 }

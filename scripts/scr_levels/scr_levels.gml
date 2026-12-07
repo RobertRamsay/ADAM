@@ -588,6 +588,27 @@ function level_remove(_i)
         _ac.from_level = max(1, _ac.from_level);
         if (_ac.to_level > _i + 1 && _ac.to_level < LEVEL_MAX) { _ac.to_level -= 1; }
         _ac.to_level = max(_ac.from_level, _ac.to_level);
+        // its own places on a level move up too; removing level 1 makes level 2's places level 1's
+        if (_i == 0 && array_length(_ac.lvl_at[1]) > 0)
+        {
+            // later levels that started where level 1 did keep that place: they get it as their own
+            // before level 2's places become level 1's
+            var _np = actor_place_count(_ac);
+            for (var m3 = 2; m3 < min(LEVEL_MAX, array_length(proj.levels) + 1); m3++)     // (the levels there were)
+            {
+                if (array_length(_ac.lvl_at[m3]) > 0) { continue; }
+                for (var k3 = 0; k3 < _np; k3++)
+                {
+                    var _oxy = actor_base_xy(_ac, k3);
+                    array_push(_ac.lvl_at[m3], { x : _oxy[0], y : _oxy[1] });
+                }
+            }
+            var _l2 = _ac.lvl_at[1];
+            for (var k = 0; k < array_length(_l2); k++) { actor_copy_set_base(_ac, k, _l2[k].x, _l2[k].y); }
+        }
+        for (var m2 = max(_i, 1); m2 < LEVEL_MAX - 1; m2++) { _ac.lvl_at[m2] = _ac.lvl_at[m2 + 1]; }
+        _ac.lvl_at[LEVEL_MAX - 1] = [];
+        _ac.lvl_at[0] = [];
     }
 }
 

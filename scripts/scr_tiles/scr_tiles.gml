@@ -696,6 +696,16 @@ function tile_set_size(_new)
             _ac.copy_at[ck].x = clamp(round(_ac.copy_at[ck].x * _new / _old), 0, proj.map_w * _new - SPR_W);
             _ac.copy_at[ck].y = clamp(round(_ac.copy_at[ck].y * _new / _old), 0, proj.map_h * _new - SPR_H);
         }
+        for (var lv = 1; lv < LEVEL_MAX; lv++)
+        {
+            // and its own places on later levels
+            var _ll = _ac.lvl_at[lv];
+            for (var lk = 0; lk < array_length(_ll); lk++)
+            {
+                _ll[lk].x = clamp(round(_ll[lk].x * _new / _old), 0, proj.map_w * _new - SPR_W);
+                _ll[lk].y = clamp(round(_ll[lk].y * _new / _old), 0, proj.map_h * _new - SPR_H);
+            }
+        }
     }
     tile_camx = round(tile_camx * _new / _old);
     tile_camy = round(tile_camy * _new / _old);
@@ -1204,7 +1214,7 @@ function ws_tiles_draw(_x1, _y1, _x2, _y2)
             array_push(_ln, _lnm);
         }
         var _obw = 96;
-        var _lsel = ui_dropdown("tile_maplvl", _x1 + 16, _ly, _lw - 32 - _obw - 8, 30, _ln, tmap_lvl, "Map for|Each level can have a map of its own (the same size, the same tiles): pick a level to see the map it plays on. A level without one plays on level 1's map. The map shows the actors on that level (Actors page: 'Joins on level', 'Leaves after level'); an actor starts in the same place on every level it is on.");
+        var _lsel = ui_dropdown("tile_maplvl", _x1 + 16, _ly, _lw - 32 - _obw - 8, 30, _ln, tmap_lvl, "Map for|Each level can have a map of its own (the same size, the same tiles): pick a level to see the map it plays on. A level without one plays on level 1's map. The map shows the actors on that level (Actors page: 'Joins on level', 'Leaves after level') where they start on it: drag one on level 2 or later and it starts there on that level only (an actor not moved on a level starts where it does on level 1; Actors page 'Same as level 1' puts it back).");
         if (_lsel != tmap_lvl)
         {
             tmap_lvl = _lsel;
@@ -1588,6 +1598,21 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     var _vh = floor((_vy2 - _vy1) / _sc);
     _vw = min(_vw, _mw);
     _vh = min(_vh, _mh);
+    if (place_level() != tile_cam_lvl)
+    {
+        // another level shown ('Map for', Actors page 'Places on level'): the view jumps to
+        // where the player starts on it, which may be far from where it starts on the last one
+        tile_cam_lvl = place_level();
+        for (var cp = 0; cp < array_length(proj.actors) && !proj.shmup_map; cp++)
+        {
+            var _cpa = proj.actors[cp];
+            if (_cpa.role != 0 && _cpa.role != 6) { continue; }
+            var _cpxy = actor_copy_xy(_cpa, 0);
+            tile_camx = _cpxy[0] + 8 - _vw div 2;
+            tile_camy = _cpxy[1] + 12 - _vh div 2;
+            break;
+        }
+    }
     tile_camx = clamp(tile_camx, 0, max(0, _mw - _vw));
     tile_camy = clamp(tile_camy, 0, max(0, _mh - _vh));
     var _dx = _vx1;
@@ -1611,8 +1636,9 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     }
     else if (_pl >= 0)
     {
-        var _sx = clamp(proj.actors[_pl].x + 8 - 160, 0, _mw - BD_W);
-        var _sy = clamp(proj.actors[_pl].y + 12 - 136, 0, _mh - BD_H);
+        var _plxy = actor_copy_xy(proj.actors[_pl], 0);    // where the player starts on the level shown
+        var _sx = clamp(_plxy[0] + 8 - 160, 0, _mw - BD_W);
+        var _sy = clamp(_plxy[1] + 12 - 136, 0, _mh - BD_H);
         var _rx1 = _dx + (_sx - tile_camx) * _sc;
         var _ry1 = _dy + (_sy - tile_camy) * _sc;
         draw_set_alpha(0.6);
