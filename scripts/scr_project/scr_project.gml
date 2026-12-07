@@ -178,10 +178,41 @@ function actor_new(_name)
         copies : 1,             // how many of it go on the disk (a wave, a pool of shots); rules name them all
         copies_placed : false,  // its copies start shown, each where it is placed (gems, spikes), not hidden
         copy_at : [],           // with copies_placed: { x, y } of copy 1, 2 ... (actor_copy_xy; missing = 24 px on)
-        fire : -1,              // the shot (role 9) it fires by itself while on the screen, -1 = none
+        lvl_at : lvl_at_new(),  // its own places on a level: lvl_at[i] = [] (level i + 1 starts it where level 1 does) or { x, y } of place 0 (itself), 1, 2 ... (copies); [0] always []
+        fire : -1,             // the shot (role 9) it fires by itself while on the screen, -1 = none
         fire_rate : 60,         // frames between its volleys (a little random is added)
         fire_pat : 0            // 0 the shot's own aim, 1 at the player, 2 three at the player, 3 ring of 8, 4 fan of three
     };
+}
+
+/// An actor's own places on each level (actor lvl_at): none yet, every level as level 1
+function lvl_at_new()
+{
+    var _l = [];
+    for (var i = 0; i < LEVEL_MAX; i++) { array_push(_l, []); }
+    return _l;
+}
+
+/// A loaded lvl_at, made safe: LEVEL_MAX lists of { x, y } (up to COPIES_MAX each), level 1's empty
+function lvl_at_from_loaded(_raw)
+{
+    var _l = lvl_at_new();
+    if (!is_array(_raw)) { return _l; }
+    for (var i = 1; i < min(array_length(_raw), LEVEL_MAX); i++)
+    {
+        var _r = _raw[i];
+        if (!is_array(_r)) { continue; }
+        for (var k = 0; k < min(array_length(_r), COPIES_MAX); k++)
+        {
+            var _e = _r[k];
+            if (!is_struct(_e)) { break; }
+            var _ex = _e[$ "x"];
+            var _ey = _e[$ "y"];
+            if (!is_numeric(_ex) || !is_numeric(_ey)) { break; }
+            array_push(_l[i], { x : max(0, floor(_ex)), y : max(0, floor(_ey)) });
+        }
+    }
+    return _l;
 }
 
 #macro COPIES_MAX 16            // copies of one actor on the disk
@@ -1107,6 +1138,7 @@ function project_from_loaded(_raw)
                 }
             }
             _lact.copy_at = _cat;
+            _lact.lvl_at = lvl_at_from_loaded(_lact.lvl_at);
             if (!is_numeric(_lact.fire)) { _lact.fire = -1; }
             _lact.fire = clamp(floor(_lact.fire), -1, ACT_MAX_ALL - 1);
             if (!is_numeric(_lact.fire_rate)) { _lact.fire_rate = 60; }

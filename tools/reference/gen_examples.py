@@ -937,12 +937,24 @@ def disk_project(p):
     for d,(i,typ) in enumerate(out):
         a=dict(p['actors'][i])
         k=d-first[i]
+        pk=0                                # which of its places it starts at (0 the actor, k its copy k)
         if a.get('copies_placed') and a['role'] not in (0,6) and k>0 and i not in spawned:   # (actor_place_count)
-            # copies placed on the map (scr_ws_actors actor_copy_xy): each where it was put, shown as the actor is
+            # copies placed on the map (scr_ws_actors actor_base_xy): each where it was put, shown as the actor is
+            pk=k
             at=a.get('copy_at',[])
             if k-1<len(at): a['x'],a['y']=at[k-1]['x'],at[k-1]['y']
             else: a['x']=a['x']+24*k
         elif k>0 or i in spawned: a['visible']=False     # copies wait for a spawner / Shoot / Spawn
+        # its own places on later levels (scr_adf disk_expand disk_lvl, scr_ws_actors actor_lvl_xy):
+        # a['lvl_at'][lv] = [{x, y} of place 0, 1 ...], [] = level 1's place
+        la=a.pop('lvl_at',None)
+        if la and p.get('levels_on'):
+            xy=[]
+            for lv in range(10):
+                own=la[lv] if lv>0 and lv<len(la) else []
+                if own: xy.append((own[pk]['x'],own[pk]['y']) if pk<len(own) else (a['x'],a['y']))
+                else: xy.append((a['x'],a['y']))
+            a['lvl_xy']=xy
         a['_type']=typ
         f=a.get('fire',-1)
         a['_fire']=first[f] if 0<=f<len(first) and first[f]>=0 else -1
@@ -1026,6 +1038,7 @@ def to_builder(p):
                sprite=a['sprite'],chan=max(0,chan[i]),anim=a['anim_sprite'],rate=a['anim_rate'],amode=int(a['anim_moving']),anims=a.get('anims',[]),carry=a.get('carry',False),aim=a.get('aim',0),flip=a.get('anim_flip',False),dirs=a.get('anim_dirs',False),
                pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
                type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),last=a.get('to_level',10),**{'from':a['from_level'],'fast':a['faster_every']})
+        if a.get('lvl_xy'): d['lvl_xy']=a['lvl_xy']      # version 24: its place on each level (disk_project)
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
         acts.append(d)
