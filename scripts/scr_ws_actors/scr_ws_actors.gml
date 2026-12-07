@@ -1041,14 +1041,16 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         ui_heading(_fx2, _y, "On levels");
         var _nlev = clamp(array_length(proj.levels), 1, LEVEL_MAX);
         var _lbits = actor_lvl_bits(_s) & ((1 << _nlev) - 1);   // (levels the game has)
-        var _lgap = 4;
-        var _lbw = floor((_fw2 - (LEVEL_MAX - 1) * _lgap) / LEVEL_MAX);
+        // two rows of 5 (ten in one row left '10' too narrow: it showed '1...')
+        var _lgap = 6;
+        var _lper = 5;
+        var _lbw = floor((_fw2 - (_lper - 1) * _lgap) / _lper);
         for (var lv = 0; lv < _nlev; lv++)
         {
             var _lon = ((_lbits >> lv) & 1) == 1;
             var _lst = BTN_GHOST;
             if (_lon) { _lst = BTN_ACCENT; }
-            if (ui_button("act_lvl_" + string(lv), _fx2 + lv * (_lbw + _lgap), _y + 18, _lbw, 30, string(lv + 1), "On levels|Click a level to put this actor on it or take it off. It can skip levels - only on levels 3, 4 and 6, say. 'Joins on level' and 'Leaves after level' set a run of levels with no gap.", _lst))
+            if (ui_button("act_lvl_" + string(lv), _fx2 + (lv mod _lper) * (_lbw + _lgap), _y + 18 + (lv div _lper) * 34, _lbw, 30, string(lv + 1), "On levels|Click a level to put this actor on it or take it off. It can skip levels - only on levels 3, 4 and 6, say. 'Joins on level' and 'Leaves after level' set a run of levels with no gap.", _lst))
             {
                 if ((_lbits ^ (1 << lv)) == 0)
                 {
@@ -1062,7 +1064,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 }
             }
         }
-        _y += 60;
+        _y += 60 + ((_nlev - 1) div _lper) * 34;
         ui_heading(_fx2, _y, "+1 speed every");
         set_val(_s, "faster_every", ui_stepper("act_fast", _fx2, _y + 18, _half, _s.faster_every, 0, LEVEL_MAX, "Faster on later levels|0 = never. 3 = one step faster on levels 4, 7 and 10."), "actfast");
         _y += 62;
