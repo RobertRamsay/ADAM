@@ -123,7 +123,9 @@ LG_HEALTH   equ 0          ; health a life starts with, 0 = no health (DO 33 / 3
 LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit (WHEN 22)
 LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
 LG_GOAL     equ 32         ; 10 words (version 23): things to collect on each level (the goal counter / WHEN 24)
-LG_SIZE     equ 52
+LG_POS      equ 52         ; long (version 24): offset of the level places table (LP_*), 0 = every level uses A_X / A_Y
+LG_SIZE     equ 56
+LP_SIZE     equ 40         ; level places: per disk actor 10 x (x word, y word), where it starts on levels 1..10
 
 ; a BOB frame (version 14): this header, then the mask and the planes (A_BSIZE's size);
 ; bob_draw only blits the part where something is drawn
@@ -1400,6 +1402,39 @@ level_offs: movem.l d0-d1/a0,-(sp)
 .r          movem.l (sp)+,d0-d1/a0
             rts
 
+; Where each actor starts on level v_level (version 24, an actor's own place on each level -
+; Actors / Tiles page): copies its x, y for this level from the logic block's LG_POS table
+; (LP_SIZE bytes per disk actor, a word pair per level) into A_X / A_Y, which everything
+; after it uses (init_actors, DO 4 home, patrol ranges, a lost life). No table = every level
+; uses A_X / A_Y as written. Keeps the registers. Called by init_actors.
+level_place:
+            movem.l d0-d2/a0-a1,-(sp)
+            move.l  v_logic(a5),d0
+            beq.s   .r
+            move.l  d0,a0
+            move.l  LG_POS(a0),d0
+            beq.s   .r
+            lea     0(a4,d0.l),a1           ; the table
+            move.w  v_level(a5),d1
+            subq.w  #1,d1
+            cmp.w   #9,d1
+            bls.s   .l
+            moveq   #0,d1
+.l          lsl.w   #2,d1
+            add.w   d1,a1                   ; this level's pair of the first actor
+            move.l  H_ACTORS(a4),d0
+            lea     0(a4,d0.l),a0
+            move.w  H_NACT(a4),d2
+            beq.s   .r
+            subq.w  #1,d2
+.lp         move.w  (a1),A_X(a0)
+            move.w  2(a1),A_Y(a0)
+            lea     LP_SIZE(a1),a1
+            lea     ACT_SIZE(a0),a0
+            dbf     d2,.lp
+.r          movem.l (sp)+,d0-d2/a0-a1
+            rts
+
 ; Every actor back to its start for the level: fills v_arec (the address of
 ; each actor's A_* record, all MAX_ACT of them), then for each actor on the
 ; disk sets its v_* state from its record - place, speed (A_SPD + 1 every
@@ -1410,6 +1445,7 @@ level_offs: movem.l d0-d1/a0,-(sp)
 ; In: a4, a5. Changes d0-d2, d5-d7, a0, a2 (and whatever fly_start / opt_add
 ; change). Called by level_start.
 init_actors:
+            bsr     level_place             ; A_X / A_Y = where each actor starts on this level
             movem.l d0-d1/a0-a1,-(sp)       ; the record of each actor, once
             move.l  H_ACTORS(a4),d0
             lea     0(a4,d0.l),a0
