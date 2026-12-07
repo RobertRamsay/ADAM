@@ -9,6 +9,16 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.4.0",
+            items : [
+                "Actors page: 'On levels' - a switch for each level, so an actor can skip levels: a moving enemy only on levels 3, 4 and 6. 'Joins on level' and 'Leaves after level' still set a run of levels.",
+                "Tiles page: 'Bouncy (a spring)' - a platform player that lands on the tile springs up higher than its jump, and the tile's sound plays. Push left or right in the air to bounce off it. Springs, trampolines, mushrooms.",
+                "Actors page: in a tile world the cast title is no longer cut off (it reads 'Cast (disk 7 / 7)'), and hovering over an actor marked 'Colours shared!' explains how sprites share colours in pairs.",
+                "Actors page: in a tile world the tiles are shown dimmed, so the actors stand out while you place them. The Tiles page and your game still show them in full colour.",
+                "Dig Deep: the 'SPACE:TOOLS' hint in its HUD is light green, so it stands out from the grey stone behind it."
+            ]
+        },
+        {
             ver : "1.3.9",
             items : [
                 "The backdrop, tile map, levels and copper sky are shown in their full colours again in the editor - since 1.3.7 they were drawn at half brightness. (Your games were never affected.)"

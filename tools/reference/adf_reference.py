@@ -205,7 +205,9 @@ def build(proj, aga):
         blob+=struct.pack('>HhHH',a.get('type',i),fire,max(10,min(500,a.get('frate',60))),max(0,min(4,a.get('fpat',0))))
         blob+=struct.pack('>H',29+6*max(1,min(15,a.get('jump_strength',5))))
         # version 22: A_LAST (the last level it is on, A_FROM..10), A_OFF (0; the engine sets it)
-        blob+=struct.pack('>HH',max(a.get('from',1),min(10,a.get('last',10))),0)
+        # version 25: or 0x8000 | the levels it is on (bit 0 = level 1) when they skip a level (a['lvlmask'])
+        lm=a.get('lvlmask',0)&0x3ff
+        blob+=struct.pack('>HH',0x8000|lm if lm else max(a.get('from',1),min(10,a.get('last',10))),0)
     align(8)
     # rules (H_RULES 44, engine.s R_*): 16 bytes each, R_NAND = how many 8-byte lines follow it
     # (AND DO lines, then IF lines); scr_adf '// rules', adf_do_line / adf_if_lines
@@ -312,7 +314,7 @@ def build(proj, aga):
         blob.extend(struct.pack('>HHHHHHL',S,sh,tline,ncol,nrow,len(tools),ring))
         blob.extend(b'\0'*4)                   # T_ANIM, filled in below
         for td in t['tiles']:
-            fl=(1 if td.get('solid') else 0)|(2 if td.get('dig') else 0)|(4 if td.get('goal') else 0)|(8 if td.get('ladder') else 0)|(16 if td.get('touch',0)==1 else 0)|(64 if td.get('touch',0)==2 else 0)
+            fl=(1 if td.get('solid') else 0)|(2 if td.get('dig') else 0)|(4 if td.get('goal') else 0)|(8 if td.get('ladder') else 0)|(16 if td.get('touch',0)==1 else 0)|(64 if td.get('touch',0)==2 else 0)|(128 if td.get('bounce') else 0)
             snd=td.get('sound',-1); snd=0xff if snd<0 else max(0,min(nsnd-1,snd))
             bec=td.get('becomes',0)
             if bec>=nt: bec=0
@@ -601,7 +603,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',24,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',25,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic)
