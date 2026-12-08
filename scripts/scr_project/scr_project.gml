@@ -179,6 +179,7 @@ function actor_new(_name)
         copies : 1,             // how many of it go on the disk (a wave, a pool of shots); rules name them all
         copies_placed : false,  // its copies start shown, each where it is placed (gems, spikes), not hidden
         copy_at : [],           // with copies_placed: { x, y } of copy 1, 2 ... (actor_copy_xy; missing = 24 px on)
+        lvl_spd : array_create(LEVEL_MAX, 0),  // its own speed on a level: lvl_spd[i] = 1..8 on level i + 1, 0 = its speed (level 1's); [0] always 0
         lvl_at : lvl_at_new(),  // its own places on a level: lvl_at[i] = [] (level i + 1 starts it where level 1 does) or { x, y } of place 0 (itself), 1, 2 ... (copies); [0] always []
         fire : -1,             // the shot (role 9) it fires by itself while on the screen, -1 = none
         fire_rate : 60,         // frames between its volleys (a little random is added)
@@ -212,6 +213,18 @@ function lvl_at_from_loaded(_raw)
             if (!is_numeric(_ex) || !is_numeric(_ey)) { break; }
             array_push(_l[i], { x : max(0, floor(_ex)), y : max(0, floor(_ey)) });
         }
+    }
+    return _l;
+}
+
+/// A loaded lvl_spd (actor's own speed on each level), made safe: LEVEL_MAX numbers 0..8, level 1's 0
+function lvl_spd_from_loaded(_raw)
+{
+    var _l = array_create(LEVEL_MAX, 0);
+    if (!is_array(_raw)) { return _l; }
+    for (var i = 1; i < min(array_length(_raw), LEVEL_MAX); i++)
+    {
+        if (is_numeric(_raw[i])) { _l[i] = clamp(floor(_raw[i]), 0, 8); }
     }
     return _l;
 }
@@ -1140,6 +1153,7 @@ function project_from_loaded(_raw)
             }
             _lact.copy_at = _cat;
             _lact.lvl_at = lvl_at_from_loaded(_lact.lvl_at);
+            _lact.lvl_spd = lvl_spd_from_loaded(_lact.lvl_spd);
             if (!is_numeric(_lact.fire)) { _lact.fire = -1; }
             _lact.fire = clamp(floor(_lact.fire), -1, ACT_MAX_ALL - 1);
             if (!is_numeric(_lact.fire_rate)) { _lact.fire_rate = 60; }
