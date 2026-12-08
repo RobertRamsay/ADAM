@@ -144,6 +144,35 @@ function actor_copy_xy(_ac, _k)
     return actor_lvl_xy(_ac, _k, place_level());
 }
 
+/// Actor _ac's speed on level _lv + 1: its own speed there (lvl_spd), else its speed (level 1's)
+function actor_lvl_speed(_ac, _lv)
+{
+    if (_lv > 0 && _lv < LEVEL_MAX && _ac.lvl_spd[_lv] > 0) { return _ac.lvl_spd[_lv]; }
+    return _ac.speed;
+}
+
+/// Sets actor _ac's speed on level _lv + 1 to _v (level 1: its speed; a later level: its own
+/// speed there, or none when _v is level 1's speed). True when it changed.
+function actor_lvl_speed_set(_ac, _lv, _v)
+{
+    _v = clamp(_v, 1, 8);
+    if (_lv <= 0 || _lv >= LEVEL_MAX)
+    {
+        if (_ac.speed == _v) { return false; }
+        _ac.speed = _v;
+        for (var i = 1; i < LEVEL_MAX; i++)     // levels whose own speed is now level 1's: not their own
+        {
+            if (_ac.lvl_spd[i] == _v) { _ac.lvl_spd[i] = 0; }
+        }
+        return true;
+    }
+    var _own = _v;
+    if (_v == _ac.speed) { _own = 0; }
+    if (_ac.lvl_spd[_lv] == _own) { return false; }
+    _ac.lvl_spd[_lv] = _own;
+    return true;
+}
+
 /// Actor _ac starts on level _lv + 1 where it starts on level 1 again (its own places there go)
 function actor_lvl_reset(_ac, _lv)
 {
@@ -343,22 +372,64 @@ function col_floor()
 
 /// The Amiga's 8 sprites are 4 pairs and each pair shares one set of 3 colours.
 /// Puts actors whose colours match on the same pair. Returns
-/// { chan[], conflict[], pair_cols[4] }; chan is -1 for a BOB.
+/// { chan[], conflict[], pair_cols[4], owner[4] }; chan is -1 for a BOB, owner[p] = the actor
+/// whose colours pair p shows (-1 = an empty pair).
+/// First hands pairs out in cast order (what every earlier version did); when that leaves an
+/// actor in another set's colours, plans instead (actors_alloc_planned): whole pairs to the
+/// colour sets with two or more actors, a lone actor on the single sprite of a tile world.
+/// The plan is used only when it leaves fewer actors in the wrong colours, so a cast that
+/// already fitted keeps the same sprites (MightyAxle, Dec 2026: 4 platforms + 3 singles in a
+/// tile world put the Player on a whole pair and a platform in the Player's colours).
 function actors_alloc_channels()
 {
     var _na = actors_on_disk();
     var _bob = actors_bob_flags();
+    var _keys = array_create(_na, "");
+    for (var i = 0; i < _na; i++)
+    {
+        if (!_bob[i]) { _keys[i] = sprite_colour_key(proj.actors[i].sprite); }
+    }
+    var _cap = [2, 2, 2, 2];             // actors per colour pair
+    if (proj.tiles_on || scroll_across(proj)) { _cap[3] = 1; }  // a tile world (or a backdrop scrolling across) loses sprite 7 (the second of pair 3)
+    var _r = actors_alloc_greedy(_na, _bob, _keys, _cap);
+    var _bad = 0;
+    for (var j = 0; j < _na; j++)
+    {
+        if (_r.conflict[j]) { _bad += 1; }
+    }
+    if (_bad > 0)
+    {
+        var _r2 = actors_alloc_planned(_na, _bob, _keys, _cap);
+        var _bad2 = 0;
+        for (var k = 0; k < _na; k++)
+        {
+            if (_r2.conflict[k]) { _bad2 += 1; }
+        }
+        if (_bad2 < _bad) { _r = _r2; }
+    }
+    var _pc = [];
+    for (var q = 0; q < 4; q++)
+    {
+        if (_r.owner[q] >= 0) { array_push(_pc, proj.sprites[proj.actors[_r.owner[q]].sprite].cols); }
+        else { array_push(_pc, [0, 0, 0]); }
+    }
+    return { chan : _r.chan, conflict : _r.conflict, pair_cols : _pc, owner : _r.owner };
+}
+
+/// actors_alloc_channels' first try: each actor in cast order joins a pair of its colours with
+/// room, else takes an empty pair, else shares any pair with room (in that pair's colours).
+/// _keys[i] = actor i's colour key, _cap[p] = actors pair p holds. Returns { chan, conflict, owner }.
+function actors_alloc_greedy(_na, _bob, _keys, _cap)
+{
     var _chan = array_create(_na, -1);
     var _conf = array_create(_na, false);
     var _key = ["", "", "", ""];
     var _used = [0, 0, 0, 0];
     var _owner = [-1, -1, -1, -1];
-    var _cap = [2, 2, 2, 2];             // actors per colour pair
-    if (proj.tiles_on || scroll_across(proj)) { _cap[3] = 1; }  // a tile world (or a backdrop scrolling across) loses sprite 7 (the second of pair 3)
     for (var i = 0; i < _na; i++)
     {
         if (_bob[i]) { continue; }
-        var _k = sprite_colour_key(proj.actors[i].sprite);
+        var _k = _keys[i];
         var _p = -1;
         for (var a = 0; a < 4; a++)
         {
@@ -372,6 +443,7 @@ function actors_alloc_channels()
         {
             if (_p < 0 && _used[c] < _cap[c]) { _p = c; _conf[i] = true; }
         }
+        if (_p < 0) { continue; }       // (more sprite actors than sprites: actors_on_disk prevents it)
         if (_used[_p] == 0)
         {
             _key[_p] = _k;
@@ -380,13 +452,214 @@ function actors_alloc_channels()
         _chan[i] = _p * 2 + _used[_p];
         _used[_p] += 1;
     }
-    var _pc = [];
-    for (var q = 0; q < 4; q++)
+    return { chan : _chan, conflict : _conf, owner : _owner };
+}
+
+/// actors_alloc_channels' plan: colour sets (first seen first). While they need more pairs than
+/// there are, the two sets with an odd number of actors whose colours are closest
+/// (actor_cols_dist) share (the second is shown in the first's colours). Then the sets in order
+/// of how many actors they have, most first (a tie keeps cast order), take empty whole pairs two
+/// actors at a time; one left over takes the single sprite if it is free, else an empty pair.
+/// Actors still without a pair share any pair with room. Same arguments and result as
+/// actors_alloc_greedy.
+function actors_alloc_planned(_na, _bob, _keys, _cap)
+{
+    var _chan = array_create(_na, -1);
+    var _conf = array_create(_na, false);
+    var _used = [0, 0, 0, 0];
+    var _owner = [-1, -1, -1, -1];
+    var _sets = [];                      // { key, acts[] } in the order the colours first appear
+    for (var i = 0; i < _na; i++)
     {
-        if (_owner[q] >= 0) { array_push(_pc, proj.sprites[proj.actors[_owner[q]].sprite].cols); }
-        else { array_push(_pc, [0, 0, 0]); }
+        if (_bob[i]) { continue; }
+        var _found = -1;
+        for (var s = 0; s < array_length(_sets); s++)
+        {
+            if (_found < 0 && _sets[s].key == _keys[i]) { _found = s; }
+        }
+        if (_found < 0)
+        {
+            array_push(_sets, { key : _keys[i], acts : [] });
+            _found = array_length(_sets) - 1;
+        }
+        array_push(_sets[_found].acts, i);
     }
-    return { chan : _chan, conflict : _conf, pair_cols : _pc };
+    var _c2 = 0;                         // whole pairs and single sprites there are
+    var _c1 = 0;
+    for (var p = 0; p < 4; p++)
+    {
+        if (_cap[p] == 2) { _c2 += 1; }
+        else { _c1 += 1; }
+    }
+    while (true)
+    {
+        var _whole = 0;
+        var _odd = 0;
+        for (var s1 = 0; s1 < array_length(_sets); s1++)
+        {
+            var _n = array_length(_sets[s1].acts);
+            _whole += _n div 2;
+            _odd += _n mod 2;
+        }
+        if (_whole <= _c2 && _whole + _odd <= _c2 + _c1) { break; }
+        var _ba = -1;                    // the closest two sets with an actor over
+        var _bb = -1;
+        var _bd = -1;
+        for (var sa = 0; sa < array_length(_sets); sa++)
+        {
+            if ((array_length(_sets[sa].acts) mod 2) == 0) { continue; }
+            for (var sb = sa + 1; sb < array_length(_sets); sb++)
+            {
+                if ((array_length(_sets[sb].acts) mod 2) == 0) { continue; }
+                var _d = actor_cols_dist(_sets[sa].acts[0], _sets[sb].acts[0]);
+                if (_bd < 0 || _d < _bd)
+                {
+                    _bd = _d;
+                    _ba = sa;
+                    _bb = sb;
+                }
+            }
+        }
+        if (_ba < 0) { break; }          // (cannot happen with 7 or 8 sprite actors)
+        for (var m = 0; m < array_length(_sets[_bb].acts); m++) { array_push(_sets[_ba].acts, _sets[_bb].acts[m]); }
+        array_delete(_sets, _bb, 1);
+    }
+    var _order = [];                     // set numbers, most actors first (stable)
+    for (var s2 = 0; s2 < array_length(_sets); s2++)
+    {
+        var _at = array_length(_order);
+        for (var o = array_length(_order) - 1; o >= 0; o--)
+        {
+            if (array_length(_sets[_order[o]].acts) < array_length(_sets[s2].acts)) { _at = o; }
+        }
+        array_insert(_order, _at, s2);
+    }
+    for (var n = 0; n < array_length(_order); n++)
+    {
+        var _acts = _sets[_order[n]].acts;
+        var _left = array_length(_acts);
+        var _ai = 0;
+        while (_left > 0)
+        {
+            var _p = -1;
+            if (_left >= 2)
+            {
+                for (var a = 0; a < 4; a++)
+                {
+                    if (_p < 0 && _used[a] == 0 && _cap[a] == 2) { _p = a; }
+                }
+            }
+            for (var b = 0; b < 4; b++)
+            {
+                if (_p < 0 && _used[b] == 0 && _cap[b] == 1) { _p = b; }
+            }
+            for (var c = 0; c < 4; c++)
+            {
+                if (_p < 0 && _used[c] == 0) { _p = c; }
+            }
+            if (_p < 0) { break; }       // no empty pair left: the rest share below
+            _owner[_p] = _acts[_ai];
+            while (_left > 0 && _used[_p] < _cap[_p])
+            {
+                _chan[_acts[_ai]] = _p * 2 + _used[_p];
+                _used[_p] += 1;
+                _ai += 1;
+                _left -= 1;
+            }
+        }
+    }
+    for (var i2 = 0; i2 < _na; i2++)     // actors with no pair of their own colours
+    {
+        if (_bob[i2] || _chan[i2] >= 0) { continue; }
+        for (var d = 0; d < 4; d++)
+        {
+            if (_chan[i2] < 0 && _used[d] < _cap[d])
+            {
+                _chan[i2] = d * 2 + _used[d];
+                _used[d] += 1;
+            }
+        }
+    }
+    for (var i3 = 0; i3 < _na; i3++)     // shown in another set's colours
+    {
+        if (_bob[i3] || _chan[i3] < 0) { continue; }
+        _conf[i3] = (_keys[i3] != _keys[_owner[_chan[i3] div 2]]);
+    }
+    return { chan : _chan, conflict : _conf, owner : _owner };
+}
+
+/// How different actors _a's and _b's sprite colours look: the sum of the squared red, green
+/// and blue differences of their 3 colours (0 = the same)
+function actor_cols_dist(_a, _b)
+{
+    var _ca = proj.sprites[proj.actors[_a].sprite].cols;
+    var _cb = proj.sprites[proj.actors[_b].sprite].cols;
+    var _d = 0;
+    for (var k = 0; k < 3; k++)
+    {
+        var _va = _ca[k];
+        var _vb = _cb[k];
+        var _dr = ((_va >> 16) & 0xff) - ((_vb >> 16) & 0xff);
+        var _dg = ((_va >> 8) & 0xff) - ((_vb >> 8) & 0xff);
+        var _db = (_va & 0xff) - (_vb & 0xff);
+        _d += _dr * _dr + _dg * _dg + _db * _db;
+    }
+    return _d;
+}
+
+/// The actor whose colours actor _i is shown in (the first on its colour pair), -1 = a BOB
+function actor_cols_partner(_alloc, _i)
+{
+    if (_i < 0 || _i >= array_length(_alloc.chan) || _alloc.chan[_i] < 0) { return -1; }
+    return _alloc.owner[_alloc.chan[_i] div 2];
+}
+
+/// The actors whose sprites have the same 3 colours as actor _i's (itself first): the ones
+/// actor_cols_fix changes, as their sprites share its colours
+function actor_cols_same(_i)
+{
+    var _out = [_i];
+    var _k = sprite_colour_key(proj.actors[_i].sprite);
+    for (var a = 0; a < array_length(proj.actors); a++)
+    {
+        if (a != _i && sprite_colour_key(proj.actors[a].sprite) == _k) { array_push(_out, a); }
+    }
+    return _out;
+}
+
+/// Actor _i, shown in its partner's colours (colours shared), takes them for real: every
+/// sprite with its 3 colours gets the partner's 3, so it and the actors that share them join
+/// the partner's colour pair and the warning goes. True when something changed.
+function actor_cols_fix(_alloc, _i)
+{
+    var _pt = actor_cols_partner(_alloc, _i);
+    if (_pt < 0 || _pt == _i || !_alloc.conflict[_i]) { return false; }
+    var _to = proj.sprites[clamp(proj.actors[_pt].sprite, 0, SPR_COUNT - 1)].cols;
+    var _k = sprite_colour_key(proj.actors[_i].sprite);
+    for (var sp = 0; sp < SPR_COUNT; sp++)
+    {
+        var _used = false;
+        for (var a = 0; a < array_length(proj.actors); a++)
+        {
+            if (proj.actors[a].sprite == sp) { _used = true; }
+        }
+        if (!_used || sprite_colour_key(sp) != _k) { continue; }
+        for (var c = 0; c < 3; c++) { proj.sprites[sp].cols[c] = _to[c]; }
+    }
+    return true;
+}
+
+/// Hover help for actor _i shown in its partner's colours: why, and how to fix it
+function actor_cols_why(_alloc, _i)
+{
+    var _pt = actor_cols_partner(_alloc, _i);
+    var _pn = "another actor";
+    if (_pt >= 0) { _pn = proj.actors[_pt].name; }
+    var _t = "Shown in " + _pn + "'s colours. The Amiga's hardware sprites come in pairs, and both sprites of a pair show the same 3 colours, so there are only ";
+    if (proj.tiles_on || scroll_across(proj)) { _t += "4 colour sets for sprites here (3 pairs and one single sprite)"; }
+    else { _t += "4 colour sets for sprites (4 pairs)"; }
+    _t += ". Your actors use more, so this one borrows " + _pn + "'s - on the Amiga it looks just as it does here. Select it and click 'Use " + _pn + "'s colours' (under its settings), or give it the same 3 colours as another actor on the Sprites page.";
+    return _t;
 }
 
 /// The colours actor _i will really have on the Amiga
@@ -439,7 +712,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         }
         else if (i < array_length(_alloc.conflict) && _alloc.conflict[i])
         {
-            _rhelp += " COLOURS SHARED: the Amiga's 8 hardware sprites come in 4 pairs, and both sprites of a pair show the same 3 colours. ADAM pairs actors whose sprites use the same 3 colours, but there are more different colour sets than pairs, so this one is shown in its partner's colours. Give it the same 3 colours as another actor";
+            _rhelp += " COLOURS SHARED: the Amiga's 8 hardware sprites come in 4 pairs, and both sprites of a pair show the same 3 colours. ADAM pairs actors whose sprites use the same 3 colours, but there are more different colour sets than pairs, so this one is shown in its partner's colours (as on the stage). Select it and use the 'Use ... colours' button under its settings, or give it the same 3 colours as another actor";
             if (proj.tiles_on) { _rhelp += " (a tile world has 3 pairs and one single sprite: 4 colour sets for its 7 actors)"; }
             else { _rhelp += ", or make it a BOB (ADAM Pro), which uses the backdrop's colours"; }
             _rhelp += ".";
@@ -799,6 +1072,19 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 if (_hover_k > 0) { ui_help_title = _ac3.name + " (copy " + string(_hover_k + 1) + ")"; }
             }
         }
+        if (d2 < array_length(_alloc.conflict) && _alloc.conflict[d2])
+        {
+            // shown in another actor's colours: a warning badge on its top right corner, and why
+            var _wbx = min(_ex + _ed[0] * _scale, _fx + _fw - 9);
+            var _wby = max(_ey, _fy + 9);
+            draw_circle_colour(_wbx, _wby, 8, global.TH.warn, global.TH.warn, false);
+            ui_text(_wbx, _wby, "!", c_black, fa_center, fa_middle, global.f_bold, 1);
+            if (d2 == _hover || ui_hit(_wbx - 9, _wby - 9, _wbx + 9, _wby + 9))
+            {
+                ui_help_title = _ac3.name + " - colours shared";
+                ui_help_body = actor_cols_why(_alloc, d2);
+            }
+        }
     }
     if (act_drag && _na > 0)
     {
@@ -901,8 +1187,23 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     ui_text_wrap(_fx2 + 10, _y + 7, _desc, global.TH.text_dim, _fw2 - 20, global.f_small, 1);
     _y += _dh + 12;
     var _half = floor((_fw2 - 12) / 2);
-    ui_heading(_fx2, _y, "Speed");
-    set_val(_s, "speed", ui_stepper("act_speed", _fx2, _y + 18, _half, _s.speed, 1, 8, "Speed|Pixels moved every frame (50 frames per second). 1 is slow, 8 is very fast."), "actspeed");
+    // (on the level the stage shows: level 2 or later can have a speed of its own, as places do)
+    var _splv = place_level();
+    var _sphead = "Speed";
+    if (_splv > 0) { _sphead = "Speed (level " + string(_splv + 1) + ")"; }
+    ui_heading(_fx2, _y, _sphead);
+    var _sptip = "Speed|Pixels moved every frame (50 frames per second). 1 is slow, 8 is very fast.";
+    if (proj.levels_on && array_length(proj.levels) >= 2)
+    {
+        _sptip += " This is the speed on the level the stage shows ('Places on level' under it): set it on level 2 or later and that level has a speed of its own. Set it back to level 1's speed and it goes at level 1's speed again.";
+    }
+    var _nspd = ui_stepper("act_speed", _fx2, _y + 18, _half, actor_lvl_speed(_s, _splv), 1, 8, _sptip);
+    if (_nspd != actor_lvl_speed(_s, _splv))
+    {
+        undo_mark("actspeed");
+        actor_lvl_speed_set(_s, _splv, _nspd);
+        proj_dirty = true;
+    }
     ui_heading(_fx2 + _half + 12, _y, "Visible at start");
     set_val(_s, "visible", ui_toggle("act_vis", _fx2 + _half + 12, _y + 22, "Shown", _s.visible, "Visible at start|Hidden actors can be shown later with the 'Show actor' action in Logic."), "actvis");
     _y += 62;
@@ -1159,26 +1460,105 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     }
     if (_hw)
     {
-        var _ch = _alloc.chan[sel_actor];
-        ui_heading(_fx2, _y, "Amiga hardware sprite");
-        var _msg = "Sprite " + string(_ch) + " (colour pair " + string(_ch div 2) + "). ";
-        var _kind = 0;
+        // the 4 colour pairs: each pair's 3 colours and the actors on it, so the limit can be
+        // seen - an actor on a pair whose colours are not its own is in warning colour
+        ui_heading(_fx2, _y, "Sprite colour pairs");
+        var _single = (proj.tiles_on || scroll_across(proj));
+        var _pmsg = "The Amiga's hardware sprites come in pairs, and both sprites of a pair show the same 3 colours: 4 colour sets for all your sprite actors.";
+        if (_single) { _pmsg = "The Amiga's hardware sprites come in pairs, and both sprites of a pair show the same 3 colours. Here there are 3 pairs and one single sprite: 4 colour sets for your 7 actors."; }
+        draw_set_font(global.f_small);
+        var _pmh = ceil(ui_sh_ext(_pmsg, _fw2 - 4));
+        ui_text_wrap(_fx2 + 2, _y + 20, _pmsg, global.TH.text_dim, _fw2 - 4, global.f_small, 1);
+        var _py = _y + 26 + _pmh;
+        var _selp = _alloc.chan[sel_actor] div 2;
+        for (var pr = 0; pr < 4; pr++)
+        {
+            var _rowh2 = 30;
+            var _rx1 = _fx2;
+            var _rx2 = _fx2 + _fw2;
+            ui_rrect(_rx1, _py, _rx2, _py + _rowh2, 6, global.TH.inset_top, global.TH.inset_bot, 0.8);
+            if (pr == _selp) { ui_rrect_line(_rx1, _py, _rx2, _py + _rowh2, 6, global.TH.accent, 1, 2); }
+            var _plab = "Pair " + string(pr + 1);
+            if (_single && pr == 3) { _plab = "Single"; }
+            ui_text(_rx1 + 8, _py + _rowh2 / 2, _plab, global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+            var _sx = _rx1 + 58;
+            if (_alloc.owner[pr] >= 0)
+            {
+                for (var sc = 0; sc < 3; sc++)
+                {
+                    var _cc = amiga_col(_alloc.pair_cols[pr][sc]);
+                    ui_rrect(_sx + sc * 17, _py + 8, _sx + sc * 17 + 14, _py + 22, 3, _cc, _cc, 1);
+                }
+            }
+            else
+            {
+                ui_text(_sx, _py + _rowh2 / 2, "empty", global.TH.text_faint, fa_left, fa_middle, global.f_small, 1);
+            }
+            // the actors on it, the ones in borrowed colours in warning colour
+            var _nx = _sx + 58;
+            var _nmax = _rx2 - 8;
+            var _first = true;
+            draw_set_font(global.f_small);
+            for (var ai = 0; ai < array_length(_alloc.chan); ai++)
+            {
+                if (_alloc.chan[ai] < 0 || _alloc.chan[ai] div 2 != pr) { continue; }
+                var _nm = proj.actors[ai].name;
+                if (!_first) { _nm = ", " + _nm; }
+                var _nw = string_width(_nm);
+                if (_nx + _nw > _nmax)
+                {
+                    ui_text(_nx, _py + _rowh2 / 2, "...", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+                    break;
+                }
+                var _ncol = global.TH.text;
+                if (_alloc.conflict[ai]) { _ncol = global.TH.warn; }
+                ui_text(_nx, _py + _rowh2 / 2, _nm, _ncol, fa_left, fa_middle, global.f_small, 1);
+                _nx += _nw;
+                _first = false;
+            }
+            var _ptip = _plab + "|";
+            if (_alloc.owner[pr] >= 0) { _ptip += "Shows " + proj.actors[_alloc.owner[pr]].name + "'s 3 colours. Actors in yellow have other colours of their own, so they are shown in these."; }
+            else { _ptip += "No actor on it yet."; }
+            ui_register("act_pair" + string(pr), _rx1, _py, _rx2, _py + _rowh2, _ptip);
+            _py += _rowh2 + 4;
+        }
+        _yend = _py;
         if (_alloc.conflict[sel_actor])
         {
-            _msg += "All 4 colour pairs are taken, so this actor has to borrow its partner's colours. Give it the same colours as another actor to fix this.";
-            _kind = 1;
+            // shown in its partner's colours: say so, and offer to make them its own
+            var _pt = actor_cols_partner(_alloc, sel_actor);
+            var _ptn = "its partner";
+            if (_pt >= 0) { _ptn = proj.actors[_pt].name; }
+            var _cmsg = _s.name + " is shown in " + _ptn + "'s colours, as on the stage. That is how it will look on the Amiga.";
+            draw_set_font(global.f_small);
+            var _cmh = ceil(ui_sh_ext(_cmsg, _fw2 - 4));
+            ui_text_wrap(_fx2 + 2, _py + 2, _cmsg, global.TH.warn, _fw2 - 4, global.f_small, 1);
+            _py += _cmh + 10;
+            if (_pt >= 0)
+            {
+                var _same = actor_cols_same(sel_actor);
+                var _btip = "Use " + _ptn + "'s colours|Gives " + _s.name + "'s sprite " + _ptn + "'s 3 colours (what the stage shows now), so it joins " + _ptn + "'s colour pair and the warning goes.";
+                if (array_length(_same) > 1)
+                {
+                    _btip += " These actors have the same colours, so they change too: ";
+                    for (var sm = 1; sm < array_length(_same); sm++)
+                    {
+                        if (sm > 1) { _btip += ", "; }
+                        _btip += proj.actors[_same[sm]].name;
+                    }
+                    _btip += ".";
+                }
+                _btip += " You can Undo this.";
+                if (ui_button("act_colfix", _fx2, _py, _fw2, 32, ui_text_fit("Use " + _ptn + "'s colours", global.f_bold, _fw2 - 24), _btip, BTN_NORMAL))
+                {
+                    undo_mark_full("actcolfix" + string(current_time));
+                    actor_cols_fix(_alloc, sel_actor);
+                    proj_dirty = true;
+                }
+                _py += 40;
+            }
+            _yend = _py;
         }
-        else
-        {
-            _msg += "ADAM puts actors with matching colours on the same pair automatically.";
-        }
-        draw_set_font(global.f_small);
-        var _mh = max(64, ceil(ui_sh_ext(_msg, _fw2 - 20)) + 14);
-        ui_rrect(_fx2, _y + 18, _fx2 + _fw2, _y + 18 + _mh, 8, global.TH.inset_top, global.TH.inset_bot, 0.8);
-        var _mc = global.TH.text_dim;
-        if (_kind == 1) { _mc = global.TH.warn; }
-        ui_text_wrap(_fx2 + 10, _y + 24, _msg, _mc, _fw2 - 20, global.f_small, 1);
-        _yend = _y + 18 + _mh;
     }
     // the content height measured this frame, used by ui_scroll_begin next frame
     ds_map_replace(ui_scroll, "act_props_h", _yend + _soff - _sy1 + 12);
@@ -1378,9 +1758,16 @@ function lvl_places_selftest(_file)
     _c.from_level = _kf[0];
     _c.to_level = _kf[1];
     _c.lvl_mask = _kf[2];
-    // the disk: version 25, LG_POS table = each level's place, A_LAST = $8000 | bits
+    // the disk: version 26, LG_POS table = each level's place, A_LAST = $8000 | bits
     var _ka = [_a.from_level, _a.to_level, _a.lvl_mask];
     _a.lvl_mask = 0x2c;
+    // speed on a level (version 26): level 3 its own, level 2 set to level 1's = not its own
+    var _kspd = [_a.speed, _a.lvl_spd];
+    _a.lvl_spd = array_create(LEVEL_MAX, 0);
+    _a.speed = 2;
+    actor_lvl_speed_set(_a, 2, 7);
+    actor_lvl_speed_set(_a, 1, 2);
+    lvt_check(_out, "speed: level 3 its own 7, level 2 as level 1", actor_lvl_speed(_a, 2) == 7 && _a.lvl_spd[2] == 7 && _a.lvl_spd[1] == 0 && actor_lvl_speed(_a, 1) == 2);
     var _r = adam_data_block(proj);
     _a.from_level = _ka[0];
     _a.to_level = _ka[1];
@@ -1389,11 +1776,17 @@ function lvl_places_selftest(_file)
     var _ver = (buffer_peek(_bf, 4, buffer_u8) << 8) | buffer_peek(_bf, 5, buffer_u8);
     var _lg = peek32(_bf, 116);
     var _pos = peek32(_bf, _lg + 52);
-    lvt_check(_out, "disk: version 25", _ver == 25);
+    lvt_check(_out, "disk: version 26", _ver == 26);
     var _alast = peek32(_bf, 40) + 70;
     var _alv = (buffer_peek(_bf, _alast, buffer_u8) << 8) | buffer_peek(_bf, _alast + 1, buffer_u8);
     lvt_check(_out, "disk: actor 0 A_LAST = $802c (got " + string(_alv) + ")", _alv == 0x802c);
     lvt_check(_out, "disk: LG_POS table written", _pos > 0);
+    var _spdt = peek32(_bf, _lg + 56);
+    lvt_check(_out, "disk: LG_SPD table written", _spdt > 0);
+    if (_spdt > 0)
+    {
+        lvt_check(_out, "disk: actor 0 speed on levels 1..3 = 0, 0, 7", buffer_peek(_bf, _spdt, buffer_u8) == 0 && buffer_peek(_bf, _spdt + 1, buffer_u8) == 0 && buffer_peek(_bf, _spdt + 2, buffer_u8) == 7);
+    }
     if (_pos > 0)
     {
         var _want = [[_b0[0] + 8, _b0[1]], [_l2[0] + 16, _l2[1]], [_l3[0], _l3[1]]];
@@ -1409,6 +1802,11 @@ function lvl_places_selftest(_file)
     // save and load
     var _re = project_from_loaded(json_parse(json_stringify(proj)));
     lvt_check(_out, "save and load keeps the level places", _re.actors[0].lvl_at[1][0].x == _l2[0] + 16 && _re.actors[0].lvl_at[2][0].x == _l3[0]);
+    lvt_check(_out, "save and load keeps the level speeds", _re.actors[0].lvl_spd[2] == 7 && _re.actors[0].lvl_spd[1] == 0);
+    actor_lvl_speed_set(_a, 0, 7);
+    lvt_check(_out, "speed: level 1 set to 7, level 3's own 7 goes", _a.lvl_spd[2] == 0 && actor_lvl_speed(_a, 2) == 7);
+    _a.speed = _kspd[0];
+    _a.lvl_spd = _kspd[1];
     // the world moves under the actors: level places move too
     actor_copies_shift(_a, 16, 99999, 99999);
     lvt_check(_out, "world shift moves level places", _a.lvl_at[1][0].x == _l2[0] + 32 && _a.lvl_at[2][0].x == _l3[0] + 16);

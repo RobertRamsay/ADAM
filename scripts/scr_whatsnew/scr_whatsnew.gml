@@ -9,6 +9,14 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.4.1",
+            items : [
+                "Actors page: a speed for each level. Set 'Places on level' to a level and change Speed there: the actor goes at that speed on that level only. Levels you do not change keep its usual speed.",
+                "Sprite colour pairs: when there are more colour sets than pairs, ADAM now plans which actors share, so the ones with the closest colours share and a lone actor gets a tile world's single sprite.",
+                "Actors page: a 'Sprite colour pairs' chart shows each pair's 3 colours and the actors on it. An actor shown in borrowed colours has a yellow '!' on the stage, and 'Use ...'s colours' under its settings fixes it in one click (you can Undo it)."
+            ]
+        },
+        {
             ver : "1.4.0",
             items : [
                 "Actors page: 'On levels' - a switch for each level, so an actor can skip levels: a moving enemy only on levels 3, 4 and 6. 'Joins on level' and 'Leaves after level' still set a run of levels.",
