@@ -1,6 +1,6 @@
 {
-    "version" : "1.4.0",
+    "version" : "1.4.1",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "Actors can skip levels (Actors page 'On levels': only on levels 3, 4 and 6, say), and bouncy tiles a platform player springs off (Tiles page 'Bouncy')."
+    "notes" : "A speed for each level (Actors page: set 'Places on level', then Speed), and a 'Sprite colour pairs' chart with a one-click fix for actors shown in borrowed colours."
 }
