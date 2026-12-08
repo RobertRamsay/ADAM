@@ -124,8 +124,10 @@ LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit
 LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
 LG_GOAL     equ 32         ; 10 words (version 23): things to collect on each level (the goal counter / WHEN 24)
 LG_POS      equ 52         ; long (version 24): offset of the level places table (LP_*), 0 = every level uses A_X / A_Y
-LG_SIZE     equ 56
+LG_SPD      equ 56         ; long (version 26): offset of the level speeds table (LSP_*), 0 = every level uses A_SPD
+LG_SIZE     equ 60
 LP_SIZE     equ 40         ; level places: per disk actor 10 x (x word, y word), where it starts on levels 1..10
+LSP_SIZE    equ 10         ; level speeds: per disk actor 10 bytes, its speed on levels 1..10 (0 = A_SPD)
 
 ; a BOB frame (version 14): this header, then the mask and the planes (A_BSIZE's size);
 ; bob_draw only blits the part where something is drawn
@@ -1452,6 +1454,33 @@ level_place:
 .r          movem.l (sp)+,d0-d2/a0-a1
             rts
 
+; Actor d7's own speed on level v_level (version 26, Actors page Speed on level 2 or later):
+; d0 = the logic block's LG_SPD table byte (LSP_SIZE bytes per disk actor, one per level)
+; when it is not 0; else d0 is left as it is (A_SPD). Keeps the other registers. Called by
+; init_actors (A_FAST still adds to it).
+level_speed:
+            movem.l d1-d2/a0,-(sp)
+            move.l  v_logic(a5),d1
+            beq.s   .r
+            move.l  d1,a0
+            move.l  LG_SPD(a0),d1
+            beq.s   .r
+            lea     0(a4,d1.l),a0           ; the table
+            move.w  v_level(a5),d1
+            subq.w  #1,d1
+            cmp.w   #9,d1
+            bls.s   .l
+            moveq   #0,d1
+.l          move.w  d7,d2
+            mulu    #LSP_SIZE,d2
+            add.w   d2,d1                   ; this actor's byte for this level
+            moveq   #0,d2
+            move.b  0(a0,d1.w),d2
+            beq.s   .r
+            move.w  d2,d0
+.r          movem.l (sp)+,d1-d2/a0
+            rts
+
 ; Every actor back to its start for the level: fills v_arec (the address of
 ; each actor's A_* record, all MAX_ACT of them), then for each actor on the
 ; disk sets its v_* state from its record - place, speed (A_SPD + 1 every
@@ -1505,6 +1534,7 @@ init_actors:
             move.w  A_X(a2),v_ax(a5,d5.w)
             move.w  A_Y(a2),v_ay(a5,d5.w)
             move.w  A_SPD(a2),d0            ; faster on later levels
+            bsr     level_speed             ; (or its own speed on this level)
             move.w  A_FAST(a2),d1
             beq.s   .spd
             moveq   #0,d2

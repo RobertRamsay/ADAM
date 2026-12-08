@@ -615,6 +615,23 @@ function level_remove(_i)
         for (var m2 = max(_i, 1); m2 < LEVEL_MAX - 1; m2++) { _ac.lvl_at[m2] = _ac.lvl_at[m2 + 1]; }
         _ac.lvl_at[LEVEL_MAX - 1] = [];
         _ac.lvl_at[0] = [];
+        // its own speed on a level the same way; removing level 1 makes level 2's speed its speed,
+        // and later levels that went at level 1's keep that speed as their own
+        if (_i == 0 && _ac.lvl_spd[1] > 0)
+        {
+            for (var m4 = 2; m4 < LEVEL_MAX; m4++)
+            {
+                if (_ac.lvl_spd[m4] == 0) { _ac.lvl_spd[m4] = _ac.speed; }
+            }
+            _ac.speed = _ac.lvl_spd[1];
+        }
+        for (var m5 = max(_i, 1); m5 < LEVEL_MAX - 1; m5++) { _ac.lvl_spd[m5] = _ac.lvl_spd[m5 + 1]; }
+        _ac.lvl_spd[LEVEL_MAX - 1] = 0;
+        _ac.lvl_spd[0] = 0;
+        for (var m6 = 1; m6 < LEVEL_MAX; m6++)     // (the same as level 1's again: not its own)
+        {
+            if (_ac.lvl_spd[m6] == _ac.speed) { _ac.lvl_spd[m6] = 0; }
+        }
     }
 }
 

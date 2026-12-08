@@ -558,6 +558,13 @@ function disk_expand(_p, _warn = undefined)
             if (lv > 0 && _p.levels_on && actor_lvl_own(_acts[_ai], lv)) { array_push(_ac.disk_lvl, actor_lvl_xy(_acts[_ai], _pk, lv)); }
             else { array_push(_ac.disk_lvl, [_ac.x, _ac.y]); }
         }
+        // disk_spd[i] = its own speed on level i + 1 (1..8), 0 = A_SPD (levels off: none) - the
+        // LG_SPD table (version 26)
+        _ac.disk_spd = array_create(LEVEL_MAX, 0);
+        if (_p.levels_on)
+        {
+            for (var sv = 1; sv < LEVEL_MAX; sv++) { _ac.disk_spd[sv] = clamp(_acts[_ai].lvl_spd[sv], 0, 8); }
+        }
         _ac.disk_type = _out[d][1];
         _ac.disk_fire = -1;
         var _f = _acts[_ai].fire;
@@ -922,6 +929,8 @@ function adam_data_block_raw(_p, _measure = false)
     var _player = -1;
     var _lvpos = [];                    // each disk actor's x, y on levels 1..10 (LG_POS, version 24)
     var _lvown = false;                 // some actor starts somewhere else on some level
+    var _lvspd = [];                    // each disk actor's own speed on levels 1..10, 0 = A_SPD (LG_SPD, version 26)
+    var _spdown = false;                // some actor has a speed of its own on some level
     for (var a2 = 0; a2 < _na; a2++)
     {
         var _ac = _acts[a2];
@@ -1007,6 +1016,11 @@ function adam_data_block_raw(_p, _measure = false)
         }
         be16(_b, clamp(_ac.role, 0, 12));
         be16(_b, clamp(_ac.speed, 1, 8));
+        for (var sp = 0; sp < LEVEL_MAX; sp++)
+        {
+            array_push(_lvspd, _ac.disk_spd[sp]);
+            if (_ac.disk_spd[sp] > 0) { _spdown = true; }
+        }
         be16(_b, _vis);
         be16(_b, _left);
         be16(_b, _up);
@@ -1752,10 +1766,20 @@ function adam_data_block_raw(_p, _measure = false)
     // where it starts on levels 1..10 (actor lvl_at; engine level_place copies them into A_X / A_Y)
     var _lg_pos = buffer_tell(_b);
     be32(_b, 0);
+    be32(_b, 0);                        // LG_SPD (version 26), filled in below
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
         for (var lw = 0; lw < array_length(_lvpos); lw++) { be16(_b, _lvpos[lw]); }
+    }
+    // version 26: LG_SPD = offset of the level speeds table, 0 = none (every actor goes at A_SPD
+    // on every level). The table (engine.s LSP_SIZE): per disk actor, 10 bytes - its own speed on
+    // levels 1..10, 0 = A_SPD (actor lvl_spd, Actors page Speed on level 2+; engine level_speed)
+    var _lg_spd = _lg_pos + 4;
+    if (_spdown)
+    {
+        poke32(_b, _lg_spd, buffer_tell(_b));
+        for (var lsw = 0; lsw < array_length(_lvspd); lsw++) { buffer_write(_b, buffer_u8, _lvspd[lsw]); }
     }
     buf_align(_b, 8);
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
@@ -1834,6 +1858,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 26: LG_SPD (an actor's own speed on each level)
     // 25: A_LAST bit 15 = bits 0..9 are the levels the actor is on (Actors page 'On levels')
     // 24: LG_POS (an actor's own place on each level)
     // 23: LG_GOAL (a goal of its own for each level; WHEN 24 / the goal counter use it)
@@ -1844,7 +1869,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 25);
+    poke16(_b, 4, 26);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2442,7 +2467,7 @@ function dev_cli_build()
 
 /// Dev tool (ADAM_DEV_TOOLS): a PNG of every page, then quit.
 ///     Runner.exe -game data.win -adam_shots in.adam outdir [-adam_shots_w 1920 -adam_shots_h 1080] [-adam_shots_tut]
-///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
+///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
 /// -adam_shots_tut shoots shot_tut_pages instead: pages with one tutorial step showing.
 /// The window is set to that size at 100% scale, the mouse is ignored and nothing is
 /// saved (no autosave, settings or window place), so the session is unchanged.
@@ -2506,6 +2531,7 @@ function dev_cli_shots()
         for (var q2 = 0; q2 < _n - 1; q2++)
         {
             if (parameter_string(q2) == "-adam_shots_lvl") { place_level_set(clamp(real(parameter_string(q2 + 1)) - 1, 0, LEVEL_MAX - 1)); }
+            if (parameter_string(q2) == "-adam_shots_actor") { sel_actor = clamp(real(parameter_string(q2 + 1)) - 1, 0, max(0, array_length(proj.actors) - 1)); }
         }
         return true;
     }

@@ -158,6 +158,7 @@ def build(proj, aga):
     # actor records (H_ACTORS 40, engine.s A_*, 74 bytes each; scr_adf '// actor records')
     off_act=len(blob)
     lvpos=[]; lvown=False                  # each actor's x, y on levels 1..10 (LG_POS), some differ from A_X / A_Y
+    lvspd=[]                               # each actor's own speed on levels 1..10, 0 = A_SPD (LG_SPD, version 26)
     for i,a in enumerate(actors):
         s=proj['sprites'][a['sprite']]
         bw,bh=asize(a)
@@ -184,6 +185,8 @@ def build(proj, aga):
         for lx,ly in (a.get('lvl_xy') or [(a['x'],a['y'])]*10)[:10]:
             lvpos+=[max(0,min(lx,ww-bw)),max(0,min(ly,wh-bhy))]
             if (lvpos[-2],lvpos[-1])!=(ax,ay): lvown=True
+        # version 26: its own speed on each level (a['lvl_spd'] = 10 numbers, 0 = A_SPD; none = A_SPD everywhere)
+        lvspd+=[max(0,min(8,v)) for v in (list(a.get('lvl_spd') or [])+[0]*10)[:10]]
         blob+=struct.pack('>HHHHHHHHHHHL',ax,ay,a['role'],a['speed'],int(a['visible']),int(a['left']),up,bx0,by0,bx1,by1,spr_offs[i])
         aflags=0                                       # A_AMODE bit 0: 8 directions, bit 1: Fire, bit 2: Hit / Die
         nmain=len(plans[i])-(2 if hd_used(a) else 0) if plans[i] else 0
@@ -545,6 +548,7 @@ def build(proj, aga):
     # version 23: + LG_GOAL, 10 words = things to collect on each level: the game's goal (0 = no goal
     # counter), or proj['level_goal'][i] (0 = the game's) on a level after the first
     # version 24: + LG_POS (long) and the level places table after it (only when some actor has one)
+    # version 26: + LG_SPD (long) after LG_POS, the level speeds table after the places (only when used)
     off_logic=0
     lt=(list(proj.get('level_time',[]))+[0]*10)[:10]
     g0=proj['game']['goal'] if proj.get('game') else 0
@@ -559,8 +563,14 @@ def build(proj, aga):
     blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys])+struct.pack('>10H',*lg))
     # version 24: LG_POS = offset of the level places table (engine.s LP_SIZE: per actor 10 x (x, y)),
     # 0 = every actor starts at A_X / A_Y on every level
-    blob.extend(struct.pack('>L',len(blob)+4 if lvown else 0))
+    blob.extend(struct.pack('>L',len(blob)+8 if lvown else 0))
+    lgspd=len(blob); blob.extend(struct.pack('>L',0))
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
+    # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
+    # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level
+    if any(lvspd):
+        blob[lgspd:lgspd+4]=struct.pack('>L',len(blob))
+        blob.extend(bytes(lvspd))
     align(8)
     # disk 2 block (H_DISK2 108, engine.s D2_*; scr_adf '// disk 2'): the buffers' offsets are filled in below
     off_d2=0
@@ -603,7 +613,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',25,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',26,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic)

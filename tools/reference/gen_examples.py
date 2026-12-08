@@ -813,22 +813,87 @@ def scroll_across(p):
 
 # as actors_alloc_channels in scr_ws_actors: each actor's hardware sprite (pair x 2 + 0 / 1,
 # -1 = a BOB); actors with the same 12-bit colours share a pair (a tile world or a scroll
-# across has only one sprite in pair 3) -> (channels, clashes, first actor on each pair)
+# across has only one sprite in pair 3) -> (channels, clashes, first actor on each pair).
+# Cast order first (alloc_greedy); with a clash, the plan (alloc_planned) when it has fewer.
 def alloc(p):
-    acts=p['actors']; key=['']*4; used=[0]*4; owner=[-1]*4; chan=[]; conf=[]; bob=bob_flags(p)
+    acts=p['actors']; bob=bob_flags(p)
     cap=[2,2,2,1] if (p.get('tiles_on') or scroll_across(p)) else [2,2,2,2]     # a tile world loses sprite 7 (DDFSTRT $30)
-    for i,a in enumerate(acts[:7] if p.get('tiles_on') else acts[:32]):
+    n=len(acts[:7] if p.get('tiles_on') else acts[:32])
+    keys=['' if bob[i] else str([q(c) for c in p['sprites'][acts[i]['sprite']]['cols']]) for i in range(n)]
+    r=alloc_greedy(n,bob,keys,cap)
+    if sum(r[1])>0:
+        r2=alloc_planned(n,bob,keys,cap,[p['sprites'][acts[i]['sprite']]['cols'] for i in range(n)])
+        if sum(r2[1])<sum(r[1]): r=r2
+    return r
+
+def alloc_greedy(n,bob,keys,cap):
+    # actors_alloc_greedy: in cast order, a pair of its colours with room, else an empty pair,
+    # else any pair with room (a clash)
+    key=['']*4; used=[0]*4; owner=[-1]*4; chan=[]; conf=[]
+    for i in range(n):
         if bob[i]: chan.append(-1); conf.append(False); continue
-        k=str([q(c) for c in p['sprites'][a['sprite']]['cols']]); pp=-1; cf=False
+        k=keys[i]; pp=-1; cf=False
         for j in range(4):
             if pp<0 and used[j]==1 and cap[j]>1 and key[j]==k: pp=j
         for j in range(4):
             if pp<0 and used[j]==0: pp=j
         for j in range(4):
             if pp<0 and used[j]<cap[j]: pp=j; cf=True
+        if pp<0: chan.append(-1); conf.append(False); continue
         if used[pp]==0: key[pp]=k; owner[pp]=i
         chan.append(pp*2+used[pp]); used[pp]+=1; conf.append(cf)
     return chan,conf,owner
+
+def alloc_planned(n,bob,keys,cap,cols):
+    # actors_alloc_planned: colour sets; while they need more pairs than there are, the two sets
+    # with an odd number of actors and the closest colours (cols_dist) share; then sets, most
+    # actors first (ties in order of first use), take empty whole pairs two at a time, one left
+    # over takes the single sprite (else an empty pair); the rest share any pair with room
+    chan=[-1]*n; conf=[False]*n; used=[0]*4; owner=[-1]*4; sets=[]
+    for i in range(n):
+        if bob[i]: continue
+        for s in sets:
+            if s[0]==keys[i]: s[1].append(i); break
+        else: sets.append((keys[i],[i]))
+    c2=sum(1 for c in cap if c==2); c1=4-c2
+    while True:
+        whole=sum(len(s[1])//2 for s in sets); odd=sum(len(s[1])%2 for s in sets)
+        if whole<=c2 and whole+odd<=c2+c1: break
+        best=None
+        for ia in range(len(sets)):
+            if len(sets[ia][1])%2==0: continue
+            for ib in range(ia+1,len(sets)):
+                if len(sets[ib][1])%2==0: continue
+                d=cols_dist(cols[sets[ia][1][0]],cols[sets[ib][1][0]])
+                if best is None or d<best[0]: best=(d,ia,ib)
+        if best is None: break
+        sets[best[1]][1].extend(sets[best[2]][1]); del sets[best[2]]
+    for _,acts in sorted(sets,key=lambda s:-len(s[1])):
+        ai=0
+        while ai<len(acts):
+            left=len(acts)-ai; pp=-1
+            if left>=2:
+                for j in range(4):
+                    if pp<0 and used[j]==0 and cap[j]==2: pp=j
+            for j in range(4):
+                if pp<0 and used[j]==0 and cap[j]==1: pp=j
+            for j in range(4):
+                if pp<0 and used[j]==0: pp=j
+            if pp<0: break
+            owner[pp]=acts[ai]
+            while ai<len(acts) and used[pp]<cap[pp]:
+                chan[acts[ai]]=pp*2+used[pp]; used[pp]+=1; ai+=1
+    for i in range(n):
+        if bob[i] or chan[i]>=0: continue
+        for j in range(4):
+            if chan[i]<0 and used[j]<cap[j]: chan[i]=j*2+used[j]; used[j]+=1
+    for i in range(n):
+        if not bob[i] and chan[i]>=0: conf[i]=keys[i]!=keys[owner[chan[i]//2]]
+    return chan,conf,owner
+
+def cols_dist(ca,cb):
+    # actor_cols_dist: the sum of the squared red, green and blue differences of 3 colours
+    return sum((((int(x)>>s)&255)-((int(y)>>s)&255))**2 for x,y in zip(ca[:3],cb[:3]) for s in (16,8,0))
 
 # whole-colour line blending for copper bars - as COPPER_BLEND / copper_blend_lines in scr_gfx
 COPPER_BLEND='AAAABAAABAABABABBABBBABBBB'
@@ -955,6 +1020,9 @@ def disk_project(p):
                 if own: xy.append((own[pk]['x'],own[pk]['y']) if pk<len(own) else (a['x'],a['y']))
                 else: xy.append((a['x'],a['y']))
             a['lvl_xy']=xy
+        # its own speed on later levels (scr_adf disk_expand disk_spd): a['lvl_spd'][lv] 1..8, 0 = its speed
+        ls=a.pop('lvl_spd',None)
+        if ls and p.get('levels_on'): a['lvl_spd_d']=[0]+[max(0,min(8,v)) for v in (list(ls)+[0]*10)[1:10]]
         a['_type']=typ
         f=a.get('fire',-1)
         a['_fire']=first[f] if 0<=f<len(first) and first[f]>=0 else -1
@@ -1039,6 +1107,7 @@ def to_builder(p):
                pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
                type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),last=a.get('to_level',10),lvlmask=a.get('lvl_mask',0),**{'from':a['from_level'],'fast':a['faster_every']})
         if a.get('lvl_xy'): d['lvl_xy']=a['lvl_xy']      # version 24: its place on each level (disk_project)
+        if a.get('lvl_spd_d'): d['lvl_spd']=a['lvl_spd_d']   # version 26: its speed on each level (disk_project)
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
         acts.append(d)
