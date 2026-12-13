@@ -86,6 +86,19 @@ function about_draw(_gw, _gh)
     }
 
     // ---------- buttons ----------
+    if (update_latest != "")
+    {
+        var _ulab = "Get ADAM " + update_latest;
+        draw_set_font(global.f_bold);
+        var _uw = max(150, ceil(ui_sw(_ulab)) + 32);
+        var _ux = _x2 - 140 - 12 - _uw;
+        var _up = 0.5 + 0.5 * sin(current_time / 280);
+        ui_glow(_ux, _y2 - 52, _ux + _uw, _y2 - 16, global.TH.radius, global.TH.accent2, (0.35 + 0.65 * _up) * _a);
+        if (ui_button("about_update", _ux, _y2 - 52, _uw, 36, _ulab, "Download ADAM " + update_latest + "|Opens the ADAM page on itch.io to download the new version.", BTN_ON))
+        {
+            url_open(update_url);
+        }
+    }
     if (ui_button("about_close", _x2 - 140, _y2 - 52, 120, 36, "Close", "Close|Goes back to ADAM. Esc does the same.", BTN_ACCENT))
     {
         about_active = false;

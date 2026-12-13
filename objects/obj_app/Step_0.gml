@@ -74,6 +74,10 @@ if (keyboard_check_pressed(vk_f12) && keyboard_check(vk_shift))
 {
     pro_preview_toggle();
 }
+if (keyboard_check_pressed(vk_f9) && keyboard_check(vk_shift))
+{
+    update_preview_toggle();
+}
 
 // step right back while another window (FS-UAE) has the focus, so the
 // emulator gets the CPU and GPU instead of ADAM redrawing at full speed
@@ -177,6 +181,7 @@ var _edition = "Lite";
 if (pro_edition()) { _edition = "Pro"; }
 var _cap = "ADAM " + _edition + " " + ADAM_VERSION + " - " + proj.name + "  (" + machine_cur().name + ")";
 if (proj_dirty) { _cap += " *"; }
+if (update_latest != "") { _cap += "  [Update " + update_latest + " available]"; }
 if (_cap != caption_last)
 {
     caption_last = _cap;
