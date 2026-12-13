@@ -242,6 +242,90 @@ function actor_copy_set(_ac, _k, _px, _py)
     _e.y = _py;
 }
 
+// ---------------------------------------------------------------------------
+// Snap grid (Actors stage and Tiles map): grid_on / grid_size, saved in the settings ini.
+// Dragged actors snap their top-left corner to it; Ctrl held places them anywhere. The
+// Start X / Y steppers are never snapped.
+// ---------------------------------------------------------------------------
+
+/// World coordinate _v on the grid (as it is when the grid is off or Ctrl is held)
+function grid_snap(_v)
+{
+    if (!grid_on || keyboard_check(vk_control)) { return _v; }
+    return round(_v / grid_size) * grid_size;
+}
+
+/// Starts a drag at the mouse: the actor only moves once the mouse has moved, so a click
+/// on an actor off the grid does not snap it (nor give it a place of its own on a level)
+function grid_drag_start()
+{
+    grid_drag_mx = ui_mx;
+    grid_drag_my = ui_my;
+    grid_drag_moved = false;
+}
+
+/// True once the mouse has moved 3 pixels or more since grid_drag_start
+function grid_drag_live()
+{
+    if (!grid_drag_moved && point_distance(ui_mx, ui_my, grid_drag_mx, grid_drag_my) >= 3) { grid_drag_moved = true; }
+    return grid_drag_moved;
+}
+
+/// Grid lines every _step world pixels over a view of the world drawn at (_dx, _dy), world
+/// pixel (_ox, _oy) at its top-left, _vw x _vh world pixels at _scale. Every 4th line a
+/// little brighter. Nothing when the lines would be under 4 screen pixels apart.
+function grid_draw(_dx, _dy, _ox, _oy, _vw, _vh, _scale, _step, _alpha)
+{
+    if (_step * _scale < 4) { return; }
+    var _x2 = _dx + _vw * _scale;
+    var _y2 = _dy + _vh * _scale;
+    var _gx = ceil(_ox / _step) * _step;
+    while (_gx <= _ox + _vw)
+    {
+        var _sx = _dx + (_gx - _ox) * _scale;
+        var _a = _alpha;
+        if ((_gx div _step) mod 4 == 0) { _a = _alpha * 2; }
+        draw_set_alpha(_a);
+        draw_line_colour(_sx, _dy, _sx, _y2, c_white, c_white);
+        _gx += _step;
+    }
+    var _gy = ceil(_oy / _step) * _step;
+    while (_gy <= _oy + _vh)
+    {
+        var _sy = _dy + (_gy - _oy) * _scale;
+        var _b = _alpha;
+        if ((_gy div _step) mod 4 == 0) { _b = _alpha * 2; }
+        draw_set_alpha(_b);
+        draw_line_colour(_dx, _sy, _x2, _sy, c_white, c_white);
+        _gy += _step;
+    }
+    draw_set_alpha(1);
+}
+
+/// Width of grid_controls
+function grid_controls_w()
+{
+    draw_set_font(global.f_body);
+    return 54 + ui_sw("Grid") + 10 + 86;
+}
+
+/// The Grid switch and its size, at (_x, _y), 30 high; _where = "stage" or "map" (help text)
+function grid_controls(_id, _x, _y, _where)
+{
+    var _gh = "Grid|Shows a grid over the " + _where + "; actors you drag snap to it (their top-left corner). Hold Ctrl while dragging to place one anywhere, or type any position in Start X / Y (Actors page).";
+    if (_where == "map") { _gh += " The tile cells are outlined too."; }
+    var _was = grid_on;
+    grid_on = ui_toggle(_id, _x, _y + 3, "Grid", grid_on, _gh);
+    var _gi = max(0, array_get_index(global.GRID_SIZES, grid_size));
+    var _ni = ui_dropdown(_id + "_size", _x + grid_controls_w() - 86, _y, 86, 30, global.GRID_NAMES, _gi, "Grid size|How far apart the grid lines are, in Amiga pixels.");
+    if (_ni != _gi)
+    {
+        grid_size = global.GRID_SIZES[_ni];
+        grid_on = true;
+    }
+    if (_was != grid_on || _ni != _gi) { settings_save(); }
+}
+
 /// Moves place _k of actor _ac to (_px, _py) on level 1 (and every level without places of its own)
 function actor_copy_set_base(_ac, _k, _px, _py)
 {
@@ -879,6 +963,12 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         draw_rectangle_colour(_fx + _fw - _sxo * _scale, _fy, _fx + _fw - 1, _fy + _fh - 1, c_black, c_black, c_black, c_black, false);
         draw_set_alpha(1);
     }
+    if (grid_on)
+    {
+        ui_scissor(_fx, _fy, _fw, _fh);
+        grid_draw(_fx, _fy, _ox, _oy, BD_W, BD_H, _scale, grid_size, 0.12);
+        ui_scissor_reset();
+    }
 
     var _sthelp = "Stage|Drag actors to set where they start. Hidden actors are drawn faded.";
     if (proj.tiles_on) { _sthelp = "Stage|A screen of the tile world round the selected actor: drag actors to set where they start. To place them anywhere on the map, use the Map on the Tiles page."; }
@@ -917,16 +1007,18 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         act_drag_dx = ui_mx - (_fx + (_gxy[0] - _ox) * _scale);
         act_drag_dy = ui_my - (_fy + (_gxy[1] - _oy) * _scale);
         undo_mark("actdrag" + string(current_time));
+        grid_drag_start();
         ui_take_click();
     }
     if (!ui_held) { act_drag = false; }
-    // dragging: keep the grab offset, clamp so the whole actor stays in the world
-    if (act_drag && _na > 0)
+    // dragging: keep the grab offset, snap to the grid (grid_snap), clamp so the whole
+    // actor stays in the world
+    if (act_drag && _na > 0 && grid_drag_live())
     {
         var _ad = proj.actors[sel_actor];
         var _dd = actor_dims(_ad);
         if (act_drag_copy >= actor_place_count(_ad)) { act_drag_copy = 0; }
-        actor_copy_set(_ad, act_drag_copy, clamp(round((ui_mx - act_drag_dx - _fx) / _scale) + _ox, 0, world_w() - _dd[0]), clamp(round((ui_my - act_drag_dy - _fy) / _scale) + _oy, 0, world_h() - _dd[1]));
+        actor_copy_set(_ad, act_drag_copy, clamp(grid_snap(round((ui_mx - act_drag_dx - _fx) / _scale) + _ox), 0, world_w() - _dd[0]), clamp(grid_snap(round((ui_my - act_drag_dy - _fy) / _scale) + _oy), 0, world_h() - _dd[1]));
         proj_dirty = true;
     }
     // draw back to front: lower channels are in front on the Amiga. Clipped to the stage, so
@@ -1101,6 +1193,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         ui_rrect(_gx + 14, _gy + 14, _gx + 14 + _tw, _gy + 38, 10, global.TH.btn_top, global.TH.btn_bot, 0.95);
         ui_text(_gx + 24, _gy + 26, _txt, global.TH.warn, fa_left, fa_middle, global.f_small, 1);
     }
+    // under the stage: the grid at the right, 'Places on level' (or a hint) to its left
+    var _gcw = grid_controls_w();
+    var _gcx = _fx + _fw - _gcw;
+    grid_controls("act_grid", _gcx, _fy + _fh + 10, "stage");
     var _nlv = 0;
     if (proj.levels_on) { _nlv = min(LEVEL_MAX, array_length(proj.levels)); }
     if (_nlv >= 2)
@@ -1110,7 +1206,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         var _rowy = _fy + _fh + 10;
         var _rbw = 150;
         var _rw0 = 120 + 8 + 110 + 12 + _rbw;
-        var _rx = floor((_cx1 + _cx2 - _rw0) / 2);
+        var _rx = max(_fx, min(floor((_cx1 + _cx2 - _rw0) / 2), _gcx - 16 - _rw0));
         ui_text(_rx, _rowy + 15, "Places on level", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
         var _nplv = ui_stepper("act_plvl", _rx + 128, _rowy, 110, _plv + 1, 1, _nlv, "Places on level|The stage shows where actors start on this level, and only the actors on it. Drag one here on level 2 or later and it starts there on this level only - level 1 and the other levels keep their places. An actor you have not moved on a level starts where it does on level 1. (In a tile world this also picks the map shown: Tiles page 'Map for'.)") - 1;
         if (_nplv != _plv) { place_level_set(_nplv); }
@@ -1135,7 +1231,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     }
     else
     {
-        ui_text((_cx1 + _cx2) / 2, _fy + _fh + 22, "Drag actors to place them. Behaviour, speed and picture are on the right.", global.TH.text_faint, fa_center, fa_middle, global.f_small, 1);
+        ui_text((_fx + _gcx - 16) / 2, _fy + _fh + 25, ui_text_fit("Drag actors to place them. Behaviour, speed and picture are on the right.", global.f_small, _gcx - 16 - _fx), global.TH.text_faint, fa_center, fa_middle, global.f_small, 1);
     }
 
     // ---------------- properties ----------------

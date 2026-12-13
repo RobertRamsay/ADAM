@@ -2307,6 +2307,9 @@ function settings_load()
     auto_tutorials = ini_read_real("ui", "auto_tutorials", 1) == 1;
     ui_scale_pref = ini_read_real("ui", "scale", 0);
     start_fullscreen = ini_read_real("ui", "fullscreen", 1) == 1;
+    grid_on = ini_read_real("ui", "grid", 0) == 1;
+    grid_size = ini_read_real("ui", "grid_size", 8);
+    if (array_get_index(global.GRID_SIZES, grid_size) < 0) { grid_size = 8; }
     wsave_x = ini_read_real("window", "x", -1);
     wsave_y = ini_read_real("window", "y", -1);
     wsave_w = ini_read_real("window", "w", -1);
@@ -2369,6 +2372,10 @@ function settings_save()
     var _ca = 0;
     if (crash_ask) { _ca = 1; }
     ini_write_real("ui", "crash_ask", _ca);
+    var _gr = 0;
+    if (grid_on) { _gr = 1; }
+    ini_write_real("ui", "grid", _gr);
+    ini_write_real("ui", "grid_size", grid_size);
     ini_write_real("window", "x", wsave_x);
     ini_write_real("window", "y", wsave_y);
     ini_write_real("window", "w", wsave_w);

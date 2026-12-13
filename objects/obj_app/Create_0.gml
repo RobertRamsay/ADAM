@@ -32,6 +32,8 @@ wsave_h = -1;
 wsave_timer = 0;
 global.UI_SCALE_NAMES = ["Auto (fits your screen)", "100%", "125%", "150%", "175%", "200%", "250%", "300%"];
 global.UI_SCALE_VALUES = [0, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+global.GRID_SIZES = [4, 8, 16, 32];          // the snap grid's steps in pixels (grid_size)
+global.GRID_NAMES = ["4 px", "8 px", "16 px", "32 px"];
 global.pro_preview = ADAM_PRO;  // edition the editor acts as; Shift+F12 flips it in dev builds (pro_preview_toggle)
 
 // ---------- systems ----------
@@ -344,6 +346,11 @@ act_camy = 0;
 act_drag_dx = 0;
 act_drag_dy = 0;
 act_drag_copy = 0;           // the place being dragged: 0 the actor itself, k its copy k (actor_copy_xy)
+grid_on = false;             // Actors stage / Tiles map: show a grid and snap dragged actors to it (settings ini [ui] grid)
+grid_size = 8;               // its step in pixels, one of global.GRID_SIZES (settings ini [ui] grid_size)
+grid_drag_mx = 0;            // where the mouse was pressed to drag an actor (grid_drag_start)
+grid_drag_my = 0;
+grid_drag_moved = false;     // the mouse has moved since: the actor follows it (grid_drag_live)
 logic_resort = false;
 logic_reveal = -1;          // rule struct to scroll into view next frame (-1 = none)
 logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes

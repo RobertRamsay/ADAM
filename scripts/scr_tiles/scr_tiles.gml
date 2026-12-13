@@ -1624,6 +1624,12 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
     ui_rrect(_dx - 4, _dy - 4, _dx + _vw * _sc + 4, _dy + _vh * _sc + 4, 8, c_black, c_black, 0.35);
     tile_map_draw(_dx, _dy, tile_camx, tile_camy, _vw, _vh, _sc);
     ui_scissor(_dx, _dy, _vw * _sc, _vh * _sc);         // the screen box, actors and spawners stay on the map
+    if (grid_on)
+    {
+        // the snap grid (finer than a tile) and the tile cells
+        if (grid_size < _S) { grid_draw(_dx, _dy, tile_camx, tile_camy, _vw, _vh, _sc, grid_size, 0.07); }
+        grid_draw(_dx, _dy, tile_camx, tile_camy, _vw, _vh, _sc, _S, 0.12);
+    }
 
     // the screen the Amiga shows at the start (round the player; a shoot 'em up map: the bottom)
     var _pl = -1;
@@ -1724,16 +1730,18 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
         tile_drag_dx = ui_mx - (_dx + (_hxy[0] - tile_camx) * _sc);
         tile_drag_dy = ui_my - (_dy + (_hxy[1] - tile_camy) * _sc);
         undo_mark("tileactor" + string(current_time));
+        grid_drag_start();
         ui_take_click();
     }
     if (tile_drag_actor >= 0)
     {
         if (!ui_held) { tile_drag_actor = -1; }
-        else if (tile_drag_actor < array_length(proj.actors))
+        else if (tile_drag_actor < array_length(proj.actors) && grid_drag_live())
         {
+            // snapped to the grid (grid_snap; Ctrl held: anywhere)
             var _da = proj.actors[tile_drag_actor];
             if (tile_drag_copy >= actor_place_count(_da)) { tile_drag_copy = 0; }
-            actor_copy_set(_da, tile_drag_copy, clamp(round((ui_mx - tile_drag_dx - _dx) / _sc + tile_camx), 0, _mw - SPR_W), clamp(round((ui_my - tile_drag_dy - _dy) / _sc + tile_camy), 0, _mh - SPR_H));
+            actor_copy_set(_da, tile_drag_copy, clamp(grid_snap(round((ui_mx - tile_drag_dx - _dx) / _sc + tile_camx)), 0, _mw - SPR_W), clamp(grid_snap(round((ui_my - tile_drag_dy - _dy) / _sc + tile_camy)), 0, _mh - SPR_H));
             proj_dirty = true;
         }
     }
@@ -1891,7 +1899,9 @@ function tiles_map_editor(_x1, _y1, _x2, _y2)
         _st += "  -  " + string(array_length(proj.spawners)) + " spawners";
     }
     else if (!proj.tiles_on) { _st += "  -  pick 'A tile world' or 'A shoot 'em up map' (left) to play on this map"; }
-    ui_text(_x1 + 20, _y2 - 20, ui_text_fit(_st, global.f_small, _x2 - _x1 - 40), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+    var _gcx = _x2 - 16 - grid_controls_w();
+    grid_controls("tile_grid", _gcx, _y2 - 35, "map");
+    ui_text(_x1 + 20, _y2 - 20, ui_text_fit(_st, global.f_small, _gcx - 16 - _x1 - 20), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
 }
 
 // ---------------------------------------------------------------------------
