@@ -1141,6 +1141,10 @@ def to_builder(p):
         # named palettes (version 11), in the machine's colours as scr_adf writes them
         bp['palettes']=[dict(name=pl['name'],cols=[qm(c) if c>=0 else -1 for c in pl['cols']]) for pl in p['palettes'][:8]]
         bp['level_pal']=p.get('level_pal',[0]*10)
+    sc=p.get('screens')
+    if sc and sc.get('w'):
+        # title / end screens (version 27): the sheet in the machine's colours, as scr_screens writes it
+        bp['screens']=dict(sc,pal=[qm(c) for c in sc.get('pal',[])])
     u=p.get('ui')
     if u and u.get('on'):
         import ui_ref

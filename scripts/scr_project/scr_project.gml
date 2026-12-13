@@ -977,7 +977,8 @@ function project_new()
         stamps : [],                             // Tiles page: saved blocks of map cells { name, w, h, cells }
         hills_on : true,                         // levels draw their hills over the backdrop
         ui : ui_new(),                           // ADAM Pro custom HUD (UI page)
-        loadscr : loadscr_new()                  // ADAM Pro loading screen (UI page, scr_loadscr)
+        loadscr : loadscr_new(),                 // ADAM Pro loading screen (UI page, scr_loadscr)
+        screens : screens_new()                  // title / end screen pictures (UI page Screens tab, scr_screens)
     };
     for (var i = 0; i < SFX_START; i++)
     {
@@ -1422,6 +1423,7 @@ function project_from_loaded(_raw)
     shmup_fix(_p, _raw);                 // shoot 'em up map, spawners, stamps (older files have none)
     _p.ui = ui_from_loaded(_raw[$ "ui"]);       // custom HUD (older files have none)
     _p.loadscr = loadscr_from_loaded(_raw[$ "loadscr"]);   // loading screen (older files have none)
+    _p.screens = screens_from_loaded(_raw[$ "screens"]);   // title / end screens (older files have none)
     return _p;
 }
 
@@ -1639,6 +1641,15 @@ function project_pack(_src)
         _cls.pixels_z = pack_u8(_lsc.pixels);
         _out.loadscr = _cls;
     }
+    // the title / end screens' picture sheet
+    var _scs = _src[$ "screens"];
+    if (is_struct(_scs) && is_array(_scs[$ "px"]) && array_length(_scs.px) > 0)
+    {
+        var _csc = struct_overlay({}, _scs);
+        variable_struct_remove(_csc, "px");
+        _csc.px_z = pack_u8(_scs.px);
+        _out.screens = _csc;
+    }
     return _out;
 }
 
@@ -1659,6 +1670,18 @@ function project_unpack(_raw)
     {
         _lsc.pixels = unpack_u8(_lsc.pixels_z, BD_W * BD_H);
         variable_struct_remove(_lsc, "pixels_z");
+    }
+    var _scs = _raw[$ "screens"];
+    if (is_struct(_scs) && is_string(_scs[$ "px_z"]))
+    {
+        var _sw = _scs[$ "w"];
+        var _sh = _scs[$ "h"];
+        var _sn = 0;
+        if (is_numeric(_sw) && is_numeric(_sh)) { _sn = floor(_sw) * floor(_sh); }
+        var _spx = unpack_u8(_scs.px_z, _sn);
+        if (is_undefined(_spx)) { _spx = []; }
+        _scs.px = _spx;
+        variable_struct_remove(_scs, "px_z");
     }
 
     var _ls = _raw[$ "sprites"];
@@ -2006,7 +2029,7 @@ function undo_keys(_ws)
         case WS_MUSIC:    return ["songs", "level_song"];
         case WS_ANIMATE:  return ["actors"];
         case WS_TILES:    return ["tiles_on", "tile_size", "tiles", "map_w", "map_h", "map", "level_maps", "tile_dig", "tile_fixed", "tools", "actors", "shmup_map", "spawners", "stamps", "scroll_dir"];
-        case WS_UI:       return ["ui", "loadscr"];
+        case WS_UI:       return ["ui", "loadscr", "screens"];
     }
     return [];
 }

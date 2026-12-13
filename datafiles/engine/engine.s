@@ -116,7 +116,8 @@ H_PALS      equ 104        ; offset: named palettes, 0 = none (version 11)
 H_DISK2     equ 108        ; offset: disk 2 block, 0 = a one-disk game (version 12)
 H_ITEMS     equ 112        ; offset: items and recipes, 0 = none (version 13)
 H_LOGIC     equ 116        ; offset: health and time limits (LG_*), 0 = neither (version 18)
-HDR_SIZE    equ 120
+H_SCREENS   equ 120        ; offset: title / end screen pictures (SS_*), 0 = text only (version 27)
+HDR_SIZE    equ 124
 
 ; logic block (version 18): what a life starts with and each level's time limit
 LG_HEALTH   equ 0          ; health a life starts with, 0 = no health (DO 33 / 34)
@@ -191,6 +192,32 @@ PS_LEVEL    equ 2          ; 10 bytes: the palette each level starts with
 PS_OFFS     equ 12         ; PS_N longs: offset of each palette - a word count, then
                            ; { colour index word, 0 word, $00RRGGBB long } each
 PAL_FADE    equ 128        ; colours a palette can change (the A1200 backdrop's 128)
+
+; title and end screens (version 27, H_SCREENS): one picture sheet with its own
+; depth and palette; each of the 4 screens (0 title, 1 lose = game over, 2 level
+; complete, 3 game complete) copies a part of it into a 320 x 256 buffer (cleared
+; memory after the data) and shows that on its own copper list (scr_cop) with the
+; sheet's colours (scr_open / scr_close). Without an entry the screen is text, as
+; before. Parts are whole words across (16-pixel steps).
+SS_DEPTH    equ 0          ; word: the sheet's bitplanes, 1..5 (A1200 1..8)
+SS_BPR      equ 2          ; word: bytes in a sheet line (even)
+SS_H        equ 4          ; word: sheet lines
+SS_BUFPL    equ 6          ; word: buffer planes = the larger of SS_DEPTH and H_DEPTH (text is drawn into it)
+SS_PAL      equ 8          ; long: offset of its palette, 1 << SS_DEPTH longs $00RRGGBB
+SS_IMG      equ 12         ; long: offset of the sheet, SS_DEPTH planes of SS_BPR x SS_H bytes
+SS_BUF      equ 16         ; long: offset of the screen buffer, SS_BUFPL planes of PLANE_SIZE (cleared memory)
+SS_BCON     equ 20         ; word: BPLCON0 for SS_DEPTH planes (ADAM works it out)
+SS_ENT      equ 24         ; 4 entries of SE_SIZE: title, lose, level complete, game complete
+SE_FLAGS    equ 0          ; word: bit 0 = shown, bit 1 = the screen's text drawn over it
+SE_SX       equ 2          ; word: the part's left edge in the sheet, in bytes (even)
+SE_SY       equ 4          ; word: its top line in the sheet
+SE_WB       equ 6          ; word: its width in bytes (even, 2..40)
+SE_H        equ 8          ; word: its height in lines (1..256)
+SE_DX       equ 10         ; word: where it goes on the screen, in bytes (even)
+SE_DY       equ 12         ; word: and the line
+SE_COL      equ 14         ; byte: text colour (a colour of the sheet)
+SE_SONG     equ 15         ; byte: song to play while it shows, $ff = none
+SE_SIZE     equ 16
 
 ; scrolling backdrop (version 9): the 320 x 256 picture (backdrop + hills) loops
 ; endlessly up, right, down or left behind the actors, under a HUD strip at the
@@ -729,6 +756,16 @@ v_useit     rs.w 1         ; item picked in the space bar menu to use (WHEN 18),
 v_uspent    rs.w 1         ; 1 = that use has been spent (one WHEN 18 rule spends it)
 v_mn        rs.w 1         ; space bar menu entries
 v_ment      rs.b 2*MENU_MAX ; each: kind (0 tool, 1 item, 2 recipe), number
+v_bcon0     rs.w 1         ; the game's BPLCON0 (init_display; scr_close puts it back)
+v_lcdone    rs.w 1         ; 1 = level_next: a level was just finished (level_card shows screen 2)
+v_scron     rs.w 1         ; 1 = a title / end screen is showing (scr_open .. scr_close)
+v_scrsong   rs.w 1         ; 1 = it started a song (scr_close stops it)
+v_scrdisp   rs.l 1         ; while it shows: v_disp, v_work, v_dd2, v_ddk, H_DEPTH and
+v_scrwork   rs.l 1         ; H_MSGCOL kept here (the text routines draw into its buffer)
+v_scrdd2    rs.l 1
+v_scrddk    rs.l 1
+v_scrdep    rs.w 1
+v_scrcol    rs.w 1
 V_SIZE      rs.b 0
 
 ; ============================================================================
@@ -797,6 +834,7 @@ game_restart:
             move.w  #0,v_pspd(a5)
             move.w  #0,v_nopt(a5)
             move.w  #0,v_miss(a5)
+            move.w  #0,v_lcdone(a5)
             bsr     health_fill             ; a new game: full health
             bsr     scroll_off
             bsr     tiles_off
@@ -807,11 +845,32 @@ game_restart:
             beq.s   .title
             move.w  d0,v_level(a5)
             bra.s   .notitle
-.title      move.l  v_game(a5),d0           ; title screen
+.title      moveq   #0,d0                   ; title screen: a picture (screen 0) ...
+            bsr     scr_open
+            tst.w   d0
+            bmi.s   .oldt
+            beq.s   .tw
+            bsr     title_text              ; ... with the title text over it
+.tw         bsr     wait_fire
+            bsr     scr_close
+            bra.s   .notitle
+.oldt       bsr     title_text              ; ... or the title text over the backdrop
+            tst.w   d0
             beq.s   .notitle
+            bsr     wait_fire
+.notitle    bsr     level_offs              ; who is on the starting level, for these rules
+            moveq   #5,d0                   ; 'the game starts' rules
+            bsr     run_when_rules
+            bra.s   level_card
+
+; The title text (G_TITLE1 in big letters, G_TITLE2 under it) in the message colour,
+; when the game has one: d0 = 1 drawn, 0 none. Called by game_restart.
+title_text: move.l  v_game(a5),d0
+            beq.s   .r
             move.l  d0,a0
+            moveq   #0,d0
             tst.w   G_TITLE(a0)
-            beq.s   .notitle
+            beq.s   .r
             lea     G_TITLE1(a0),a0
             moveq   #72,d2
             bsr     big_text
@@ -819,15 +878,13 @@ game_restart:
             lea     G_TITLE2(a0),a0
             moveq   #16,d2
             bsr     centre_text
-            bsr     wait_fire
-.notitle    bsr     level_offs              ; who is on the starting level, for these rules
-            moveq   #5,d0                   ; 'the game starts' rules
-            bsr     run_when_rules
-            bra.s   level_card
+            moveq   #1,d0
+.r          rts
 
 ; next level: show which one is coming, then play it
 level_next: addq.w  #1,v_level(a5)
             bsr     items_level             ; items not kept on the next level are gone
+            move.w  #1,v_lcdone(a5)         ; a level was finished: its 'level complete' screen
 level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far for a PC-relative lea)
             add.l   #stack_top-V,a7
             bsr     scroll_off
@@ -835,7 +892,26 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     hide_sprites
             bsr     restore_backdrop
             bsr     level_disk2             ; this level's song from disk 2, if it lives there
-            move.l  v_game(a5),d0
+            tst.w   v_lcdone(a5)            ; a level was just finished: screen 2 (level
+            beq.s   .card                   ; complete), when there is a picture, instead of the card
+            move.w  #0,v_lcdone(a5)
+            moveq   #2,d0
+            bsr     scr_open
+            tst.w   d0
+            bmi.s   .card
+            beq.s   .lcw
+            bsr     level_text              ; its text: the card's ("LEVEL 3", press fire)
+            lea     v_text(a5),a0
+            moveq   #88,d2
+            bsr     big_text
+            lea     str_fire(pc),a0
+            moveq   #16,d2
+            bsr     centre_text
+.lcw        bsr     wait_fire
+            bsr     scr_close
+            bsr     restore_backdrop
+            bra.s   level_start
+.card       move.l  v_game(a5),d0
             beq.s   level_start
             move.l  d0,a0
             cmp.w   #2,G_NLEVELS(a0)        ; only show cards when there are levels
@@ -1148,6 +1224,7 @@ init_display:
             btst    #0,H_FLAGS+1(a4)
             beq.s   .ocs
             or.w    #$0001,d1               ; ECSENA for BPLCON3 on AGA
+            move.w  d1,v_bcon0(a5)          ; (scr_close puts it back after a title / end screen)
             move.w  d1,$100(a6)
             move.w  #$0003,$1fc(a6)         ; FMODE   - 64-bit bitplane fetch, sprites stay 16 wide
             move.w  #$00b8,$94(a6)          ; DDFSTOP - 5 fetches of 64 pixels
@@ -1155,7 +1232,8 @@ init_display:
             move.w  #$0c00,$106(a6)         ; BPLCON3
             move.w  #$00ff,$10c(a6)         ; BPLCON4 - sprite colours 240-255
             bra.s   .cop
-.ocs        move.w  d1,$100(a6)
+.ocs        move.w  d1,v_bcon0(a5)
+            move.w  d1,$100(a6)
 .cop        lea     copper-V-128(a5),a0
             move.l  a0,$80(a6)              ; COP1LC
             move.w  d0,$88(a6)              ; COPJMP1 strobe
@@ -9420,22 +9498,32 @@ act_slower: cmp.w   H_NACT(a4),d4           ; (DO 12)
 ; DO 9 game over / DO 10 win: end_screen with the game over / win text
 act_over:   move.l  H_TOVER(a4),d0
             lea     0(a4,d0.l),a0
+            moveq   #1,d0                   ; screen 1: lose
             bra.s   end_screen
 act_win:    move.l  H_TWIN(a4),d0           ; (DO 10)
             lea     0(a4,d0.l),a0
+            moveq   #3,d0                   ; screen 3: game complete
 
-; a0 = message.  Shows it, waits for fire, then restarts the game.
+; a0 = message, d0 = its screen (1 lose, 3 game complete). Shows the screen's picture
+; (scr_open; the message over it when the screen says so) or the message over the
+; game, waits for fire, then restarts the game.
 end_screen:
             move.l  a0,-(sp)                ; (scroll_off uses a0)
+            move.w  d0,-(sp)
             bsr     scroll_off
             bsr     tiles_off
             bsr     music_stop              ; music and effects off
             bsr     hide_sprites
+            move.w  (sp)+,d0
             move.l  (sp)+,a0
+            bsr     scr_open
+            tst.w   d0
+            beq     .wait                   ; a picture without the message
+            bpl.s   .msg                    ; a picture: the message over it in its colour
             moveq   #0,d0
             move.l  v_bg(a5),d1
             bsr     setcol
-            move.l  a0,a1                   ; centre the text
+.msg        move.l  a0,a1                   ; centre the text
             moveq   #0,d1
 .len        tst.b   (a1)+
             beq.s   .lend
@@ -9463,8 +9551,184 @@ end_screen:
 .endd       moveq   #' ',d0
             bsr     draw_char
             move.w  #0,v_opaque(a5)
-            bsr     wait_fire
+.wait       bsr     wait_fire
+            bsr     scr_close
             bra     game_restart
+
+; ----------------------------------------------------------------------------
+; Title and end screens (version 27, H_SCREENS, SS_* / SE_*).
+; scr_open: d0.w = screen (0 title, 1 lose, 2 level complete, 3 game complete).
+; With no picture for it: d0 = -1 and nothing changes. Else the part of the sheet
+; is copied into the cleared screen buffer, shown on scr_cop with the sheet's
+; colours (bitplanes off for the frame it switches, as tiles_on does), its song
+; starts, and until scr_close the text routines draw into that buffer in the
+; screen's text colour (v_disp / v_work point at it, H_DEPTH = its planes,
+; H_MSGCOL = SE_COL - the header words are put back by scr_close). Returns
+; d0 = 0, or 1 when the screen's own text goes over it. Keeps the other registers.
+; Called by game_restart (title), level_card (level complete), end_screen.
+scr_open:   movem.l d1-d7/a0-a3,-(sp)
+            move.l  H_SCREENS(a4),d1
+            beq     .none
+            lea     0(a4,d1.l),a3           ; a3 = the screens block
+            cmp.w   #4,d0
+            bhs     .none
+            lsl.w   #4,d0                   ; x SE_SIZE
+            lea     SS_ENT(a3,d0.w),a2      ; a2 = this screen
+            btst    #0,SE_FLAGS+1(a2)
+            beq     .none
+            move.l  SS_BUF(a3),d1           ; clear the buffer
+            lea     0(a4,d1.l),a0
+            move.w  SS_BUFPL(a3),d7
+            mulu    #PLANE_SIZE/4,d7
+            subq.l  #1,d7
+            moveq   #0,d1
+.clr        move.l  d1,(a0)+
+            dbf     d7,.clr
+            move.l  SS_IMG(a3),d1           ; a0 = the part's top-left in the sheet's plane 0
+            lea     0(a4,d1.l),a0
+            moveq   #0,d3
+            move.w  SE_SY(a2),d3
+            mulu    SS_BPR(a3),d3
+            moveq   #0,d1
+            move.w  SE_SX(a2),d1
+            add.l   d1,d3
+            add.l   d3,a0
+            move.l  SS_BUF(a3),d1           ; a1 = where it goes in the buffer's plane 0
+            lea     0(a4,d1.l),a1
+            moveq   #0,d3
+            move.w  SE_DY(a2),d3
+            mulu    #40,d3
+            moveq   #0,d1
+            move.w  SE_DX(a2),d1
+            add.l   d1,d3
+            add.l   d3,a1
+            moveq   #0,d2
+            move.w  SS_BPR(a3),d2
+            mulu    SS_H(a3),d2             ; d2 = a sheet plane's bytes
+            moveq   #0,d1
+            move.w  SS_BPR(a3),d1
+            sub.w   SE_WB(a2),d1            ; d1 = sheet bytes to skip at the end of a line
+            moveq   #40,d3
+            sub.w   SE_WB(a2),d3            ; d3 = buffer bytes to skip
+            move.w  SS_DEPTH(a3),d6
+            subq.w  #1,d6
+.pl         movem.l a0-a1,-(sp)
+            move.w  SE_H(a2),d5
+            subq.w  #1,d5
+.row        move.w  SE_WB(a2),d4
+            lsr.w   #1,d4
+            subq.w  #1,d4
+.w          move.w  (a0)+,(a1)+
+            dbf     d4,.w
+            add.l   d1,a0
+            add.l   d3,a1
+            dbf     d5,.row
+            movem.l (sp)+,a0-a1
+            add.l   d2,a0
+            add.l   #PLANE_SIZE,a1
+            dbf     d6,.pl
+            lea     scr_cop-V-128(a5),a0    ; its copper list: the buffer's planes, no sprites
+            move.l  SS_BUF(a3),d0
+            add.l   a4,d0
+            moveq   #7,d7
+.bp         swap    d0
+            move.w  d0,2(a0)
+            swap    d0
+            move.w  d0,6(a0)
+            add.l   #PLANE_SIZE,d0
+            addq.l  #8,a0
+            dbf     d7,.bp
+            lea     null_spr-V-128(a5),a1
+            move.l  a1,d0
+            moveq   #7,d7
+.sp         swap    d0
+            move.w  d0,2(a0)
+            swap    d0
+            move.w  d0,6(a0)
+            addq.l  #8,a0
+            dbf     d7,.sp
+            move.w  SS_BCON(a3),2(a0)       ; BPLCON0 for the sheet's planes
+            bsr     wait_vbl                ; switch: bitplanes off for this frame
+            move.w  #$0100,$96(a6)
+            lea     scr_cop-V-128(a5),a0
+            move.l  a0,$80(a6)              ; COP1LC
+            move.w  d0,$88(a6)              ; COPJMP1
+            move.w  SS_BCON(a3),$100(a6)
+            move.l  SS_PAL(a3),d1           ; the sheet's colours
+            lea     0(a4,d1.l),a0
+            move.w  SS_DEPTH(a3),d2
+            moveq   #1,d5
+            lsl.w   d2,d5
+            moveq   #0,d0
+.col        move.l  (a0)+,d1
+            bsr     setcol
+            addq.w  #1,d0
+            cmp.w   d5,d0
+            blt.s   .col
+            bsr     wait_vbl
+            move.w  #$8100,$96(a6)          ; bitplanes on
+            move.w  #0,v_scrsong(a5)
+            moveq   #0,d0
+            move.b  SE_SONG(a2),d0
+            cmp.w   #$ff,d0
+            beq.s   .nos
+            bsr     music_play
+            move.w  #1,v_scrsong(a5)
+.nos        move.l  v_disp(a5),v_scrdisp(a5)    ; text goes into the buffer
+            move.l  v_work(a5),v_scrwork(a5)
+            move.l  v_dd2(a5),v_scrdd2(a5)
+            move.l  v_ddk(a5),v_scrddk(a5)
+            move.w  H_DEPTH(a4),v_scrdep(a5)
+            move.w  H_MSGCOL(a4),v_scrcol(a5)
+            move.l  SS_BUF(a3),d0
+            add.l   a4,d0
+            move.l  d0,v_disp(a5)
+            move.l  d0,v_work(a5)           ; (letters over the picture, not the backdrop)
+            move.l  #0,v_dd2(a5)
+            move.l  #0,v_ddk(a5)
+            move.w  SS_BUFPL(a3),H_DEPTH(a4)
+            moveq   #0,d0
+            move.b  SE_COL(a2),d0
+            move.w  d0,H_MSGCOL(a4)
+            move.w  #1,v_scron(a5)
+            moveq   #0,d0
+            btst    #1,SE_FLAGS+1(a2)
+            beq.s   .out
+            moveq   #1,d0
+            bra.s   .out
+.none       moveq   #-1,d0
+.out        movem.l (sp)+,d1-d7/a0-a3
+            rts
+
+; Ends a screen scr_open showed (nothing when none is showing): its song stops, the
+; text routines draw into the game display again, and the game's copper list,
+; BPLCON0 and main palette come back (bitplanes off for the frame it switches).
+; Keeps all registers. The caller redraws the display (restore_backdrop).
+scr_close:  tst.w   v_scron(a5)
+            beq.s   .r
+            movem.l d0-d7/a0-a3,-(sp)
+            move.w  #0,v_scron(a5)
+            move.l  v_scrdisp(a5),v_disp(a5)
+            move.l  v_scrwork(a5),v_work(a5)
+            move.l  v_scrdd2(a5),v_dd2(a5)
+            move.l  v_scrddk(a5),v_ddk(a5)
+            move.w  v_scrdep(a5),H_DEPTH(a4)
+            move.w  v_scrcol(a5),H_MSGCOL(a4)
+            tst.w   v_scrsong(a5)
+            beq.s   .nos
+            bsr     music_stop
+            move.w  #0,v_scrsong(a5)
+.nos        bsr     wait_vbl
+            move.w  #$0100,$96(a6)          ; bitplanes off
+            lea     copper-V-128(a5),a0
+            move.l  a0,$80(a6)              ; COP1LC
+            move.w  d0,$88(a6)              ; COPJMP1
+            move.w  v_bcon0(a5),$100(a6)
+            bsr     init_palette
+            bsr     wait_vbl
+            move.w  #$8100,$96(a6)          ; bitplanes on
+            movem.l (sp)+,d0-d7/a0-a3
+.r          rts
 
 ; waits for fire to be released, pressed and released again
 wait_fire:
@@ -11319,6 +11583,21 @@ cop_ddf:    dc.w    $01fe,0,$01fe,0         ; a narrow map: the HUD's DDFSTRT / 
 cop_mods:   dc.w    $0108,0,$010a,0,$0102,0 ; modulos and fine scroll from the top (tile world: HUD strip)
 cop_grad:   dc.w    $ffff,$fffe             ; sky lines are built here at run time
             ds.b    256*20+32+128           ; AGA: wait + 4 moves per line; + the tile world split
+
+; a title / end screen's copper list (scr_open fills in the 0 words): its buffer's
+; 8 bitplane pointers, 8 empty sprites, BPLCON0 for its planes, no modulos or scroll
+            cnop    0,4
+scr_cop:    dc.w    $00e0,0,$00e2,0,$00e4,0,$00e6,0
+            dc.w    $00e8,0,$00ea,0,$00ec,0,$00ee,0
+            dc.w    $00f0,0,$00f2,0,$00f4,0,$00f6,0
+            dc.w    $00f8,0,$00fa,0,$00fc,0,$00fe,0
+            dc.w    $0120,0,$0122,0,$0124,0,$0126,0
+            dc.w    $0128,0,$012a,0,$012c,0,$012e,0
+            dc.w    $0130,0,$0132,0,$0134,0,$0136,0
+            dc.w    $0138,0,$013a,0,$013c,0,$013e,0
+            dc.w    $0100,0
+            dc.w    $0108,0,$010a,0,$0102,0
+            dc.w    $ffff,$fffe
 
 ; the engine variables (v_*: per-actor records, then the scalars). a5 = V+128,
 ; so the per-actor fields at -128..-1 fit a signed byte displacement.

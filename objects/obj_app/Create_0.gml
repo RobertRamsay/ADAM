@@ -292,7 +292,16 @@ ui_prev_surf = -1;          // the preview: backdrop + panel + fields (index sur
 ui_prev_buf = -1;
 ui_prev_key = "";           // what it was drawn from
 ui_prev_tick = 0;
-ui_page_tab = 0;            // 0 = custom HUD, 1 = loading screen (ADAM Pro)
+ui_page_tab = 0;            // 0 = custom HUD, 1 = loading screen (ADAM Pro), 2 = title / end screens (scr_screens)
+scr_sel = 0;                // Screens tab: the screen picked (0 title, 1 lose, 2 level complete, 3 game complete)
+scr_imp_depth = 4;          // Screens tab: bitplanes a true-colour picture is cut down to on import
+scr_sheet_surf = -1;        // the sheet in its colours (screens_sheet_surface)
+scr_sheet_px = [];          // what scr_sheet_surf was made from (the arrays themselves) ...
+scr_sheet_pal = [];
+scr_sheet_key = "";         // ... its size and the machine
+scr_drag = false;           // dragging the picked screen's part on the sheet
+scr_drag_dx = 0;
+scr_drag_dy = 0;
 ls_surf_empty = -1;         // loading screen preview: the picture with the empty bar (RGB)
 ls_surf_full = -1;          // ... and with the full bar
 ls_buf = -1;
@@ -641,6 +650,7 @@ shot_pages = [
     { ws : WS_TILES,    panel : 0, name : "tiles" },
     { ws : WS_UI,       panel : 0, name : "ui" },
     { ws : WS_UI,       panel : 1, name : "loading_screen" },
+    { ws : WS_UI,       panel : 2, name : "screens" },
     { ws : WS_LEVELS,   panel : 0, name : "levels" },
     { ws : WS_SPRITES,  panel : 0, name : "sprites" },
     { ws : WS_ACTORS,   panel : 0, name : "actors" },

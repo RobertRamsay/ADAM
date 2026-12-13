@@ -400,15 +400,18 @@ function ui_gfx_free()
     if (surface_exists(ui_prev_surf)) { surface_free(ui_prev_surf); }
     if (buffer_exists(ui_prev_buf)) { buffer_delete(ui_prev_buf); }
     loadscr_gfx_free();
+    screens_gfx_free();
 }
 
-/// The tabs at the top of the left panel: Custom HUD / Loading screen (ADAM Pro)
+/// The tabs at the top of the left panel: Custom HUD / Loading screen (ADAM Pro) / Screens
+/// (title and end screen pictures, scr_screens)
 function ui_page_tabs(_x1, _y1, _lw)
 {
-    var _tw = 76;
-    var _tw2 = _lw - 32 - 6 - _tw;
-    var _lab = "Loading screen";
-    if (!pro_edition()) { _lab = "Loading (Pro)"; }
+    var _tw = 58;
+    var _tw3 = 76;
+    var _tw2 = _lw - 32 - 12 - _tw - _tw3;
+    var _lab = "Loading";
+    if (!pro_edition()) { _lab = "Load (Pro)"; }
     if (ui_tab("ui_page_0", _x1 + 16, _y1 + 10, _tw, 30, "HUD", ui_page_tab == 0, "Custom HUD|Your own panel, font and fields for the game's score, lives and so on."))
     {
         ui_page_tab = 0;
@@ -416,6 +419,10 @@ function ui_page_tabs(_x1, _y1, _lw)
     if (ui_tab("ui_page_1", _x1 + 16 + _tw + 6, _y1 + 10, _tw2, 30, _lab, ui_page_tab == 1, "Loading screen (ADAM Pro)|A picture shown while the game loads, with a loading bar made of a left cap, a repeating middle and a right cap."))
     {
         if (pro_gate("The loading screen")) { ui_page_tab = 1; }
+    }
+    if (ui_tab("ui_page_2", _x1 + 16 + _tw + 6 + _tw2 + 6, _y1 + 10, _tw3, 30, "Screens", ui_page_tab == 2, "Title and end screens|Pictures for the title screen, game over (lose), level complete and game complete, cut from one picture sheet (an IFF or PNG) with its own colours."))
+    {
+        ui_page_tab = 2;
     }
     draw_line_colour(_x1 + 14, _y1 + 46, _x1 + _lw - 14, _y1 + 46, global.TH.panel_edge, global.TH.panel_edge);
 }
@@ -452,10 +459,15 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     // (a field may have gone since last frame: undo, or another project)
     ui_sel_field = clamp(ui_sel_field, 0, max(0, _nf - 1));
     var _pro = pro_edition();
-    if (!_pro) { ui_page_tab = 0; }
+    if (!_pro && ui_page_tab == 1) { ui_page_tab = 0; }
     if (ui_page_tab == 1)
     {
         loadscr_page_draw(_x1, _y1, _x2, _y2, _lw, _rw);
+        return;
+    }
+    if (ui_page_tab == 2)
+    {
+        screens_page_draw(_x1, _y1, _x2, _y2, _lw, _rw);
         return;
     }
 

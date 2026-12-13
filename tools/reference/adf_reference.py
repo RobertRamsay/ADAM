@@ -17,12 +17,12 @@ BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 # Also sets proj['_need'] (bytes used from the data start, cleared memory included) and
 # proj['_disk2'] (the disk 2 image, or None).
 # Blocks in the order they are written (offsets go in the header, H_* in engine.s):
-#   header 120 bytes (written last), palette, backdrop planes, sprite / BOB images and the
+#   header 124 bytes (written last), palette, backdrop planes, sprite / BOB images and the
 #   animation tables (AN_*), actors (A_*), rules (R_*), sprite pair colours, messages, sounds
 #   + sfx table, copper sky, painted ground, game block (G_*), tile world (T_*, TP_*, TL_*,
 #   TA_*), custom HUD (UI_*), music (M_*) and disk 2 songs / maps, work and display planes,
 #   BOB second display + background, scroll block (SC_*, MP_*, SP_*), named palettes (PS_*),
-#   items (IT_* / RC_*), logic (LG_*: health, time limits), disk 2 block (D2_*). Cleared
+#   items (IT_* / RC_*), logic (LG_*: health, time limits), title / end screens (SS_*), disk 2 block (D2_*). Cleared
 #   memory (BSS) follows the data.
 def build(proj, aga):
     depth=proj['depth']; ncol=1<<depth
@@ -31,7 +31,7 @@ def build(proj, aga):
     # pads the block with zeros to a multiple of n bytes (scr_adf buf_align)
     def align(n):
         while len(blob)%n: blob.append(0)
-    blob+= b'\0'*120                         # header (HDR_SIZE)
+    blob+= b'\0'*124                         # header (HDR_SIZE)
     sc=proj.get('scroll')                     # scrolling backdrop: dict(dir 1 up / 2 right / 3 down / 4 left, speed 1..16)
     if sc and (proj.get('tiles') or not sc.get('dir')): sc=None
     # palette (H_PAL 32): one long $00RRGGBB per colour (scr_adf '// palette')
@@ -572,6 +572,38 @@ def build(proj, aga):
         blob[lgspd:lgspd+4]=struct.pack('>L',len(blob))
         blob.extend(bytes(lvspd))
     align(8)
+    # title / end screens (H_SCREENS 120, version 27, engine.s SS_* / SE_*; scr_screens screens_block):
+    # proj['screens'] = dict(w (a multiple of 16), h, depth, px (w*h colour numbers), pal ($RRGGBB,
+    # machine colours), list = 4 x dict(on, text, sx, sy, w, h, dx, dy, col, song)) - 0 title, 1 lose,
+    # 2 level complete, 3 game complete. The screen buffer goes in cleared memory (below).
+    off_scr=0; scr_bufb=0
+    scr=screens_norm(proj.get('screens'),aga)
+    if scr:
+        align(8)
+        off_scr=len(blob)
+        d=scr['depth']; bpr=scr['w']//8; bufpl=max(d,depth)
+        bcon=0x0200|(0x0010 if d==8 else d<<12)|(1 if aga else 0)
+        blob.extend(struct.pack('>HHHHLLLHH',d,bpr,scr['h'],bufpl,0,0,0,bcon,0))
+        for e in scr['list']:
+            fl=(1 if e['on'] else 0)|(2 if e.get('text') else 0)
+            song=e.get('song',-1)
+            song=song if 0<=song<len(songs) else 0xff
+            blob.extend(struct.pack('>HHHHHHHBB',fl,e['sx']//8,e['sy'],e['w']//8,e['h'],e['dx']//8,e['dy'],e.get('col',1),song))
+        align(8)
+        struct.pack_into('>L',blob,off_scr+8,len(blob))
+        for c in range(1<<d): blob.extend(struct.pack('>L',scr['pal'][c] if c<len(scr['pal']) else 0))
+        align(8)
+        struct.pack_into('>L',blob,off_scr+12,len(blob))
+        w=scr['w']; h=scr['h']; px=scr['px']; cmax=(1<<d)-1
+        for p in range(d):
+            for y in range(h):
+                for xb in range(bpr):
+                    v=0
+                    for b in range(8):
+                        if (min(px[y*w+xb*8+b],cmax)>>p)&1: v|=128>>b
+                    blob.append(v)
+        align(8)
+        scr_bufb=bufpl*10240
     # disk 2 block (H_DISK2 108, engine.s D2_*; scr_adf '// disk 2'): the buffers' offsets are filled in below
     off_d2=0
     if disk2 is not None:                       # D2_ID, raw track buffer, song buffer (fixed below)
@@ -604,8 +636,13 @@ def build(proj, aga):
         struct.pack_into('>LL',blob,off_d2+4,base,base+12800)
         if d2mapbuf: struct.pack_into('>L',blob,off_d2+12,base+12800+songbuf)
         bss=base+12800+songbuf+d2mapbuf-size_now
-    proj['_need']=((len(blob)+7)//8*8)+bss if (t or sc or off_d2) else 0     # bytes needed from the data start
-    # the header (engine.s H_*, 120 bytes; scr_adf '// header'): 'ADAM', version 19, flags, depth,
+    if off_scr:                                 # title / end screens: the screen buffer after the rest
+        size_now=(len(blob)+7)//8*8
+        base=(size_now+bss+7)//8*8
+        struct.pack_into('>L',blob,off_scr+16,base)
+        bss=base+scr_bufb-size_now
+    proj['_need']=((len(blob)+7)//8*8)+bss if (t or sc or off_d2 or off_scr) else 0     # bytes needed from the data start
+    # the header (engine.s H_*, 124 bytes; scr_adf '// header'): 'ADAM', version 19, flags, depth,
     # counts, HUD settings, the player actor, then the offset of every block above (0 = absent)
     player=-1
     for i,a in enumerate(actors):
@@ -613,12 +650,30 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',26,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',27,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
-    hdr+=struct.pack('>LLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic)
-    blob[0:120]=hdr
+    hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)
+    blob[0:124]=hdr
     return bytes(blob)
+
+# title / end screens (scr_screens screen_fit / screens_any): proj['screens'] cleaned up, or None
+# when no screen shows a picture (then H_SCREENS is 0). Parts kept in the sheet and on the screen,
+# across in 16-pixel steps; the depth held to the machine's (5, A1200 8).
+def screens_norm(s,aga):
+    if not s or not s.get('w') or not s.get('h') or len(s.get('px',()))!=s['w']*s['h']: return None
+    if not any(e.get('on') for e in s.get('list',())): return None
+    d=max(1,min(8 if aga else 5,s.get('depth',4)))
+    out=dict(w=s['w'],h=s['h'],depth=d,px=s['px'],pal=s['pal'],list=[])
+    for k in range(4):
+        e=dict(on=False,text=False,sx=0,sy=0,w=320,h=256,dx=0,dy=0,col=1,song=-1)
+        if k<len(s['list']): e.update(s['list'][k])
+        e['w']=max(16,min(320,s['w'],e['w']//16*16)); e['h']=max(1,min(256,s['h'],e['h']))
+        e['sx']=max(0,min(s['w']-e['w'],e['sx']//16*16)); e['sy']=max(0,min(s['h']-e['h'],e['sy']))
+        e['dx']=max(0,min(320-e['w'],e['dx']//16*16)); e['dy']=max(0,min(256-e['h'],e['dy']))
+        e['col']=max(0,min((1<<d)-1,e['col']))
+        out['list'].append(e)
+    return out
 
 # ---- animations (data block version 8, 16 frames); scr_project.gml anim_plan() does the same
 # actor dict: anims = up to 23 x {frames: [sprite indexes, up to 16], rate: 2..30, mode: 0 loop / 1 once / 2 ping-pong}

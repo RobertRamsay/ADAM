@@ -6,7 +6,7 @@
 /// The data block layout is documented at the top of engine.s.
 
 #macro ADF_SIZE 901120
-#macro ADF_HDR 120
+#macro ADF_HDR 124
 #macro WHEN_DISK_MAX 24         // the last WHEN the engine knows (run_rules' jump table)
 #macro DO_DISK_MAX 44           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
@@ -1782,6 +1782,21 @@ function adam_data_block_raw(_p, _measure = false)
         for (var lsw = 0; lsw < array_length(_lvspd); lsw++) { buffer_write(_b, buffer_u8, _lvspd[lsw]); }
     }
     buf_align(_b, 8);
+    // title / end screens (version 27, engine.s SS_* / SE_*; scr_screens screens_block): the
+    // picture sheet and the four screens' parts; the screen buffer (SS_BUF) goes in cleared
+    // memory after the data, below
+    // (H_SCREENS)
+    var _off_scr = 0;
+    var _scr_fix = 0;
+    var _scr_bufb = 0;
+    var _sblk = screens_block(_b, _p, _depth, _m.aga, _mus.nsongs, _measure);
+    if (!is_undefined(_sblk))
+    {
+        _off_scr = _sblk.off;
+        _scr_fix = _sblk.fix;
+        _scr_bufb = _sblk.bufbytes;
+        for (var sw = 0; sw < array_length(_sblk.warn); sw++) { array_push(_warn, _sblk.warn[sw]); }
+    }
     // disk 2 (version 12): D2_ID, then where the raw track buffer, the song buffer and
     // (version 17) the map buffer are
     // (H_DISK2, engine.s D2_*): D2_ID; D2_RAW, D2_BUF, D2_MAP are set with the BSS below
@@ -1841,6 +1856,13 @@ function adam_data_block_raw(_p, _measure = false)
         if (_d2mapbuf > 0) { poke32(_b, _off_d2 + 12, _d2base + D2_RAW_BYTES + _d2song); }
         _bss = _d2base + D2_RAW_BYTES + _d2song + _d2mapbuf - _size;
     }
+    if (_off_scr > 0)
+    {
+        // title / end screens: the screen buffer (SS_BUFPL planes of 10240 bytes) after the rest
+        var _scbase = (_size + _bss + 7) & ~7;
+        poke32(_b, _scr_fix, _scbase);
+        _bss = _scbase + _scr_bufb - _size;
+    }
 
     // header
     // H_MAGIC 'ADAM'. The poke offsets below are the H_* equates of engine.s (H_VERSION 4,
@@ -1858,6 +1880,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 27: H_SCREENS (title / end screen pictures; header 124 bytes)
     // 26: LG_SPD (an actor's own speed on each level)
     // 25: A_LAST bit 15 = bits 0..9 are the levels the actor is on (Actors page 'On levels')
     // 24: LG_POS (an actor's own place on each level)
@@ -1869,7 +1892,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 26);
+    poke16(_b, 4, 27);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -1904,6 +1927,7 @@ function adam_data_block_raw(_p, _measure = false)
     poke32(_b, 108, _off_d2);
     poke32(_b, 112, _off_items);
     poke32(_b, 116, _off_logic);        // H_LOGIC (version 18)
+    poke32(_b, 120, _off_scr);          // H_SCREENS (version 27)
 
     // warnings for the Build page (build_warnings)
     for (var rm = 0; rm < _nr; rm++)
@@ -2012,6 +2036,12 @@ function disk2_song_flags(_p, _rules, _ns, _on)
             var _d = _ru.more[m];
             if (_d.act == 18 && _d.value >= 0 && _d.value < _ns) { _f[floor(_d.value)] = false; }
         }
+    }
+    // a title / end screen's song plays from the first disk (scr_open plays it without disk 2)
+    var _sl = _p.screens.list;
+    for (var s = 0; s < array_length(_sl); s++)
+    {
+        if (screen_shown(_p, s) && _sl[s].song >= 0 && _sl[s].song < _ns) { _f[_sl[s].song] = false; }
     }
     return _f;
 }
