@@ -40,12 +40,15 @@ function tut_init()
         tut_step(WS_TILES, "tile_world", "What the game plays on", "The backdrop, a tile world - a big map of tiles, up to 256 x 256 (1024 x 1024 in ADAM Pro), that scrolls every way as the player moves, great for cave diggers and platformers - or a shoot 'em up map that the ship flies up."),
         tut_step(WS_TILES, "tile_tab_1", "Tile set", "Pick a tile size (8 x 8 to 64 x 64) and draw up to 96 kinds of tile (512 in ADAM Pro): grass, dirt, stone, gold, brick... Each says if it is solid, if it can be dug, how long it takes and what it scores."),
         tut_step(WS_TILES, "tile_tab_0", "Map", "Paint the map with the tile picked on the left. Box fills a rectangle, Pick grabs a tile from the map. Drag actors to place them anywhere in the world."),
+        tut_step(WS_TILES, "tile_grid", "Snap to a grid", "Switch the Grid on to see lines over the map and pick how far apart they are (4, 8, 16 or 32 pixels). Actors you drag snap their top-left corner to it; hold Ctrl while dragging to put one anywhere. The grid is only in the editor, never in the game."),
         tut_step(WS_TILES, "tile_dig", "Dig and place", "The player digs with fire + a direction and puts tiles back with fire on its own - just like Terraria. Load the Dig Deep example to try it."),
         tut_step(WS_TILES, "tile_tab_2", "Tools", "Give the player tools to pick with the space bar in the game: a pickaxe to dig, a hammer to build, ladder parts or torches to put down, or a sword that strikes enemies (the rule WHEN 'The player's weapon strikes an actor')."),
         tut_step(WS_TILES, "tile_tool_3", "Stamps", "Drag a box over the map to copy a block of tiles - a temple, a tree, a gun platform - then click to stamp it down as often as you like. Save the ones you use often."),
         tut_step(WS_TILES, "tile_tool_4", "Spawners", "On a shoot 'em up map: click to put a spawner where a wave should start. When the view reaches it, it sends out copies of an actor - how many, how they fly and where from are on the right. (Pick 'A shoot 'em up map' above to see this tool.)"),
         tut_step(WS_TILES, "tile_maplvl", "A map for each level", "In a tile world with levels, each level can have a map of its own: pick the level under 'Map for' and click Own map - it starts as a copy of level 1's map. A level without one plays on level 1's map. (Switch levels on, with 2 or more, on the Levels page to see this.)"),
         tut_step(WS_TILES, "tile_anim_n", "Animated tiles", "ADAM Pro: a tile can show 2 to 8 pictures in turn - water, lava, torches. It shows its own picture, then the next tiles' in the set, and still behaves as itself. Pick the speed and Loop or Ping-pong."),
+        tut_step(WS_TILES, "tile_touch", "Tiles you touch", "Taken: the player collects it just by touching it - gems and coins - with its points, sound and goal, and it turns into the tile it leaves behind. Hurts: touching it loses a life - spikes and lava. Neither uses up one of the tile world's 7 actors."),
+        tut_step(WS_TILES, "tile_bounce", "Bouncy tiles", "A platform player that lands on a bouncy tile springs up higher than its own jump, and the tile's sound plays - springs, trampolines, mushrooms. Keep Solid on so it can be stood on."),
         // ---------- LEVELS ----------
         tut_step(WS_LEVELS, "lvl_on", "Levels", "Switch levels on for a game of up to 10 levels. Each one has its own hills for platform players, hoppers and fallers to walk on."),
         tut_step(WS_LEVELS, "lvl_canvas", "Shape the ground", "Drag across the picture to draw where the ground is, or right-drag to smooth it. The hills are drawn by the Amiga at the start of each level, so they cost almost no memory."),
@@ -65,14 +68,20 @@ function tut_init()
         // ---------- ACTORS ----------
         tut_step(WS_ACTORS, "act_add", "Add actors", "Actors are the things in your game: the player, enemies, pickups. The first 8 use the Amiga's hardware sprites; ADAM draws the rest - and big ones - as BOBs with the blitter (12 actors in ADAM Lite, 32 in Pro). The first actor you add is your player."),
         tut_step(WS_ACTORS, "act_stage", "Place them", "Drag actors around the stage to choose where they start. Guide lines show the exact position while you drag."),
+        tut_step(WS_ACTORS, "act_grid", "Snap to a grid", "Switch the Grid on and dragged actors snap their top-left corner to it - 4, 8, 16 or 32 pixels apart. Hold Ctrl while dragging to put one anywhere, or type an exact Start X and Y."),
+        tut_step(WS_ACTORS, "act_plvl", "Places on each level", "Pick a level here and the stage shows that level's actors where they start on it. Drag one and it starts there on that level only; change its Speed and it goes at that speed there. 'Same as level 1' puts it back. (Switch levels on, with 2 or more, on the Levels page to see this.)"),
         tut_step(WS_ACTORS, "act_role", "Choose a behaviour", "This is the magic part: a Player follows the joystick, a Chaser hunts the player, Bouncers bounce and Still things stay put. No code needed."),
-        tut_step(WS_ACTORS, "act_speed", "Speed", "How fast this actor moves. Try 1 or 2 for enemies to start with - you can always speed them up with a rule."),
+        tut_step(WS_ACTORS, "act_speed", "Speed", "How fast this actor moves. Try 1 or 2 for enemies to start with - you can always speed them up with a rule. With levels on, pick a level in 'Places on level' first to give it a speed of its own there."),
         tut_step(WS_ACTORS, "act_vis", "Hidden actors", "Actors can start hidden and appear later using the 'Show actor' action."),
+        tut_step(WS_ACTORS, "act_lvl_0", "On levels", "Click the level numbers to choose exactly which levels this actor is on - only levels 3, 4 and 6, say. 'Joins on level' and 'Leaves after level' set a run of levels in one go. (Switch levels on to see this.)"),
         tut_step(WS_ACTORS, "act_bob", "BOBs", "Draw an actor with the blitter instead of a hardware sprite. BOBs can be big, use the backdrop's colours and don't take one of the 8 sprites - but each one is work for the Amiga, so keep them for where you need them."),
         tut_step(WS_ACTORS, "act_role", "Shots, flyers and more", "More behaviours for action games: a Shot is fired by the rule DO 'Shoot'; a Flyer comes in from an edge in a pattern (wave, zigzag, homing, a boss that stays); an Option follows the player and fires with it; an Effect plays once - an explosion. Enemies can fire by themselves, and Copies make one actor into a whole wave."),
         tut_step(WS_ACTORS, "act_carry", "Pick up and throw", "Switch on 'Can be carried' and the player picks this actor up with fire and throws it with fire again - a rock, a barrel, a bomb. Rules: WHEN 'Thrown or shot actor hits' and 'Player picks up actor'. (Pick an actor that is not the player or a shot to see it.)"),
         tut_step(WS_ACTORS, "act_standon", "Moving platforms", "Switch on 'Can be stood on' and a platform player lands on this actor and rides it. Make it Patrol left-right for a ferry or Patrol up-down for a lift, and set how far it patrols. (Pick an actor that is not the player or a shot to see it.)"),
         tut_step(WS_ACTORS, "act_patrol", "How far it patrols", "A patroller or bouncer goes this many 8-pixel steps from where it starts before turning back - guard a ledge, or make a lift that stops at the next floor. 0 = right across the screen. (Pick a patroller to see it.)"),
+        tut_step(WS_ACTORS, "act_solid", "Walls and doors", "Solid makes an actor a wall, block or locked door: the player stops against it, bumps its head on it and can stand on it. Touch rules still work, so a key can open a door with Hide actor. (Pick an actor that is not the player or a shot to see it.)"),
+        tut_step(WS_ACTORS, "act_boxside", "Collision box", "Trim the sides and top of an actor's collision box so only its body counts in touches, walls and platforms - not the empty corners of its picture. The stage shows the box as a dotted outline."),
+        tut_step(WS_ACTORS, "act_pair0", "Sprite colour pairs", "The Amiga's 8 hardware sprites come in 4 pairs, and both sprites in a pair show the same 3 colours. This chart shows each pair's colours and the actors on it. An actor shown in borrowed colours gets a '!' on the stage - the 'Use ... colours' button fixes it in one click."),
         tut_step(WS_ACTORS, "act_anim", "Animation", "A quick two-frame animation: give an actor a second sprite and it flips between the two. For walk, jump, fire, hit and die animations in 8 directions, use the Animate page."),
         // ---------- ANIMATE ----------
         tut_step(WS_ANIMATE, "anim_mid_0", "Two joysticks", "The Moving joystick: Idle in the middle (click the stick) and an animation for each of the 8 ways it can move - people walking every way, a ship that veers and holds its lean (set it to Once). Hover a direction and the stick pushes that way."),
@@ -90,6 +99,10 @@ function tut_init()
         tut_step(WS_UI, "ui_style", "Panel frame", "Pick a ready-made frame - metal, wood, stone, neon, parchment - in your game's colours, then draw on it in the Panel frame editor below the preview."),
         tut_step(WS_UI, "ui_font", "Font", "A font style for the HUD and the game's messages, or Custom to draw your own letters."),
         tut_step(WS_UI, "ui_page_1", "Loading screen", "ADAM Pro: a picture while the game loads - the backdrop or your own - with a loading bar in a frame style, filling the way you choose, and pictures that turn up as it loads."),
+        tut_step(WS_UI, "ui_page_2", "Title and end screens", "Pictures for the title screen, game over, level complete and game complete - in ADAM Lite and Pro. They all come from one picture sheet with its own colours."),
+        tut_step(WS_UI, "scr_import", "Import the sheet", "Import an IFF, PNG, BMP or GIF. A 640 x 512 sheet becomes four 320 x 256 screens, one in each corner; a smaller picture is centred. An IFF with up to 32 colours (256 on the A1200) keeps its own colours and pixels."),
+        tut_step(WS_UI, "scr_which", "One screen at a time", "Pick a screen, switch on 'Show a picture', and choose its text colour and music. 'Text over it' draws the title, the game over message or the level card on top of the picture."),
+        tut_step(WS_UI, "scr_sheet", "Pick the part", "Each screen shows a part of the sheet, outlined here with its number. Drag the bright one to change what it shows, or use the steppers, Fill screen and Centre. (Import a sheet to see it.)"),
         tut_step(WS_UI, "ui_preview", "Fields", "Drag the fields round the preview. Pick one to change what it shows, its label, colour and shadow on the right."),
         // ---------- LOGIC ----------
         tut_step(WS_LOGIC, "", "Rules make it a game", "Each rule is a sentence: WHEN something happens, DO something. For example: WHEN Hero touches Gem, DO add 10 to the score."),
@@ -157,8 +170,10 @@ function tut_show_step(_step)
     if (_step.tab == WS_TILES && string_pos("tile_tool_", _t) == 1) { tile_page = 0; }
     if (_step.tab == WS_BACKDROP && string_pos("bd_tab_", _t) != 1 && _t != "bd_canvas") { bd_panel = 0; }
     if (_step.tab == WS_UI && string_pos("ui_", _t) == 1) { ui_page_tab = 0; }
+    if (_step.tab == WS_UI && string_pos("scr_", _t) == 1) { ui_page_tab = 2; }
+    if (_step.tab == WS_TILES && _t == "tile_grid") { tile_page = 0; }
     if (_step.tab == WS_ANIMATE && string_pos("anim_bank_", _t) == 1) { anim_lib_tab = 0; }
-    if (_step.tab == WS_TILES && _t == "tile_anim_n")
+    if (_step.tab == WS_TILES && (_t == "tile_anim_n" || _t == "tile_touch" || _t == "tile_bounce"))
     {
         // the tile panel shows on the Map and Tile set tabs, for a tile that is not air
         if (tile_page == 2) { tile_page = 1; }
