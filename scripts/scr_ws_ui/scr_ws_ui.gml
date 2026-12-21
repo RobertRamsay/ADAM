@@ -347,10 +347,12 @@ function ui_frame_preset(_style)
     return _out;
 }
 
-/// First text row of the panel on the screen (32 rows of 8 lines)
+/// First text row of the panel on the screen (32 rows of 8 lines). A tile world and a
+/// scrolling game always have it at the top (the copper split; scr_adf writes it so), so
+/// the panel picture and the preview use the backdrop's top rows there too.
 function ui_row0(_u)
 {
-    if (_u.bottom && !proj.tiles_on) { return 32 - _u.rows; }
+    if (_u.bottom && !proj.tiles_on && !scroll_on_disk(proj)) { return 32 - _u.rows; }
     return 0;
 }
 
@@ -732,10 +734,11 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     ui_heading(_fx + _half + 8, _y, "Height (rows)");
     var _pos = 0;
     if (_u.bottom) { _pos = 1; }
-    var _np = ui_dropdown("ui_pos", _fx, _y + 18, _half, 30, ["Top", "Bottom"], _pos, "Where|The panel's place on the screen. A tile world always has it at the top (the map scrolls below it).");
+    var _np = ui_dropdown("ui_pos", _fx, _y + 18, _half, 30, ["Top", "Bottom"], _pos, "Where|The panel's place on the screen. A tile world or a scrolling game always has it at the top (the picture scrolls below it).");
     if (_np != _pos) { set_val(_u, "bottom", (_np == 1), "uipos"); }
     set_val(_u, "rows", ui_stepper("ui_rows", _fx + _half + 8, _y + 18, _half, _u.rows, 1, UI_ROWS_MAX, "Height|Text rows of 8 lines: 1 is a slim strip, 2 room for a frame round one line of text, up to 6. Fields on rows below the panel are not shown."), "uirows");
     if (_u.bottom && proj.tiles_on) { ui_text(_fx, _y + 52, "Tile world: shown at the top", global.TH.warn, fa_left, fa_top, global.f_small, 1); }
+    else if (_u.bottom && scroll_on_disk(proj)) { ui_text(_fx, _y + 52, "Scrolling game: shown at the top", global.TH.warn, fa_left, fa_top, global.f_small, 1); }
     _y += 76;                               // room for that line (20 px) above the toggle
     set_val(_u, "frame_on", ui_toggle("ui_frame_on", _fx, _y, "Panel frame", _u.frame_on, "Panel frame|Draws the 9-slice frame: corners, edges and a fill that stretch to the panel's size. Off: the backdrop shows behind the text."), "uiframeon");
     _y += 32;
