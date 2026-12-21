@@ -1,0 +1,20 @@
+<p>ADAM 1.4.1 is out, for Windows, macOS and Linux. Again, this one came from the comments: MightyAxle sent his Pixel Burst Remix project, and testing it showed a few things worth doing. As always, everything is in ADAM Lite as well as Pro.</p>
+
+<h2>A speed for each level</h2>
+<p>An actor can now go at a different speed on each level. On the Actors page, set <strong>Places on level</strong> to a level and change <strong>Speed</strong> there: the heading reads <strong>Speed (level 3)</strong>, and the actor goes at that speed on that level only. Levels you don't change keep its usual speed, and setting it back to level 1's speed makes it the same again. A patrolling enemy can crawl on level 3 and race on level 5. Speed is still pixels a frame, 50 frames a second: 1 is slow, 8 is very fast. <strong>+1 speed every</strong> still adds on top.</p>
+
+<h2>Sprite colours, planned and explained</h2>
+<p>The Amiga's hardware sprites come in pairs, and both sprites of a pair always show the same 3 colours. When your actors use more colour sets than there are pairs, some have to borrow their partner's colours. Until now ADAM handed out the pairs in cast order. Now, when that leaves an actor in the wrong colours, it plans: the actors with the closest colours share, and a lone actor gets a tile world's single sprite. In Pixel Burst Remix, all four red platforms now keep their own colours.</p>
+<p>The Actors page also shows what's going on:</p>
+<ul>
+<li><strong>Sprite colour pairs</strong>, at the bottom of an actor's settings: each pair's 3 colours and the actors on it. An actor shown in borrowed colours is in yellow.</li>
+<li>A yellow <strong>!</strong> on the stage marks an actor in borrowed colours. Hover over it to see why.</li>
+<li><strong>Use Exit's colours</strong> (or whichever actor it shares with) gives the actor its partner's colours for real, so the warning goes. You can Undo it.</li>
+</ul>
+<p>The stage always showed actors in the colours they really get on the Amiga, which is why a platform could suddenly have a yellow outline. Now it tells you.</p>
+
+<h2>Getting it</h2>
+<p>Download the Windows installer or zip, the macOS <code>.dmg</code> or app zip, or the Linux build, from this page. Your projects open as they are. Build your game again to use the new settings.</p>
+
+<p>Thanks again to MightyAxle. Keep the comments coming.</p>
+<p>- Robert</p>

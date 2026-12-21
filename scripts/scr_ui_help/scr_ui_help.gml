@@ -109,6 +109,9 @@ function ui_status_bar(_gw, _gh)
     draw_line_colour(0, _y - 1, _gw, _y - 1, c_black, c_black);
     draw_line_colour(0, _y, _gw * 0.5, _y, global.TH.rim_bot, global.TH.panel_edge);
     draw_line_colour(_gw * 0.5, _y, _gw, _y, global.TH.panel_edge, global.TH.rim_bot);
+    var _hx = 16;
+    var _uw = update_bar_draw(12, _y + 5, 24);
+    if (_uw > 0) { _hx = 12 + _uw + 12; }
     var _msg = "Hover over anything to see what it does. F1 starts this page's tutorial.";
     if (ui_help_title != "")
     {
@@ -128,8 +131,8 @@ function ui_status_bar(_gw, _gh)
     mem_bar_draw(_mx, _y + 11, _mw, 12);
     // mem_bar_draw puts its "Memory ... KB (..%)" label 10 px left of the bar: keep clear of the widest one
     var _mlw = ui_sw("Memory  0000 / 0000 KB  (100%)") + 10;
-    var _help_w = max(120, _mx - _mlw - 16 - 20);
-    ui_text(16, _y + 17, ui_text_fit(_msg, global.f_small, _help_w), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+    var _help_w = max(80, _mx - _mlw - _hx - 20);
+    ui_text(_hx, _y + 17, ui_text_fit(_msg, global.f_small, _help_w), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
     ui_text(_gw - 16, _y + 17, _right, global.TH.text_faint, fa_right, fa_middle, global.f_small, 1);
 }
 

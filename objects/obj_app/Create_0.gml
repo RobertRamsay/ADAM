@@ -32,6 +32,8 @@ wsave_h = -1;
 wsave_timer = 0;
 global.UI_SCALE_NAMES = ["Auto (fits your screen)", "100%", "125%", "150%", "175%", "200%", "250%", "300%"];
 global.UI_SCALE_VALUES = [0, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+global.GRID_SIZES = [4, 8, 16, 32];          // the snap grid's steps in pixels (grid_size)
+global.GRID_NAMES = ["4 px", "8 px", "16 px", "32 px"];
 global.pro_preview = ADAM_PRO;  // edition the editor acts as; Shift+F12 flips it in dev builds (pro_preview_toggle)
 
 // ---------- systems ----------
@@ -279,7 +281,11 @@ tile_view_my = 0;
 
 // UI page (ADAM Pro custom HUD)
 ui_sel_field = 0;           // the field picked
-ui_edit_tab = 0;            // 0 = panel frame editor, 1 = font editor
+ui_edit_tab = 0;            // 0 = panel frame editor, 1 = font editor, 2 = the picked field's icon, 3 = the panel picture
+ui_icon_pic = 0;            // icon editor: 0 the icon, 1 a repeat field's empty picture
+ui_pic_drag = false;        // Panel picture tab: dragging the strip's box on the Screens sheet
+ui_pic_dx = 0;              // where in the box the mouse took hold
+ui_pic_dy = 0;
 ui_pen = 1;                 // colour the frame editor draws with
 ui_font_char = 33;          // character the font editor draws ('A')
 ui_drawing = false;         // a stroke on the frame or font editor
@@ -290,7 +296,16 @@ ui_prev_surf = -1;          // the preview: backdrop + panel + fields (index sur
 ui_prev_buf = -1;
 ui_prev_key = "";           // what it was drawn from
 ui_prev_tick = 0;
-ui_page_tab = 0;            // 0 = custom HUD, 1 = loading screen (ADAM Pro)
+ui_page_tab = 0;            // 0 = custom HUD, 1 = loading screen (ADAM Pro), 2 = title / end screens (scr_screens)
+scr_sel = 0;                // Screens tab: the screen picked (0 title, 1 lose, 2 level complete, 3 game complete)
+scr_imp_depth = 4;          // Screens tab: bitplanes a true-colour picture is cut down to on import
+scr_sheet_surf = -1;        // the sheet in its colours (screens_sheet_surface)
+scr_sheet_px = [];          // what scr_sheet_surf was made from (the arrays themselves) ...
+scr_sheet_pal = [];
+scr_sheet_key = "";         // ... its size and the machine
+scr_drag = false;           // dragging the picked screen's part on the sheet
+scr_drag_dx = 0;
+scr_drag_dy = 0;
 ls_surf_empty = -1;         // loading screen preview: the picture with the empty bar (RGB)
 ls_surf_full = -1;          // ... and with the full bar
 ls_buf = -1;
@@ -344,6 +359,11 @@ act_camy = 0;
 act_drag_dx = 0;
 act_drag_dy = 0;
 act_drag_copy = 0;           // the place being dragged: 0 the actor itself, k its copy k (actor_copy_xy)
+grid_on = false;             // Actors stage / Tiles map: show a grid and snap dragged actors to it (settings ini [ui] grid)
+grid_size = 8;               // its step in pixels, one of global.GRID_SIZES (settings ini [ui] grid_size)
+grid_drag_mx = 0;            // where the mouse was pressed to drag an actor (grid_drag_start)
+grid_drag_my = 0;
+grid_drag_moved = false;     // the mouse has moved since: the actor follows it (grid_drag_live)
 logic_resort = false;
 logic_reveal = -1;          // rule struct to scroll into view next frame (-1 = none)
 logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes
@@ -634,6 +654,7 @@ shot_pages = [
     { ws : WS_TILES,    panel : 0, name : "tiles" },
     { ws : WS_UI,       panel : 0, name : "ui" },
     { ws : WS_UI,       panel : 1, name : "loading_screen" },
+    { ws : WS_UI,       panel : 2, name : "screens" },
     { ws : WS_LEVELS,   panel : 0, name : "levels" },
     { ws : WS_SPRITES,  panel : 0, name : "sprites" },
     { ws : WS_ACTORS,   panel : 0, name : "actors" },

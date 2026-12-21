@@ -9,6 +9,18 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.4.2",
+            items : [
+                "UI page, HUD: icons. Any HUD field can show a small picture (8 x 8 or 16 x 16, drawn on the new 'Field icon' tab) before its label, such as a star before SCORE. Switch on 'Repeat' and lives, health, items, the goal, the level or the counter show as a row of icons instead of a number: three hearts for three lives, with an 'Empty' picture for the ones you've lost.",
+                "UI page, HUD: your own picture. The new 'Panel picture' tab lets the HUD strip show a part of the picture you imported on the Screens tab instead of the backdrop. Drag a box over your HUD art and it appears in the game, in the nearest backdrop colours. One picture can hold your title screen, end screens and HUD.",
+                "UI page, Screens tab: title and end screens. Import one picture (IFF, PNG, BMP or GIF) and cut a title screen, a game over screen, a level complete screen and a game complete screen from it, each with its own colours, music and text over it if you want.",
+                "Actors stage and Tiles map: a snap grid. Switch on Grid under the stage or the map and pick 4, 8, 16 or 32 pixels. Dragged actors snap to it; hold Ctrl to place one anywhere.",
+                "HUD in a shoot 'em up: the HUD of a scrolling game is always at the top, and the UI page now shows it there and builds its picture from the top of the backdrop, even with 'Bottom' picked.",
+                "Update alert: when a newer ADAM is out, a badge in the status bar says so for the rest of the session, and About ADAM has a button to get it.",
+                "Page tutorials: press F1 on a page for its tour. The tours now cover the newer features: the snap grid, places and speeds on each level, solid actors, touch and bouncy tiles, the sprite colour pairs chart, and title and end screens."
+            ]
+        },
+        {
             ver : "1.4.1",
             items : [
                 "Actors page: a speed for each level. Set 'Places on level' to a level and change Speed there: the actor goes at that speed on that level only. Levels you do not change keep its usual speed.",

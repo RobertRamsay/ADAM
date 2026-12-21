@@ -526,19 +526,36 @@ function backdrop_import(_path, _dither)
 /// 2 pattern): { pixels, pal } in the machine's colours, or undefined
 function picture_quantize(_path, _count, _dither)
 {
+    return picture_quantize_wh(_path, _count, _dither, BD_W, BD_H, true);
+}
+
+/// picture_quantize into _ow x _oh pixels: _fit = scaled to fit and centred (as the
+/// backdrop), else at its own size in the top-left, made smaller only when it is bigger
+/// (title / end screen sheets, scr_screens). { pixels, pal } or undefined
+function picture_quantize_wh(_path, _count, _dither, _ow, _oh, _fit)
+{
     var _spr = sprite_add(_path, 1, false, false, 0, 0);
     if (_spr == -1) { return undefined; }
     var _w = sprite_get_width(_spr);
     var _h = sprite_get_height(_spr);
-    var _k = min(BD_W / _w, BD_H / _h);
-    var _surf = surface_create(BD_W, BD_H);
+    var _k = min(_ow / _w, _oh / _h);
+    var _sx0 = (_ow - _w * _k) / 2;
+    var _sy0 = (_oh - _h * _k) / 2;
+    if (!_fit)
+    {
+        _k = min(1, _k);
+        _sx0 = 0;
+        _sy0 = 0;
+    }
+    var _surf = surface_create(_ow, _oh);
     surface_set_target(_surf);
     draw_clear_alpha(c_black, 1);
+    gpu_set_texfilter(_k != 1);
+    draw_sprite_ext(_spr, 0, _sx0, _sy0, _k, _k, 0, c_white, 1);
     gpu_set_texfilter(true);
-    draw_sprite_ext(_spr, 0, (BD_W - _w * _k) / 2, (BD_H - _h * _k) / 2, _k, _k, 0, c_white, 1);
     surface_reset_target();
     sprite_delete(_spr);
-    var _n = BD_W * BD_H;
+    var _n = _ow * _oh;
     var _buf = buffer_create(_n * 4, buffer_fixed, 1);
     buffer_get_surface(_buf, _surf, 0);
     surface_free(_surf);
@@ -587,11 +604,11 @@ function picture_quantize(_path, _count, _dither)
     var _pal_n = min(_count, array_length(_cols));
     // pattern dither: nudge every pixel by its Bayer threshold, about half the gap between palette colours
     var _spread = 0.5 * 255 / power(max(2, _pal_n), 1 / 3);
-    for (var _iy = 0; _iy < BD_H; _iy++)
+    for (var _iy = 0; _iy < _oh; _iy++)
     {
-        for (var _ix = 0; _ix < BD_W; _ix++)
+        for (var _ix = 0; _ix < _ow; _ix++)
         {
-            var _i2 = _iy * BD_W + _ix;
+            var _i2 = _iy * _ow + _ix;
             var _nudge = 0;
             if (_dither == 2) { _nudge = ((bayer8(_ix, _iy) + 0.5) / 64 - 0.5) * _spread; }
             var _cr = clamp(_rr[_i2] + _nudge, 0, 255);
@@ -624,8 +641,8 @@ function picture_quantize(_path, _count, _dither)
                 {
                     var _nx = _ix + _nb[e][0];
                     var _ny = _iy + _nb[e][1];
-                    if (_nx < 0 || _nx >= BD_W || _ny >= BD_H) { continue; }
-                    var _j = _ny * BD_W + _nx;
+                    if (_nx < 0 || _nx >= _ow || _ny >= _oh) { continue; }
+                    var _j = _ny * _ow + _nx;
                     _rr[_j] += _er * _nb[e][2] / 16;
                     _gg[_j] += _eg * _nb[e][2] / 16;
                     _bb[_j] += _eb * _nb[e][2] / 16;

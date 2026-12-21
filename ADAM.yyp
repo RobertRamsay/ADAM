@@ -105,6 +105,7 @@
     {"id":{"name":"scr_patch","path":"scripts/scr_patch/scr_patch.yy",},},
     {"id":{"name":"scr_project","path":"scripts/scr_project/scr_project.yy",},},
     {"id":{"name":"scr_report","path":"scripts/scr_report/scr_report.yy",},},
+    {"id":{"name":"scr_screens","path":"scripts/scr_screens/scr_screens.yy",},},
     {"id":{"name":"scr_sfx","path":"scripts/scr_sfx/scr_sfx.yy",},},
     {"id":{"name":"scr_theme","path":"scripts/scr_theme/scr_theme.yy",},},
     {"id":{"name":"scr_tiles","path":"scripts/scr_tiles/scr_tiles.yy",},},

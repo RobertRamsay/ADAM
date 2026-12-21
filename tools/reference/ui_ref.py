@@ -78,11 +78,30 @@ def frame_preset(style, pal, ncol):
             out.append(0 if c is None else pal_nearest(pal, c, ncol))
     return out
 
-def panel_pixels(ui, pixels):
-    """the HUD strip: the backdrop's rows with the 9-slice frame on top (0 in the frame = backdrop)"""
+# True when the HUD strip shows a part of the Screens sheet: picked, and there is a sheet
+# (twin: scr_ws_ui ui_panel_from_sheet / scr_screens screens_has_sheet)
+def from_sheet(ui, screens):
+    s = screens or {}
+    w, h = s.get('w', 0), s.get('h', 0)
+    return ui.get('pic_src', 0) == 1 and w > 0 and h > 0 and len(s.get('px', [])) == w * h and len(s.get('pal', [])) >= 2
+
+def panel_pixels(ui, pixels, screens=None, pal=None, ncol=16):
+    """the HUD strip: the backdrop's rows, or (pic_src 1) a full-width part of the Screens
+    sheet from (pic_sx, pic_sy) in the nearest backdrop colours (sheet colour 0 = colour 0;
+    outside the sheet the backdrop shows), with the 9-slice frame on top (0 in the frame =
+    what is under it); twin: scr_ws_ui ui_panel_pixels"""
     rows = ui['rows']; h = rows * 8
     row0 = (32 - rows) if ui.get('bottom') else 0
     out = list(pixels[row0 * 8 * 320:(row0 * 8 + h) * 320])
+    s = screens or {}
+    if from_sheet(ui, s) and pal:
+        sw, sh = s['w'], s['h']
+        sx = max(0, min(ui.get('pic_sx', 0), max(0, sw - 320)))
+        sy = max(0, min(ui.get('pic_sy', 0), max(0, sh - h)))
+        cmap = [0] + [pal_nearest(pal, c, ncol) for c in s['pal'][1:]]
+        for y in range(min(h, sh - sy)):
+            for x in range(min(320, sw - sx)):
+                out[y * 320 + x] = cmap[s['px'][(sy + y) * sw + sx + x]]
     if not ui.get('frame_on', True): return out
     fr = ui['frame']
     for y in range(h):
@@ -96,11 +115,50 @@ def panel_pixels(ui, pixels):
             if v: out[y * 320 + x] = v
     return out
 
-# a HUD field as the engine reads it (engine.s F_*, 34 bytes)
+# field types that can show their number as a row of icons (lives, goal, level, item
+# count, health, counter); twin: scr_ws_ui ui_field_can_repeat
+REPEAT_TYPES = (2, 3, 5, 7, 8, 10)
+ICON_MAX = 40
+
+# a field's icon settings as the disk has them: (on, big, repeat, places)
+def field_icon(f):
+    if not f.get('icon_on'): return (False, False, False, 0)
+    rep = bool(f.get('icon_repeat')) and f['type'] in REPEAT_TYPES
+    n = max(1, min(ICON_MAX, f.get('icon_max', 3))) if rep else 0
+    return (True, f.get('icon_size', 16) == 16, rep, n)
+
+# a HUD field as the engine reads it (engine.s F_*, 40 bytes); F_ICON is 0 here, the
+# writer fills it in after the icons (icon_bytes)
 def field_bytes(f, ncol):
     lab = f.get('label', '').upper().encode('ascii', 'replace')[:19]
     sh = f.get('shadow', -1)
     dig = f.get('digits', 5)
     if f['type'] == 7: dig |= f.get('item', 0) << 8      # item count: the item in the high byte
     number_colour = max(-1, min(ncol - 1, f.get('number_colour', -1)))
-    return struct.pack('>hhhhhh20sh', f['type'], f['col'], f['row'], f['colour'], sh if sh >= 0 else -1, dig, lab, number_colour)
+    on, big, rep, n = field_icon(f)
+    mode = (1 if rep else 0) | (2 if big else 0)
+    return struct.pack('>hhhhhh20shLBB', f['type'], f['col'], f['row'], f['colour'], sh if sh >= 0 else -1, dig, lab, number_colour, 0, mode, n)
+
+# one icon picture as the engine's cells (engine.s F_ICON): pix = 256 colour numbers
+# (16 x 16, 0 = see-through; an 8 x 8 icon is the top-left corner); each 8 x 8 cell
+# (1, or 4: top left, top right, bottom left, bottom right) = 8 mask bytes, then
+# depth x 8 plane bytes; twin: scr_ws_ui ui_icon_disk
+def icon_cells(pix, big, depth):
+    out = bytearray()
+    top = (1 << depth) - 1
+    for cy, cx in ((0, 0), (0, 1), (1, 0), (1, 1)) if big else ((0, 0),):
+        rows = [[pix[(cy * 8 + y) * 16 + cx * 8 + k] for k in range(8)] for y in range(8)]
+        for r in rows:
+            out.append(sum(0x80 >> k for k in range(8) if r[k]))
+        for pl in range(depth):
+            for r in rows:
+                out.append(sum(0x80 >> k for k in range(8) if r[k] and (min(r[k], top) >> pl) & 1))
+    return bytes(out)
+
+# a field's icon block: the icon, and for a repeat field its empty picture after it
+def icon_bytes(f, depth):
+    on, big, rep, n = field_icon(f)
+    if not on: return b''
+    blob = icon_cells(f.get('icon', [0] * 256), big, depth)
+    if rep: blob += icon_cells(f.get('icon_empty', [0] * 256), big, depth)
+    return blob
