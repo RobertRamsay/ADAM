@@ -274,8 +274,9 @@ UI_ROWS     equ 2          ; height in text rows (8 lines each), 1..6
 UI_NF       equ 4          ; number of fields
 UI_FONT     equ 8          ; long offset: 64 x 8 bytes font (characters 32..95), 0 = the built-in one
 UI_PANEL    equ 12         ; long offset: panel picture, depth planes x ROWS x 8 lines x 40 bytes, 0 = none
-UI_FIELDS   equ 16         ; NF x 32 bytes (F_*)
-F_TYPE      equ 0          ; 0 text, 1 score, 2 lives, 3 goal, 4 tile carried, 5 level, 6 tool
+UI_FIELDS   equ 16         ; NF x F_SIZE bytes (F_*)
+F_TYPE      equ 0          ; 0 text, 1 score, 2 lives, 3 goal, 4 tile carried, 5 level, 6 tool,
+                           ; 7 item count, 8 health, 9 time left, 10 counter
 F_COL       equ 2          ; text column 0..39
 F_ROW       equ 4          ; row in the panel
 F_COLOUR    equ 6
@@ -283,7 +284,17 @@ F_SHADOW    equ 8          ; shadow colour (down and right one pixel), -1 = none
 F_DIGITS    equ 10         ; digits of the number
 F_LABEL     equ 12         ; 20 bytes: label before the value, or the text (0 ends it)
 F_NUMCOLOUR equ 32         ; number colour, -1 uses F_COLOUR
-F_SIZE      equ 34
+F_ICON      equ 34         ; long offset: the field's icon (version 28), 0 = none. Cells of 8 x 8:
+                           ; 8 mask bytes (1 = the icon's pixel, 0 = the panel shows), then
+                           ; H_DEPTH x 8 plane bytes; 1 cell, or 4 (16 x 16: top left, top right,
+                           ; bottom left, bottom right). A repeat field: its 'empty' picture next.
+F_IMODE     equ 38         ; byte: bit 0 repeat (the icon value times, up to F_IMAX, the rest
+                           ; empty; no number), bit 1 16 x 16 (two columns, two rows)
+F_IMAX      equ 39         ; byte: a repeat field's places, 1..40
+F_SIZE      equ 40
+IM_REPEAT   equ 0          ; F_IMODE bits (draw_icon also takes IM_NOLOW in d4)
+IM_BIG      equ 1
+IM_NOLOW    equ 2          ; draw_icon: leave out a 16 x 16 icon's bottom half (the panel's last row)
 
 ; tile world (version 6): a map of 16 x 16 tiles that scrolls both ways
 ; behind the actors, with a HUD strip at the top of the screen
@@ -806,7 +817,9 @@ in_super:   move.w  #$2700,sr               ; mask all CPU interrupts while taki
             move.l  #$2a5b7c19,v_rand(a5)
             move.l  d7,a0                   ; VBR
             move.l  d6,d0                   ; PAL flag
-            bsr     _mt_install             ; level 6 vector, CIA-B timers A and B
+            lea     start(pc),a1            ; level 6 vector, CIA-B timers A and B
+            add.l   #_mt_install-start,a1   ; (more than 32 KB on: out of bsr's reach)
+            jsr     (a1)
             move.w  #$c000,$9a(a6)          ; INTENA master on (only EXTER is enabled)
             move.w  #$2000,sr               ; supervisor, CPU interrupts allowed
             bsr     init_music
@@ -11108,14 +11121,35 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             bne.s   .dl
             bsr     level_tlimit
             beq     .nx
-.dl         tst.w   v_hudq(a5)
+.dl         bsr     ui_iflags               ; an icon before the label (version 28)
+            beq.s   .dl1
+            btst    #IM_REPEAT,d4
+            bne.s   .dl1
+            tst.w   v_hudq(a5)              ; (it does not change: only with the label)
+            bne.s   .dl0
+            move.l  F_ICON(a2),d0
+            lea     0(a4,d0.l),a1
+            bsr     draw_icon
+.dl0        addq.w  #1,d1                   ; the columns it takes
+            btst    #IM_BIG,d4
+            beq.s   .dl1
+            addq.w  #1,d1
+.dl1        tst.w   v_hudq(a5)
             bne.s   .adv
             bsr     draw_text               ; the label
 .adv        tst.b   (a0)+                   ; column after it
             beq.s   .va
             addq.w  #1,d1
             bra.s   .adv
-.va         tst.w   d6
+.va         bsr     ui_iflags               ; a repeat field: the icon value times
+            beq.s   .va0
+            btst    #IM_REPEAT,d4
+            beq.s   .va0
+            bsr     ui_ivalue
+            bmi     .nx
+            bsr     icon_row
+            bra     .nx
+.va0        tst.w   d6
             beq     .nx
             cmp.w   #4,d6                   ; draw the tile name in the label colour
             beq.s   .vc
@@ -11240,6 +11274,180 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
 .done       move.w  #-1,v_shadow(a5)
             movem.l (sp)+,d0-d7/a0-a3
             rts
+
+; d4 = the field's (a2; a3 = the UI block) F_IMODE, with IM_NOLOW when a 16 x 16 icon would
+; go below the panel; Z set when it has no icon. Keeps the other registers.
+ui_iflags:  move.l  d0,-(sp)
+            moveq   #0,d4
+            move.b  F_IMODE(a2),d4
+            move.w  F_ROW(a2),d0
+            addq.w  #1,d0
+            cmp.w   UI_ROWS(a3),d0
+            blo.s   .in
+            bset    #IM_NOLOW,d4
+.in         move.l  (sp)+,d0
+            tst.l   F_ICON(a2)
+            rts
+
+; d0 = the number a repeat field (a2, type d6) shows as icons: lives, goal (got), level,
+; item count, health, counter; N set for the other types. After a goal's or an item's
+; own name (no label) d1 moves on a column, as for the number. Keeps the other registers.
+ui_ivalue:  move.l  a1,-(sp)
+            moveq   #0,d0
+            cmp.w   #2,d6
+            bne.s   .g
+            move.w  v_lives(a5),d0
+            bra.s   .r
+.g          cmp.w   #3,d6
+            bne.s   .l
+            tst.b   F_LABEL(a2)
+            bne.s   .g1
+            addq.w  #1,d1
+.g1         move.w  v_goal(a5),d0
+            bra.s   .r
+.l          cmp.w   #5,d6
+            bne.s   .i
+            move.w  v_level(a5),d0
+            bra.s   .r
+.i          cmp.w   #7,d6
+            bne.s   .h
+            tst.b   F_LABEL(a2)
+            bne.s   .i1
+            addq.w  #1,d1
+.i1         move.w  F_DIGITS(a2),d0         ; the item in the high byte
+            lsr.w   #8,d0
+            cmp.w   #ITEM_MAX,d0
+            bhs.s   .no
+            add.w   d0,d0
+            lea     v_icnt(a5),a1
+            move.w  0(a1,d0.w),d0
+            bra.s   .r
+.h          cmp.w   #8,d6
+            bne.s   .c
+            move.w  v_health(a5),d0
+            bra.s   .r
+.c          cmp.w   #10,d6
+            bne.s   .no
+            move.w  v_counter(a5),d0
+.r          move.l  (sp)+,a1
+            and.l   #$ffff,d0               ; (N clear)
+            rts
+.no         move.l  (sp)+,a1
+            moveq   #-1,d0
+            rts
+
+; A repeat field's icons (field a2, its icon at F_ICON, the empty picture after it):
+; F_IMAX places from column d1 on row d2, the first d0 of them the icon, the rest the
+; empty picture (all see-through rubs out the icons that went). d4 = draw_icon's flags.
+; d1 moves on past them. Keeps the other registers.
+icon_row:   movem.l d0/d3/d5/a1,-(sp)
+            move.l  F_ICON(a2),d3
+            lea     0(a4,d3.l),a1
+            move.w  H_DEPTH(a4),d3          ; bytes of one picture: (depth + 1) x 8 a cell
+            addq.w  #1,d3
+            lsl.w   #3,d3
+            btst    #IM_BIG,d4
+            beq.s   .one
+            lsl.w   #2,d3                   ; 4 cells
+.one        moveq   #0,d5
+            move.b  F_IMAX(a2),d5
+            subq.w  #1,d5
+            bmi.s   .r
+.ic         move.l  a1,-(sp)
+            tst.w   d0
+            bgt.s   .full
+            add.w   d3,a1                   ; the empty picture
+.full       bsr     draw_icon
+            move.l  (sp)+,a1
+            subq.w  #1,d0
+            addq.w  #1,d1
+            btst    #IM_BIG,d4
+            beq.s   .nx
+            addq.w  #1,d1
+.nx         dbf     d5,.ic
+.r          movem.l (sp)+,d0/d3/d5/a1
+            rts
+
+; An icon (a1, F_ICON's layout) at column d1, row d2: one 8 x 8 cell, or with d4 bit
+; IM_BIG four (16 x 16; IM_NOLOW leaves out the bottom two). Keeps all registers.
+draw_icon:  movem.l d0-d2/a1,-(sp)
+            move.w  H_DEPTH(a4),d0          ; bytes a cell
+            addq.w  #1,d0
+            lsl.w   #3,d0
+            bsr     hud_cell
+            btst    #IM_BIG,d4
+            beq.s   .r
+            add.w   d0,a1
+            addq.w  #1,d1
+            bsr     hud_cell
+            btst    #IM_NOLOW,d4
+            bne.s   .r
+            add.w   d0,a1
+            subq.w  #1,d1
+            addq.w  #1,d2
+            bsr     hud_cell
+            add.w   d0,a1
+            addq.w  #1,d1
+            bsr     hud_cell
+.r          movem.l (sp)+,d0-d2/a1
+            rts
+
+; One 8 x 8 picture cell (a1 = 8 mask bytes, then H_DEPTH x 8 plane bytes) at column
+; d1, row d2, as draw_char puts a letter there: the backdrop under it (v_work; colour 0
+; when v_opaque) where the mask is 0, the cell's own colours where it is 1; the same
+; bytes into the second BOB display and the BOB background. Keeps all registers.
+hud_cell:   cmp.w   #40,d1                  ; off the right edge: nothing
+            bhs     .off
+            movem.l d0-d7/a0-a3,-(sp)
+            move.w  d2,d4
+            mulu    #320,d4
+            add.w   d1,d4                   ; byte offset of the cell
+            move.l  v_disp(a5),a2
+            add.l   d4,a2
+            move.l  v_work(a5),a3
+            add.l   d4,a3
+            move.l  a2,-(sp)
+            lea     8(a1),a0                ; the plane bytes
+            move.w  H_DEPTH(a4),d6
+            subq.w  #1,d6
+.plane      moveq   #0,d5                   ; line
+.ln         move.b  0(a1,d5.w),d0           ; mask
+            moveq   #0,d1
+            tst.w   v_opaque(a5)
+            bne.s   .op
+            move.b  (a3),d1                 ; background
+.op         move.b  d0,d2
+            not.b   d2
+            and.b   d2,d1                   ; the icon cut out
+            and.b   (a0)+,d0                ; its bits in this plane
+            or.b    d0,d1
+            move.b  d1,(a2)
+            lea     40(a2),a2
+            lea     40(a3),a3
+            addq.w  #1,d5
+            cmp.w   #8,d5
+            blo.s   .ln
+            add.l   #PLANE_SIZE-320,a2
+            add.l   #PLANE_SIZE-320,a3
+            dbf     d6,.plane
+            move.l  (sp)+,a2
+            move.l  v_dd2(a5),d0            ; BOBs: the second display and the BOB background
+            move.l  v_ddk(a5),d1
+            move.l  d0,d2
+            or.l    d1,d2
+            beq.s   .x
+            move.w  H_DEPTH(a4),d6
+            subq.w  #1,d6
+.cp         moveq   #7,d7
+.cb         move.b  (a2),d2
+            move.b  d2,0(a2,d0.l)
+            move.b  d2,0(a2,d1.l)
+            lea     40(a2),a2
+            dbf     d7,.cb
+            add.l   #PLANE_SIZE-320,a2
+            dbf     d6,.cp
+.x          movem.l (sp)+,d0-d7/a0-a3
+.off        rts
 
 ui_numcolour:
             tst.w   F_NUMCOLOUR(a2)

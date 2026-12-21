@@ -394,7 +394,14 @@ def build(proj, aga):
         blob.extend(struct.pack('>HHHH',1|(2 if u.get('bottom') else 0),u['rows'],len(u['fields']),0))
         ufix=len(blob)
         blob.extend(b'\0'*8)
+        ffix=len(blob)
         for f in u['fields']: blob.extend(ui_ref.field_bytes(f, 1 << depth))
+        align(8)
+        for k,f in enumerate(u['fields']):         # icons (version 28): F_ICON -> their cells
+            ib=ui_ref.icon_bytes(f, depth)
+            if ib:
+                struct.pack_into('>L',blob,ffix+k*40+34,len(blob))
+                blob.extend(ib); align(2)
         align(8)
         off_font=0
         if u.get('font'):
@@ -650,7 +657,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',27,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)

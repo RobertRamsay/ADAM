@@ -9,6 +9,7 @@
 
 #macro UI_ROWS_MAX 6
 #macro UI_LABEL_MAX 19
+#macro UI_ICON_MAX 40       // places of a repeat field (engine.s F_IMAX)
 
 /// Names of the HUD font styles, in the order of ui.font_style (0..5; 5 = Custom,
 /// the 512 bytes in ui.font). ui_font_bytes makes the others from global.FONT8;
@@ -48,10 +49,122 @@ function ui_new()
 }
 
 /// A new HUD field of type _type (ui_field_types index): column 1, row 0 of the panel,
-/// colour 1, numbers use the label colour, no shadow, 5 digits.
+/// colour 1, numbers use the label colour, no shadow, 5 digits, no icon.
+/// Icon (version 28): icon / icon_empty = 16 x 16 colour numbers (0 = see-through; an
+/// 8 x 8 icon is the top-left corner); icon_repeat = the number as icon_max places of
+/// icons (the empty picture where there are none; ui_field_can_repeat types only).
 function ui_field_new(_type)
 {
-    return { type : _type, label : "", col : 1, row : 0, colour : 1, number_colour : -1, shadow : -1, digits : 5, item : 0 };   // item: type 7's item
+    return {
+        type : _type, label : "", col : 1, row : 0, colour : 1, number_colour : -1, shadow : -1, digits : 5,
+        item : 0,                           // type 7's item
+        icon_on : false,                    // an icon before the label, or (icon_repeat) in place of the number
+        icon_size : 16,                     // 8 or 16 pixels
+        icon : array_create(256, 0),
+        icon_empty : array_create(256, 0),
+        icon_repeat : false,
+        icon_max : 3                        // a repeat field's places, 1..UI_ICON_MAX
+    };
+}
+
+/// True when a field of type _type can show its number as a row of icons
+/// (lives, goal, level, item count, health, counter; ui_ref.REPEAT_TYPES)
+function ui_field_can_repeat(_type)
+{
+    return (_type == 2 || _type == 3 || _type == 5 || _type == 7 || _type == 8 || _type == 10);
+}
+
+/// A field's icon as the disk has it: { on, big, rep, places, mode } (F_IMODE = mode,
+/// F_IMAX = places); ui_ref.field_icon
+function ui_field_icon_disk(_fd)
+{
+    var _r = { on : false, big : false, rep : false, places : 0, mode : 0 };
+    if (!_fd.icon_on) { return _r; }
+    _r.on = true;
+    _r.big = (_fd.icon_size == 16);
+    _r.rep = (_fd.icon_repeat && ui_field_can_repeat(_fd.type));
+    if (_r.rep) { _r.places = clamp(_fd.icon_max, 1, UI_ICON_MAX); }
+    if (_r.rep) { _r.mode = _r.mode | 1; }
+    if (_r.big) { _r.mode = _r.mode | 2; }
+    return _r;
+}
+
+/// One icon picture (_pix: 256 colour numbers) as the engine's 8 x 8 cells (engine.s
+/// F_ICON; 1 cell, or 4 for 16 x 16: top left, top right, bottom left, bottom right),
+/// each 8 mask bytes then _depth x 8 plane bytes, pushed onto _out (ui_ref.icon_cells)
+function ui_icon_cells(_out, _pix, _big, _ncol, _depth)
+{
+    var _nc = 1;
+    if (_big) { _nc = 4; }
+    for (var c = 0; c < _nc; c++)
+    {
+        var _ox = (c mod 2) * 8;
+        var _oy = (c div 2) * 8;
+        for (var _ly = 0; _ly < 8; _ly++)
+        {
+            var _m = 0;
+            for (var k = 0; k < 8; k++)
+            {
+                if (_pix[(_oy + _ly) * 16 + _ox + k] != 0) { _m = _m | (0x80 >> k); }
+            }
+            array_push(_out, _m);
+        }
+        for (var pl = 0; pl < _depth; pl++)
+        {
+            for (var _ly2 = 0; _ly2 < 8; _ly2++)
+            {
+                var _pb = 0;
+                for (var k2 = 0; k2 < 8; k2++)
+                {
+                    var _v = _pix[(_oy + _ly2) * 16 + _ox + k2];
+                    if (_v != 0 && ((min(_v, _ncol - 1) >> pl) & 1) != 0) { _pb = _pb | (0x80 >> k2); }
+                }
+                array_push(_out, _pb);
+            }
+        }
+    }
+}
+
+/// A field's icon block for the disk (bytes; [] = no icon): the icon, and for a repeat
+/// field its empty picture after it (ui_ref.icon_bytes)
+function ui_icon_disk(_fd, _ncol, _depth)
+{
+    var _out = [];
+    var _io = ui_field_icon_disk(_fd);
+    if (!_io.on) { return _out; }
+    ui_icon_cells(_out, _fd.icon, _io.big, _ncol, _depth);
+    if (_io.rep) { ui_icon_cells(_out, _fd.icon_empty, _io.big, _ncol, _depth); }
+    return _out;
+}
+
+/// Text columns a field's icons take: before the label (lead) and in place of the number (row)
+function ui_field_icon_cols(_fd)
+{
+    var _r = { lead : 0, row : 0 };
+    var _io = ui_field_icon_disk(_fd);
+    if (!_io.on) { return _r; }
+    var _w = 1;
+    if (_io.big) { _w = 2; }
+    if (_io.rep) { _r.row = _w * _io.places; }
+    else { _r.lead = _w; }
+    return _r;
+}
+
+/// The number a repeat field shows as icons in the preview (sample values, as ui_field_parts)
+function ui_field_icon_sample(_fd)
+{
+    switch (_fd.type)
+    {
+        case 2: return 3;
+        case 3: return 5;
+        case 5: return 1;
+        case 7:
+            if (_fd.item >= array_length(proj.items)) { return 0; }
+            return min(proj.items[_fd.item].max, 2);
+        case 8: return proj.health;
+        case 10: return 2;
+    }
+    return 0;
 }
 
 /// The custom HUD of a loaded project, made safe
@@ -102,11 +215,30 @@ function ui_from_loaded(_raw)
             _fd.shadow = clamp(floor(_fd.shadow), -1, PAL_MAX - 1);
             if (!is_numeric(_fd.digits)) { _fd.digits = 5; }
             _fd.digits = clamp(floor(_fd.digits), 1, 6);
+            if (!is_bool(_fd.icon_on)) { _fd.icon_on = (is_numeric(_fd.icon_on) && _fd.icon_on != 0); }
+            if (!is_bool(_fd.icon_repeat)) { _fd.icon_repeat = (is_numeric(_fd.icon_repeat) && _fd.icon_repeat != 0); }
+            if (!is_numeric(_fd.icon_size) || _fd.icon_size != 8) { _fd.icon_size = 16; }
+            if (!is_numeric(_fd.icon_max)) { _fd.icon_max = 3; }
+            _fd.icon_max = clamp(floor(_fd.icon_max), 1, UI_ICON_MAX);
+            _fd.icon = ui_icon_from_loaded(_fd.icon);
+            _fd.icon_empty = ui_icon_from_loaded(_fd.icon_empty);
             array_push(_fl, _fd);
         }
     }
     _u.fields = _fl;
     return _u;
+}
+
+/// An icon picture from a loaded project, made safe: 256 colour numbers
+function ui_icon_from_loaded(_raw)
+{
+    var _out = array_create(256, 0);
+    if (!is_array(_raw)) { return _out; }
+    for (var i = 0; i < min(256, array_length(_raw)); i++)
+    {
+        if (is_numeric(_raw[i])) { _out[i] = clamp(floor(_raw[i]), 0, PAL_MAX - 1); }
+    }
+    return _out;
 }
 
 /// The font the HUD is drawn with: 64 characters (32..95) x 8 rows of 8 pixels
@@ -322,7 +454,37 @@ function ui_field_parts(_f)
 function ui_field_text(_f)
 {
     var _parts = ui_field_parts(_f);
+    if (ui_field_icon_disk(_f).rep) { return _parts[0] + "(" + string(ui_field_icon_sample(_f)) + " of " + string(_f.icon_max) + " icons)"; }
     return _parts[0] + _parts[1];
+}
+
+/// Text columns a field takes on the HUD: its icons, label and number
+function ui_field_cols(_f)
+{
+    var _parts = ui_field_parts(_f);
+    var _ic = ui_field_icon_cols(_f);
+    if (_ic.row > 0) { return _ic.lead + string_length(_parts[0]) + _ic.row; }
+    return _ic.lead + string_length(_parts[0]) + string_length(_parts[1]);
+}
+
+/// Draws icon picture _pix (16 x 16 colour numbers, 0 = see-through) into a 320 x 256
+/// index buffer at text column _col, row _row: 8 x 8 (top-left corner) or 16 x 16;
+/// as engine.s draw_icon, columns from 40 on and rows from _rmax on are left out
+function ui_icon_into(_buf, _pix, _big, _col, _row, _rmax)
+{
+    var _n = 8;
+    if (_big) { _n = 16; }
+    for (var _py = 0; _py < _n; _py++)
+    {
+        if (_row + (_py div 8) >= _rmax) { break; }
+        for (var _px = 0; _px < _n; _px++)
+        {
+            if (_col + (_px div 8) >= 40) { continue; }
+            var _v = _pix[_py * 16 + _px];
+            if (_v == 0) { continue; }
+            buffer_poke(_buf, ((_row * 8 + _py) * 320 + _col * 8 + _px) * 4, buffer_u32, 0xff000000 | _v);
+        }
+    }
 }
 
 /// Draws text into a 320 x 256 index buffer the way engine.s draw_char does:
@@ -384,8 +546,33 @@ function ui_preview_surface()
                 var _parts = ui_field_parts(_fd);
                 var _number_colour = _fd.colour;
                 if (_fd.number_colour >= 0) { _number_colour = _fd.number_colour; }
-                ui_text_into(ui_prev_buf, _font, _parts[0], _fd.col, _r0 + _fd.row, _fd.colour, _fd.shadow);
-                ui_text_into(ui_prev_buf, _font, _parts[1], _fd.col + string_length(_parts[0]), _r0 + _fd.row, _number_colour, _fd.shadow);
+                // icons (version 28), as engine.s ui_hud: one before the label, or a row
+                // of them in place of the number (the empty picture where there are none)
+                var _io = ui_field_icon_disk(_fd);
+                var _iw = 1;
+                if (_io.big) { _iw = 2; }
+                var _rmax = _r0 + _u.rows;
+                var _tc = _fd.col;
+                if (_io.on && !_io.rep)
+                {
+                    if (_parts[0] != "" || _parts[1] != "" || _fd.type == 0) { ui_icon_into(ui_prev_buf, _fd.icon, _io.big, _tc, _r0 + _fd.row, _rmax); }
+                    _tc += _iw;
+                }
+                ui_text_into(ui_prev_buf, _font, _parts[0], _tc, _r0 + _fd.row, _fd.colour, _fd.shadow);
+                _tc += string_length(_parts[0]);
+                if (_io.rep)
+                {
+                    if (_parts[0] == "" && _parts[1] == "") { continue; }        // not shown in this game
+                    var _have = ui_field_icon_sample(_fd);
+                    for (var ic = 0; ic < _io.places; ic++)
+                    {
+                        if (ic < _have) { ui_icon_into(ui_prev_buf, _fd.icon, _io.big, _tc, _r0 + _fd.row, _rmax); }
+                        else { ui_icon_into(ui_prev_buf, _fd.icon_empty, _io.big, _tc, _r0 + _fd.row, _rmax); }
+                        _tc += _iw;
+                    }
+                    continue;
+                }
+                ui_text_into(ui_prev_buf, _font, _parts[1], _tc, _r0 + _fd.row, _number_colour, _fd.shadow);
             }
         }
         buffer_set_surface(ui_prev_buf, ui_prev_surf, 0);
@@ -617,11 +804,12 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         for (var f2 = 0; f2 < _nf; f2++)
         {
             var _fd2 = _u.fields[f2];
-            var _len = max(1, string_length(ui_field_text(_fd2)));
+            var _len = max(1, min(40 - _fd2.col, ui_field_cols(_fd2)));
             var _rx1 = _vx + _fd2.col * 8 * _sc;
             var _ry1 = _vy + (_r0 + _fd2.row) * 8 * _sc;
             var _rx2 = _rx1 + _len * 8 * _sc;
             var _ry2 = _ry1 + 8 * _sc;
+            if (ui_field_icon_disk(_fd2).big && _fd2.row + 1 < _u.rows) { _ry2 += 8 * _sc; }
             if (point_in_rectangle(ui_mx, ui_my, _rx1, _ry1, _rx2, _ry2) && ui_drag_field < 0) { _hov = f2; }
             if (f2 == ui_sel_field) { draw_rectangle_colour(_rx1 - 1, _ry1 - 1, _rx2, _ry2, global.TH.accent, global.TH.accent, global.TH.accent, global.TH.accent, true); }
             else if (f2 == _hov) { draw_rectangle_colour(_rx1 - 1, _ry1 - 1, _rx2, _ry2, c_white, c_white, c_white, c_white, true); }
@@ -652,19 +840,20 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     var _ey = _vy + BD_H * _sc + 18;
     if (_u.on)
     {
-        var _etabs = ["Panel frame", "Font"];
+        var _etabs = ["Panel frame", "Font", "Field icon"];
         if (!_pro) { _etabs[1] = "Font (Pro)"; }
-        var _ehelp = ["Panel frame|Draw the frame: the 3 x 3 squares of 8 x 8 pixels are the corners, the edges (repeated along the panel) and the fill (repeated inside). Right-click: see-through.", "Font|Draw the letters: pick a character, then draw it. The first change makes the font Custom."];
-        for (var et = 0; et < 2; et++)
+        var _ehelp = ["Panel frame|Draw the frame: the 3 x 3 squares of 8 x 8 pixels are the corners, the edges (repeated along the panel) and the fill (repeated inside). Right-click: see-through.", "Font|Draw the letters: pick a character, then draw it. The first change makes the font Custom.", "Field icon|A small picture for the field picked on the left: before its label (a heart before the lives), or in place of its number - one icon a life, a point of health and so on."];
+        for (var et = 0; et < 3; et++)
         {
             if (ui_tab("ui_etab_" + string(et), _cx1 + 16 + et * 130, _ey, 124, 30, _etabs[et], ui_edit_tab == et, _ehelp[et]))
             {
-                if (et == 0 || pro_gate("Drawing your own font")) { ui_edit_tab = et; }
+                if (et != 1 || pro_gate("Drawing your own font")) { ui_edit_tab = et; }
             }
         }
         _ey += 40;
         var _eh = _y2 - 16 - _ey;
         if (ui_edit_tab == 0) { ui_frame_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
+        else if (ui_edit_tab == 2) { ui_icon_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
         else if (_pro) { ui_font_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
         else
         {
@@ -737,7 +926,7 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         set_val(_sf, "shadow", ui_colour_drop("ui_fshcol", _gx, _gy, _gw, 30, clamp(_sf.shadow, 0, pal_count() - 1), "Shadow colour|The shadow's colour."), "uifshcol");
         _gy += 40;
     }
-    if (_sf.type == 1 || _sf.type == 2 || _sf.type == 5 || _sf.type >= 7)
+    if ((_sf.type == 1 || _sf.type == 2 || _sf.type == 5 || _sf.type >= 7) && !ui_field_icon_disk(_sf).rep)       // a repeat field shows icons, not digits
     {
         ui_heading(_gx, _gy, "Digits");
         set_val(_sf, "digits", ui_stepper("ui_fdig", _gx, _gy + 18, _gh, _sf.digits, 1, 6, "Digits|How many digits the number has, with leading zeros (score up to 99999)."), "uifdig");
@@ -808,6 +997,149 @@ function ui_frame_editor(_x1, _y1, _x2, _y2)
     var _frows = ceil(_ncol / _fc);
     var _fcell = min(_pcell, floor((_x2 - _px2 - (_fc - 1) * 4) / _fc), floor((_y2 - _y1 - 18 + 4) / _frows) - 4);
     ui_pen = clamp(ui_palette_grid("ui_frame_pal", _px2, _y1 + 18, max(8, _fcell), _fc, ui_pen, "Colour|The backdrop colour to draw with."), 0, _ncol - 1);
+}
+
+/// The picked field's icon (version 28): on / size / repeat and its places on the left,
+/// the picture (or a repeat field's empty picture, ui_icon_pic 1) magnified in the
+/// middle, the colours to draw with on the right. Colour 0 is see-through.
+function ui_icon_editor(_x1, _y1, _x2, _y2)
+{
+    var _u = proj.ui;
+    var _nf = array_length(_u.fields);
+    if (_nf == 0)
+    {
+        ui_text_wrap(_x1, _y1, "Add a field on the left, then give it an icon here.", global.TH.text_dim, _x2 - _x1, global.f_body, 1);
+        return;
+    }
+    var _sf = _u.fields[ui_sel_field];
+    var _lw = 180;
+    var _y = _y1;
+    set_val(_sf, "icon_on", ui_toggle("ui_icon_on", _x1, _y, "Show an icon", _sf.icon_on, "Icon|Shows a small picture with this field: before its label, or (Repeat) one for each life, point of health and so on."), "uiiconon");
+    _y += 34;
+    var _szi = 1;
+    if (_sf.icon_size == 8) { _szi = 0; }
+    var _nsz = ui_dropdown("ui_icon_size", _x1, _y, _lw, 30, ["8 x 8 (one row)", "16 x 16 (two rows)"], _szi, "Icon size|8 x 8 pixels fits one text row. 16 x 16 takes two columns and two rows - give the panel a row below the field.");
+    if (_nsz != _szi)
+    {
+        var _sz = 16;
+        if (_nsz == 0) { _sz = 8; }
+        set_val(_sf, "icon_size", _sz, "uiiconsize");
+    }
+    _y += 38;
+    var _can = ui_field_can_repeat(_sf.type);
+    if (_can)
+    {
+        set_val(_sf, "icon_repeat", ui_toggle("ui_icon_rep", _x1, _y, "Repeat", _sf.icon_repeat, "Repeat|Shows the number as a row of icons instead of digits: 3 lives = 3 hearts. The places after them show the Empty picture (leave it blank to show nothing)."), "uiiconrep");
+        _y += 34;
+        if (_sf.icon_repeat)
+        {
+            ui_text(_x1, _y + 15, "Places", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+            set_val(_sf, "icon_max", ui_stepper("ui_icon_max", _x1 + 60, _y, _lw - 60, _sf.icon_max, 1, UI_ICON_MAX, "Places|The most icons shown (lives above this show this many). The HUD keeps this much room."), "uiiconmax");
+            _y += 38;
+        }
+    }
+    else
+    {
+        ui_text_wrap(_x1, _y, "Repeat: lives, goal, level, item count, health and counter fields.", global.TH.text_faint, _lw, global.f_small, 1);
+        _y += 34;
+    }
+    var _rep = (_can && _sf.icon_repeat);
+    if (!_rep) { ui_icon_pic = 0; }
+    var _big = (_sf.icon_size == 16);
+    if (_big && _sf.row + 1 >= _u.rows) { ui_text_wrap(_x1, _y, "16 x 16: the panel has no row below this field - only the top half shows.", global.TH.warn, _lw, global.f_small, 1); }
+
+    // the picture (or the empty one) to draw on
+    var _cx = _x1 + _lw + 20;
+    var _cy = _y1;
+    if (_rep)
+    {
+        if (ui_tab("ui_icon_pic0", _cx, _cy, 70, 28, "Icon", ui_icon_pic == 0, "Icon|The picture for each one there is.")) { ui_icon_pic = 0; }
+        if (ui_tab("ui_icon_pic1", _cx + 76, _cy, 70, 28, "Empty", ui_icon_pic == 1, "Empty|The picture for the places with none (a lost life). Blank = nothing there.")) { ui_icon_pic = 1; }
+        _cy += 36;
+    }
+    var _key = "icon";
+    if (ui_icon_pic == 1) { _key = "icon_empty"; }
+    var _pix = _sf[$ _key];
+    var _n = 8;
+    if (_big) { _n = 16; }
+    var _ps = max(4, floor(min((_x2 - _cx) * 0.45, _y2 - _cy - 40) / _n));
+    var _gw = _ps * _n;
+    ui_rrect(_cx - 4, _cy - 4, _cx + _gw + 4, _cy + _gw + 4, 6, make_colour_rgb(22, 24, 30), make_colour_rgb(22, 24, 30), 1);
+    for (var _py = 0; _py < _n; _py++)
+    {
+        for (var _px = 0; _px < _n; _px++)
+        {
+            var _v = _pix[_py * 16 + _px];
+            if (_v != 0) { draw_rectangle_colour(_cx + _px * _ps, _cy + _py * _ps, _cx + (_px + 1) * _ps - 1, _cy + (_py + 1) * _ps - 1, pal_col(_v), pal_col(_v), pal_col(_v), pal_col(_v), false); }
+        }
+    }
+    if (_big)
+    {
+        draw_set_alpha(0.4);
+        draw_line_colour(_cx + 8 * _ps, _cy, _cx + 8 * _ps, _cy + _gw, c_white, c_white);
+        draw_line_colour(_cx, _cy + 8 * _ps, _cx + _gw, _cy + 8 * _ps, c_white, c_white);
+        draw_set_alpha(1);
+    }
+    var _hot = ui_register("ui_icon_canvas", _cx, _cy, _cx + _gw - 1, _cy + _gw - 1, "Icon|Left-click draws with the colour picked, right-click makes a pixel see-through (the panel shows).");
+    if (_hot)
+    {
+        var _hx = clamp(floor((ui_mx - _cx) / _ps), 0, _n - 1);
+        var _hy = clamp(floor((ui_my - _cy) / _ps), 0, _n - 1);
+        draw_rectangle_colour(_cx + _hx * _ps, _cy + _hy * _ps, _cx + (_hx + 1) * _ps - 1, _cy + (_hy + 1) * _ps - 1, c_white, c_white, c_white, c_white, true);
+        if (ui_pressed || ui_rpressed)
+        {
+            ui_take_click();
+            undo_mark("uiicon" + string(current_time));
+            ui_drawing = true;
+            if (!_sf.icon_on) { _sf.icon_on = true; }      // drawing one switches it on
+        }
+        if (ui_drawing)
+        {
+            var _nv = -1;
+            if (ui_held) { _nv = ui_pen; }
+            if (ui_rheld) { _nv = 0; }
+            if (_nv >= 0 && _pix[_hy * 16 + _hx] != _nv)
+            {
+                ui_icon_set(_sf, _hy * 16 + _hx, _nv);
+                proj_dirty = true;
+            }
+        }
+    }
+    if (!ui_held && !ui_rheld) { ui_drawing = false; }
+    var _by = _cy + _gw + 10;
+    var _bw = floor((_gw - 6) / 2);
+    if (ui_button("ui_icon_clear", _cx, _by, max(60, _bw), 28, "Clear", "Clear|Makes the whole picture see-through.", BTN_GHOST))
+    {
+        undo_mark("uiiconclr" + string(current_time));
+        for (var i = 0; i < 256; i++) { ui_icon_set(_sf, i, 0); }
+        proj_dirty = true;
+    }
+    if (_rep && ui_icon_pic == 1)
+    {
+        if (ui_button("ui_icon_copy", _cx + max(60, _bw) + 6, _by, max(80, _bw), 28, "Copy icon", "Copy icon|Starts the empty picture from the icon: then draw it darker, or as an outline.", BTN_GHOST))
+        {
+            undo_mark("uiiconcpy" + string(current_time));
+            array_copy(_sf.icon_empty, 0, _sf.icon, 0, 256);
+            proj_dirty = true;
+        }
+    }
+
+    // the colours
+    var _ncol = pal_count();
+    var _px2 = _cx + _gw + 24;
+    ui_heading(_px2, _y1, "Colour " + string(ui_pen));
+    var _fc = 8;
+    if (_ncol > 32) { _fc = 16; }
+    var _frows = ceil(_ncol / _fc);
+    var _fcell = min(22, floor((_x2 - _px2 - (_fc - 1) * 4) / _fc), floor((_y2 - _y1 - 18 + 4) / _frows) - 4);
+    ui_pen = clamp(ui_palette_grid("ui_icon_pal", _px2, _y1 + 18, max(8, _fcell), _fc, ui_pen, "Colour|The backdrop colour to draw with. Colour 0 is see-through in an icon."), 0, _ncol - 1);
+}
+
+/// Sets pixel _i of the picture the icon editor shows (ui_icon_pic 0 the icon, 1 empty)
+function ui_icon_set(_sf, _i, _v)
+{
+    if (ui_icon_pic == 1) { _sf.icon_empty[_i] = _v; }
+    else { _sf.icon[_i] = _v; }
 }
 
 /// The font: a grid of the 64 characters, and the picked one magnified to draw on

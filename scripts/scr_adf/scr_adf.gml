@@ -1422,7 +1422,7 @@ function adam_data_block_raw(_p, _measure = false)
     {
         buf_align(_b, 8);
         // (H_UI) UI_FLAGS (bit 0 on, bit 1 bottom), UI_ROWS, UI_NF, 0, UI_FONT, UI_PANEL, then
-        // UI_FIELDS: F_SIZE 34 bytes each (engine.s F_*)
+        // UI_FIELDS: F_SIZE 40 bytes each (engine.s F_*), then the fields' icons (version 28)
         _off_ui = buffer_tell(_b);
         var _uf = 1;
         if (_u.bottom && !_p.tiles_on && !scroll_on_disk(_p)) { _uf = _uf | 2; }     // a scrolling game: always the top
@@ -1439,6 +1439,7 @@ function adam_data_block_raw(_p, _measure = false)
         be16(_b, 0);
         var _ufix = buffer_tell(_b);
         buf_zeros(_b, 8);               // UI_FONT, UI_PANEL: filled in below
+        var _uffix = buffer_tell(_b);   // the first field (F_ICON filled in below)
         for (var uf = 0; uf < _unf; uf++)
         {
             var _fd = _ufl[uf];
@@ -1454,6 +1455,21 @@ function adam_data_block_raw(_p, _measure = false)
             be16(_b, _fdig);
             buf_fixed_text(_b, string_upper(string_copy(_fd.label, 1, UI_LABEL_MAX)), 20);
             be16(_b, clamp(_fd.number_colour, -1, _ncol - 1) & 0xffff);
+            // F_ICON (filled in below), F_IMODE (bit 0 repeat, bit 1 16 x 16), F_IMAX
+            var _ion = ui_field_icon_disk(_fd);
+            be32(_b, 0);
+            buffer_write(_b, buffer_u8, _ion.mode);
+            buffer_write(_b, buffer_u8, _ion.places);
+        }
+        buf_align(_b, 8);
+        // the icons: cells of 8 x 8 (ui_icon_disk = ui_ref.icon_bytes), a repeat field's
+        // empty picture after its icon
+        for (var ui2 = 0; ui2 < _unf; ui2++)
+        {
+            var _ib = ui_icon_disk(_ufl[ui2], _ncol, _depth);
+            if (array_length(_ib) == 0) { continue; }
+            poke32(_b, _uffix + ui2 * 40 + 34, buffer_tell(_b));
+            for (var ib = 0; ib < array_length(_ib); ib++) { buffer_write(_b, buffer_u8, _ib[ib]); }
         }
         buf_align(_b, 8);
         var _off_ufont = 0;
@@ -1880,6 +1896,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
     if (_p.show_lives) { _lv = 1; }
+    // 28: HUD field icons (F_ICON / F_IMODE / F_IMAX; fields 40 bytes)
     // 27: H_SCREENS (title / end screen pictures; header 124 bytes)
     // 26: LG_SPD (an actor's own speed on each level)
     // 25: A_LAST bit 15 = bits 0..9 are the levels the actor is on (Actors page 'On levels')
@@ -1892,7 +1909,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 17: level maps on disk 2; 16: per-level tile maps; 15: animated tiles; 14: BOB frame headers; 13: items and IF lines
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
-    poke16(_b, 4, 27);
+    poke16(_b, 4, 28);
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
