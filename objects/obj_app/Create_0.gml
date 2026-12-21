@@ -281,8 +281,11 @@ tile_view_my = 0;
 
 // UI page (ADAM Pro custom HUD)
 ui_sel_field = 0;           // the field picked
-ui_edit_tab = 0;            // 0 = panel frame editor, 1 = font editor, 2 = the picked field's icon
+ui_edit_tab = 0;            // 0 = panel frame editor, 1 = font editor, 2 = the picked field's icon, 3 = the panel picture
 ui_icon_pic = 0;            // icon editor: 0 the icon, 1 a repeat field's empty picture
+ui_pic_drag = false;        // Panel picture tab: dragging the strip's box on the Screens sheet
+ui_pic_dx = 0;              // where in the box the mouse took hold
+ui_pic_dy = 0;
 ui_pen = 1;                 // colour the frame editor draws with
 ui_font_char = 33;          // character the font editor draws ('A')
 ui_drawing = false;         // a stroke on the frame or font editor

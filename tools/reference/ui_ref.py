@@ -78,11 +78,23 @@ def frame_preset(style, pal, ncol):
             out.append(0 if c is None else pal_nearest(pal, c, ncol))
     return out
 
-def panel_pixels(ui, pixels):
-    """the HUD strip: the backdrop's rows with the 9-slice frame on top (0 in the frame = backdrop)"""
+def panel_pixels(ui, pixels, screens=None, pal=None, ncol=16):
+    """the HUD strip: the backdrop's rows, or (pic_src 1) a full-width part of the Screens
+    sheet from (pic_sx, pic_sy) in the nearest backdrop colours (sheet colour 0 = colour 0;
+    outside the sheet the backdrop shows), with the 9-slice frame on top (0 in the frame =
+    what is under it); twin: scr_ws_ui ui_panel_pixels"""
     rows = ui['rows']; h = rows * 8
     row0 = (32 - rows) if ui.get('bottom') else 0
     out = list(pixels[row0 * 8 * 320:(row0 * 8 + h) * 320])
+    s = screens or {}
+    if ui.get('pic_src', 0) == 1 and s.get('w', 0) > 0 and s.get('h', 0) > 0 and len(s.get('px', [])) == s['w'] * s['h'] and pal:
+        sw, sh = s['w'], s['h']
+        sx = max(0, min(ui.get('pic_sx', 0), max(0, sw - 320)))
+        sy = max(0, min(ui.get('pic_sy', 0), max(0, sh - h)))
+        cmap = [0] + [pal_nearest(pal, c, ncol) for c in s['pal'][1:]]
+        for y in range(min(h, sh - sy)):
+            for x in range(min(320, sw - sx)):
+                out[y * 320 + x] = cmap[s['px'][(sy + y) * sw + sx + x]]
     if not ui.get('frame_on', True): return out
     fr = ui['frame']
     for y in range(h):

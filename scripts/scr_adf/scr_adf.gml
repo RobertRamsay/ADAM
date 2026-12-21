@@ -1481,10 +1481,10 @@ function adam_data_block_raw(_p, _measure = false)
             buf_align(_b, 8);
         }
         var _off_upanel = 0;
-        if (_u.frame_on)
+        if (_u.frame_on || ui_panel_from_sheet(_u, _p))     // (the frame, or a part of the Screens sheet)
         {
             _off_upanel = buffer_tell(_b);
-            var _pp = ui_panel_pixels(_u, _p.pixels);
+            var _pp = ui_panel_pixels(_u, _p, _ncol);
             var _uh = _u.rows * 8;
             for (var upl = 0; upl < _depth; upl++)
             {

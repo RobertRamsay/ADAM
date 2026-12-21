@@ -1151,7 +1151,7 @@ def to_builder(p):
         uu=dict(u); uu['bottom']=bool(u.get('bottom')) and not p.get('tiles_on') and not p.get('scroll_dir',0)
         bp['ui']=dict(bottom=uu['bottom'],rows=u['rows'],fields=[f for f in u['fields'] if f['row']<u['rows'] and f['col']<40][:16],
                       font=(ui_ref.font_bytes(u) if u.get('font_style',0)!=0 else None),
-                      panel=(ui_ref.panel_pixels(uu,p['pixels']) if u.get('frame_on',True) else None))
+                      panel=(ui_ref.panel_pixels(uu,p['pixels'],p.get('screens'),p['pal'],1<<p['depth']) if u.get('frame_on',True) or u.get('pic_src',0)==1 else None))
     if p.get('tiles_on'):
         bp['tiles']=dict(w=p['map_w'],h=p['map_h'],dig=p['tile_dig'],tiles=p['tiles'],map=p['map'],size=p.get('tile_size',16),tools=p.get('tools',[]),
                          level_maps=p.get('level_maps') if p.get('levels_on') else None,fixed=p.get('tile_fixed',False))

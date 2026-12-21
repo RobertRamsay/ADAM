@@ -44,7 +44,10 @@ function ui_new()
         frame : array_create(576, 0),       // 24 x 24 colour numbers, 0 = see-through
         font_style : 0,                     // ui_font_styles()
         font : [],                          // 64 x 8 bytes when font_style is Custom
-        fields : []                         // ui_field_new()
+        fields : [],                        // ui_field_new()
+        pic_src : 0,                        // the strip's picture: 0 the backdrop's rows, 1 a part of the Screens sheet
+        pic_sx : 0,                         // that part's top-left in the sheet (320 wide, rows x 8 high)
+        pic_sy : 0
     };
 }
 
@@ -189,6 +192,12 @@ function ui_from_loaded(_raw)
     _u.font_style = clamp(floor(_u.font_style), 0, 5);
     if (!is_array(_u.font) || array_length(_u.font) != 512) { _u.font = []; }
     if (_u.font_style == 5 && array_length(_u.font) != 512) { _u.font_style = 0; }
+    if (!is_numeric(_u.pic_src)) { _u.pic_src = 0; }
+    _u.pic_src = clamp(floor(_u.pic_src), 0, 1);
+    if (!is_numeric(_u.pic_sx)) { _u.pic_sx = 0; }
+    if (!is_numeric(_u.pic_sy)) { _u.pic_sy = 0; }
+    _u.pic_sx = clamp(floor(_u.pic_sx), 0, SHEET_W_MAX);
+    _u.pic_sy = clamp(floor(_u.pic_sy), 0, SHEET_H_MAX);
     var _fl = [];
     if (is_array(_u.fields))
     {
@@ -345,14 +354,17 @@ function ui_row0(_u)
     return 0;
 }
 
-/// The HUD strip as the Amiga shows it before any text: the backdrop's rows
-/// with the 9-slice frame on top (0 in the frame lets the backdrop through)
-function ui_panel_pixels(_u, _pixels)
+/// The HUD strip as the Amiga shows it before any text: the backdrop's rows, or
+/// (pic_src 1) a full-width part of the Screens sheet (ui_panel_sheet), with the
+/// 9-slice frame on top (0 in the frame lets what is under it through). _p = the project
+/// (pixels, pal, screens), _ncol its colours. Twin: ui_ref.panel_pixels.
+function ui_panel_pixels(_u, _p, _ncol)
 {
     var _h = _u.rows * 8;
     var _y0 = ui_row0(_u) * 8;
     var _out = array_create(320 * _h, 0);
-    array_copy(_out, 0, _pixels, _y0 * 320, 320 * _h);
+    array_copy(_out, 0, _p.pixels, _y0 * 320, 320 * _h);
+    ui_panel_sheet(_u, _p, _ncol, _out);
     if (!_u.frame_on) { return _out; }
     for (var _py = 0; _py < _h; _py++)
     {
@@ -373,6 +385,41 @@ function ui_panel_pixels(_u, _pixels)
         }
     }
     return _out;
+}
+
+/// True when the HUD strip shows a part of the Screens sheet (picked, and there is one)
+function ui_panel_from_sheet(_u, _p)
+{
+    return (_u.pic_src == 1 && screens_has_sheet(_p.screens));
+}
+
+/// Keeps the HUD's part of the Screens sheet inside it: 320 wide (the whole sheet when it
+/// is narrower) and the panel's height, from (pic_sx, pic_sy)
+function ui_pic_fit(_u, _s)
+{
+    _u.pic_sx = clamp(_u.pic_sx, 0, max(0, _s.w - BD_W));
+    _u.pic_sy = clamp(_u.pic_sy, 0, max(0, _s.h - _u.rows * 8));
+}
+
+/// Copies the HUD's part of the Screens sheet into panel picture _out (320 x rows x 8),
+/// each sheet colour as the nearest backdrop colour (sheet colour 0 stays colour 0);
+/// outside the sheet the backdrop stays. Nothing when the strip shows the backdrop.
+function ui_panel_sheet(_u, _p, _ncol, _out)
+{
+    if (!ui_panel_from_sheet(_u, _p)) { return; }
+    var _s = _p.screens;
+    var _h = _u.rows * 8;
+    var _sx = clamp(_u.pic_sx, 0, max(0, _s.w - BD_W));
+    var _sy = clamp(_u.pic_sy, 0, max(0, _s.h - _h));
+    var _cmap = array_create(array_length(_s.pal), 0);
+    for (var c = 1; c < array_length(_s.pal); c++) { _cmap[c] = pal_nearest(_p, _s.pal[c], _ncol); }
+    var _rh = min(_h, _s.h - _sy);
+    var _rw = min(BD_W, _s.w - _sx);
+    for (var _py = 0; _py < _rh; _py++)
+    {
+        var _src = (_sy + _py) * _s.w + _sx;
+        for (var _px = 0; _px < _rw; _px++) { _out[@ _py * 320 + _px] = _cmap[_s.px[_src + _px]]; }
+    }
 }
 
 /// Fields like the standard HUD (score, goal, lives; the tile carried when digging)
@@ -520,7 +567,7 @@ function ui_text_into(_buf, _font, _str, _col, _row, _colour, _shadow)
 function ui_preview_surface()
 {
     var _u = proj.ui;
-    var _key = json_stringify(_u) + "|" + string(proj.tiles_on) + string(proj.goal_on) + string(proj.goal) + proj.goal_label + "|" + string(ui_prev_tick div 60);
+    var _key = json_stringify(_u) + "|" + string(proj.screens.w) + "x" + string(proj.screens.h) + json_stringify(proj.screens.pal) + json_stringify(proj.pal) + "|" + string(proj.tiles_on) + string(proj.goal_on) + string(proj.goal) + proj.goal_label + "|" + string(ui_prev_tick div 60);
     ui_prev_tick += 1;
     if (!surface_exists(ui_prev_surf))
     {
@@ -536,7 +583,7 @@ function ui_preview_surface()
         var _r0 = ui_row0(_u);
         if (_u.on)
         {
-            var _pp = ui_panel_pixels(_u, proj.pixels);
+            var _pp = ui_panel_pixels(_u, proj, pal_count());
             for (var q = 0; q < array_length(_pp); q++) { buffer_poke(ui_prev_buf, (_r0 * 8 * 320 + q) * 4, buffer_u32, 0xff000000 | _pp[q]); }
             var _font = ui_font_bytes(_u);
             for (var f = 0; f < array_length(_u.fields); f++)
@@ -840,10 +887,10 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     var _ey = _vy + BD_H * _sc + 18;
     if (_u.on)
     {
-        var _etabs = ["Panel frame", "Font", "Field icon"];
+        var _etabs = ["Panel frame", "Font", "Field icon", "Panel picture"];
         if (!_pro) { _etabs[1] = "Font (Pro)"; }
-        var _ehelp = ["Panel frame|Draw the frame: the 3 x 3 squares of 8 x 8 pixels are the corners, the edges (repeated along the panel) and the fill (repeated inside). Right-click: see-through.", "Font|Draw the letters: pick a character, then draw it. The first change makes the font Custom.", "Field icon|A small picture for the field picked on the left: before its label (a heart before the lives), or in place of its number - one icon a life, a point of health and so on."];
-        for (var et = 0; et < 3; et++)
+        var _ehelp = ["Panel frame|Draw the frame: the 3 x 3 squares of 8 x 8 pixels are the corners, the edges (repeated along the panel) and the fill (repeated inside). Right-click: see-through.", "Font|Draw the letters: pick a character, then draw it. The first change makes the font Custom.", "Field icon|A small picture for the field picked on the left: before its label (a heart before the lives), or in place of its number - one icon a life, a point of health and so on.", "Panel picture|What the strip shows under the frame and fields: the backdrop's rows, or a 320-wide part of the Screens tab's picture sheet."];
+        for (var et = 0; et < 4; et++)
         {
             if (ui_tab("ui_etab_" + string(et), _cx1 + 16 + et * 130, _ey, 124, 30, _etabs[et], ui_edit_tab == et, _ehelp[et]))
             {
@@ -854,6 +901,7 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         var _eh = _y2 - 16 - _ey;
         if (ui_edit_tab == 0) { ui_frame_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
         else if (ui_edit_tab == 2) { ui_icon_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
+        else if (ui_edit_tab == 3) { ui_pic_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
         else if (_pro) { ui_font_editor(_cx1 + 16, _ey, _cx2 - 16, _ey + _eh); }
         else
         {
@@ -1133,6 +1181,94 @@ function ui_icon_editor(_x1, _y1, _x2, _y2)
     var _frows = ceil(_ncol / _fc);
     var _fcell = min(22, floor((_x2 - _px2 - (_fc - 1) * 4) / _fc), floor((_y2 - _y1 - 18 + 4) / _frows) - 4);
     ui_pen = clamp(ui_palette_grid("ui_icon_pal", _px2, _y1 + 18, max(8, _fcell), _fc, ui_pen, "Colour|The backdrop colour to draw with. Colour 0 is see-through in an icon."), 0, _ncol - 1);
+}
+
+/// The HUD strip's picture: the backdrop's rows, or a full-width part of the Screens
+/// sheet (the one picture the title and end screens are cut from). Left: the choice and
+/// the part's place; right: the sheet with the part outlined, drag it.
+function ui_pic_editor(_x1, _y1, _x2, _y2)
+{
+    var _u = proj.ui;
+    var _s = proj.screens;
+    var _has = screens_has_sheet(_s);
+    var _lw = 200;
+    var _y = _y1;
+    ui_heading(_x1, _y, "The strip shows");
+    var _nsrc = ui_dropdown("ui_pic_src", _x1, _y + 18, _lw, 30, ["Backdrop", "Screens sheet"], _u.pic_src, "Panel picture|The backdrop's rows: paint the strip on the Backdrop page. Part of the Screens sheet: the picture you imported on the Screens tab (title and end screens) - pick a 320-wide strip of it here. Its colours become the nearest backdrop colours.");
+    if (_nsrc != _u.pic_src)
+    {
+        set_val(_u, "pic_src", _nsrc, "uipicsrc");
+        if (_has) { ui_pic_fit(_u, _s); }
+    }
+    _y += 58;
+    if (_u.pic_src == 0)
+    {
+        ui_text_wrap(_x1, _y, "Paint the top (or bottom) " + string(_u.rows * 8) + " lines on the Backdrop page. A tile world or scroller shows the backdrop's top lines here.", global.TH.text_faint, _lw, global.f_small, 1);
+        return;
+    }
+    if (!_has)
+    {
+        ui_text_wrap(_x1, _y, "No sheet yet: import one on the Screens tab. One picture can hold your title, end screens and HUD.", global.TH.warn, _lw, global.f_small, 1);
+        if (ui_button("ui_pic_goscr", _x1, _y + 50, _lw, 30, "Open the Screens tab", "Screens|Import the picture sheet there.", BTN_NORMAL)) { ui_page_tab = 2; }
+        return;
+    }
+    var _h = _u.rows * 8;
+    var _gh = floor((_lw - 8) / 2);
+    ui_heading(_x1, _y, "From X");
+    ui_heading(_x1 + _gh + 8, _y, "From Y");
+    set_val(_u, "pic_sx", ui_stepper("ui_pic_sx", _x1, _y + 18, _gh, _u.pic_sx, 0, max(0, _s.w - BD_W), "From X|The strip's left edge in the sheet (or drag it on the right)."), "uipicsx");
+    set_val(_u, "pic_sy", ui_stepper("ui_pic_sy", _x1 + _gh + 8, _y + 18, _gh, _u.pic_sy, 0, max(0, _s.h - _h), "From Y|The strip's top in the sheet (or drag it on the right)."), "uipicsy");
+    ui_pic_fit(_u, _s);
+    _y += 58;
+    var _info = "320 x " + string(_h) + " (the panel's " + string(_u.rows) + " rows).";
+    if (_s.w < BD_W) { _info += " The sheet is narrower: the backdrop shows on the right."; }
+    if (_u.frame_on) { _info += " The frame is drawn over it - switch Panel frame off to see only your picture."; }
+    ui_text_wrap(_x1, _y, _info, global.TH.text_faint, _lw, global.f_small, 1);
+
+    // the sheet, the part outlined
+    var _gx0 = _x1 + _lw + 20;
+    var _gw = _x2 - _gx0;
+    var _surf = screens_sheet_surface(_s);
+    if (!surface_exists(_surf)) { return; }
+    var _ssc = min(_gw / _s.w, (_y2 - _y1) / _s.h);
+    var _gx = _gx0;
+    var _gy = _y1;
+    gpu_set_texfilter(true);
+    draw_surface_ext(_surf, _gx, _gy, _ssc, _ssc, 0, c_white, 1);
+    gpu_set_texfilter(false);
+    var _qx = _gx + _u.pic_sx * _ssc;
+    var _qy = _gy + _u.pic_sy * _ssc;
+    var _qw = min(BD_W, _s.w) * _ssc;
+    var _qh = min(_h, _s.h) * _ssc;
+    draw_rectangle_colour(_qx, _qy, _qx + _qw - 1, _qy + _qh - 1, global.TH.accent, global.TH.accent, global.TH.accent, global.TH.accent, true);
+    var _hot = ui_register("ui_pic_sheet", _gx, _gy, _gx + _s.w * _ssc, _gy + _s.h * _ssc, "Sheet|The Screens tab's picture. Drag the box to choose the strip the HUD shows.");
+    if (_hot && ui_pressed)
+    {
+        ui_take_click();
+        undo_mark("uipicdrag" + string(current_time));
+        ui_pic_drag = true;
+        if (point_in_rectangle(ui_mx, ui_my, _qx, _qy, _qx + _qw, _qy + _qh))
+        {
+            ui_pic_dx = ui_mx - _qx;
+            ui_pic_dy = ui_my - _qy;
+        }
+        else
+        {
+            ui_pic_dx = _qw / 2;            // a click elsewhere: the box jumps there
+            ui_pic_dy = _qh / 2;
+        }
+    }
+    if (ui_pic_drag)
+    {
+        if (!ui_held) { ui_pic_drag = false; }
+        else
+        {
+            _u.pic_sx = round((ui_mx - ui_pic_dx - _gx) / _ssc);
+            _u.pic_sy = round((ui_my - ui_pic_dy - _gy) / _ssc);
+            ui_pic_fit(_u, _s);
+            proj_dirty = true;
+        }
+    }
 }
 
 /// Sets pixel _i of the picture the icon editor shows (ui_icon_pic 0 the icon, 1 empty)
