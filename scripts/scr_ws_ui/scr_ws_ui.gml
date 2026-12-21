@@ -567,12 +567,20 @@ function ui_text_into(_buf, _font, _str, _col, _row, _colour, _shadow)
 function ui_preview_surface()
 {
     var _u = proj.ui;
-    var _key = json_stringify(_u) + "|" + string(proj.screens.w) + "x" + string(proj.screens.h) + json_stringify(proj.screens.pal) + json_stringify(proj.pal) + "|" + string(proj.tiles_on) + string(proj.goal_on) + string(proj.goal) + proj.goal_label + "|" + string(ui_prev_tick div 60);
     ui_prev_tick += 1;
     if (!surface_exists(ui_prev_surf))
     {
         ui_prev_surf = surface_create(BD_W, BD_H);
         ui_prev_key = "";
+    }
+    // the key (the HUD with its icons, the sheet's size and colours, the palette) is long, so it
+    // is only made when something may have changed: a frame with mouse or key input, once a
+    // second (a change made elsewhere), or when there is no picture yet
+    var _input = mouse_check_button(mb_any) || mouse_check_button_released(mb_any) || keyboard_check(vk_anykey) || keyboard_check_released(vk_anykey);
+    var _key = ui_prev_key;
+    if (_input || ui_prev_key == "" || (ui_prev_tick mod 60) == 0)
+    {
+        _key = json_stringify(_u) + "|" + string(proj.screens.w) + "x" + string(proj.screens.h) + json_stringify(proj.screens.pal) + json_stringify(proj.pal) + "|" + string(proj.tiles_on) + string(proj.goal_on) + string(proj.goal) + proj.goal_label + "|" + string(ui_prev_tick div 60);
     }
     if (_key != ui_prev_key)
     {
@@ -1095,6 +1103,15 @@ function ui_icon_editor(_x1, _y1, _x2, _y2)
     if (!_rep) { ui_icon_pic = 0; }
     var _big = (_sf.icon_size == 16);
     if (_big && _sf.row + 1 >= _u.rows) { ui_text_wrap(_x1, _y, "16 x 16: the panel has no row below this field - only the top half shows.", global.TH.warn, _lw, global.f_small, 1); }
+    else if (_big && _sf.icon_on)
+    {
+        var _ov = ui_icon_overlap(_u, ui_sel_field);
+        if (_ov >= 0)
+        {
+            var _tnames = ui_field_types();
+            ui_text_wrap(_x1, _y, "16 x 16: the icon's bottom half covers the " + _tnames[_u.fields[_ov].type] + " field on the row below - move one of them.", global.TH.warn, _lw, global.f_small, 1);
+        }
+    }
 
     // the picture (or the empty one) to draw on
     var _cx = _x1 + _lw + 20;
@@ -1230,7 +1247,7 @@ function ui_pic_editor(_x1, _y1, _x2, _y2)
     var _gw = _x2 - _gx0;
     var _surf = screens_sheet_surface(_s);
     if (!surface_exists(_surf)) { return; }
-    var _ssc = min(_gw / _s.w, (_y2 - _y1) / _s.h);
+    var _ssc = max(0.05, min(_gw / _s.w, (_y2 - _y1) / _s.h));     // (never 0: the drag divides by it)
     var _gx = _gx0;
     var _gy = _y1;
     gpu_set_texfilter(true);
@@ -1269,6 +1286,33 @@ function ui_pic_editor(_x1, _y1, _x2, _y2)
             proj_dirty = true;
         }
     }
+}
+
+/// The first other field on the row below field _k that its 16 x 16 icons' bottom halves
+/// cover (-1 = none): an icon before the label takes 2 columns from its column, a repeat
+/// row 2 columns a place after the label (as engine.s ui_hud)
+function ui_icon_overlap(_u, _k)
+{
+    var _f = _u.fields[_k];
+    var _io = ui_field_icon_disk(_f);
+    if (!_io.on || !_io.big) { return -1; }
+    var _c0 = _f.col;
+    var _c1 = _f.col + 2;
+    if (_io.rep)
+    {
+        var _parts = ui_field_parts(_f);
+        _c0 = _f.col + string_length(_parts[0]);
+        _c1 = _c0 + 2 * _io.places;
+    }
+    for (var i = 0; i < array_length(_u.fields); i++)
+    {
+        if (i == _k) { continue; }
+        var _o = _u.fields[i];
+        if (_o.row != _f.row + 1) { continue; }
+        var _o1 = _o.col + max(1, ui_field_cols(_o));
+        if (_o.col < _c1 && _o1 > _c0) { return i; }
+    }
+    return -1;
 }
 
 /// Sets pixel _i of the picture the icon editor shows (ui_icon_pic 0 the icon, 1 empty)

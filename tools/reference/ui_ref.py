@@ -78,6 +78,13 @@ def frame_preset(style, pal, ncol):
             out.append(0 if c is None else pal_nearest(pal, c, ncol))
     return out
 
+# True when the HUD strip shows a part of the Screens sheet: picked, and there is a sheet
+# (twin: scr_ws_ui ui_panel_from_sheet / scr_screens screens_has_sheet)
+def from_sheet(ui, screens):
+    s = screens or {}
+    w, h = s.get('w', 0), s.get('h', 0)
+    return ui.get('pic_src', 0) == 1 and w > 0 and h > 0 and len(s.get('px', [])) == w * h and len(s.get('pal', [])) >= 2
+
 def panel_pixels(ui, pixels, screens=None, pal=None, ncol=16):
     """the HUD strip: the backdrop's rows, or (pic_src 1) a full-width part of the Screens
     sheet from (pic_sx, pic_sy) in the nearest backdrop colours (sheet colour 0 = colour 0;
@@ -87,7 +94,7 @@ def panel_pixels(ui, pixels, screens=None, pal=None, ncol=16):
     row0 = (32 - rows) if ui.get('bottom') else 0
     out = list(pixels[row0 * 8 * 320:(row0 * 8 + h) * 320])
     s = screens or {}
-    if ui.get('pic_src', 0) == 1 and s.get('w', 0) > 0 and s.get('h', 0) > 0 and len(s.get('px', [])) == s['w'] * s['h'] and pal:
+    if from_sheet(ui, s) and pal:
         sw, sh = s['w'], s['h']
         sx = max(0, min(ui.get('pic_sx', 0), max(0, sw - 320)))
         sy = max(0, min(ui.get('pic_sy', 0), max(0, sh - h)))
