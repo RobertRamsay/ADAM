@@ -487,19 +487,8 @@ function screens_page_draw(_x1, _y1, _x2, _y2, _lw, _rw)
     ui_heading(_fx, _y, "Picture sheet");
     if (ui_button("scr_import", _fx, _y + 18, _half, 30, "Import...", "Import the sheet|One picture (IFF, PNG, BMP, GIF or JPG, up to " + string(SHEET_W_MAX) + " x " + string(SHEET_H_MAX) + ") that holds the screens' pictures - one big screen, or several side by side and one under another (640 x 512 holds four 320 x 256 screens). An IFF or other picture with up to " + string(1 << _md) + " colours keeps its own colours; any other is cut down to the colours on the right.", BTN_NORMAL))
     {
-        var _f = get_open_filename("Pictures|*.iff;*.ilbm;*.lbm;*.png;*.bmp;*.gif;*.jpg;*.jpeg|All files|*.*", "");
-        if (_f != "")
-        {
-            undo_mark("scrimp" + string(current_time));
-            var _err = screens_import(_s, _f, _aga, scr_imp_depth, clamp(bd_dither, 0, 2));
-            if (_err == "")
-            {
-                if (!screens_any(proj)) { _e.on = true; }      // the first import: the screen picked shows it
-                proj_dirty = true;
-                toast("Sheet imported: " + string(_s.w) + " x " + string(_s.h) + ", " + string(1 << _s.depth) + " colours", 0);
-            }
-            else { toast(_err, 1); }
-        }
+        // file_pick: the system box on Windows / macOS, ADAM's own on Linux (no file dialogs there)
+        file_pick(false, "Pictures|*.iff;*.ilbm;*.lbm;*.png;*.bmp;*.gif;*.jpg;*.jpeg|All files|*.*", "", "Import the picture sheet", screens_import_file, 0);
     }
     scr_imp_depth = ui_stepper("scr_depth", _fx + _half + 8, _y + 18, _half, clamp(scr_imp_depth, 1, _md), 1, _md, "Colours (when importing)|Bitplanes a true-colour picture (PNG, JPG) is cut down to: 1 = 2 colours up to 5 = 32 (A1200: 8 = 256). An IFF keeps its own colours. While a screen shows, the game's sprites are off, so all of them are the picture's.");
     ui_text(_fx + _half + 8, _y + 52, string(1 << clamp(scr_imp_depth, 1, _md)) + " colours", global.TH.text_faint, fa_left, fa_top, global.f_small, 1);
@@ -671,4 +660,22 @@ function screens_page_draw(_x1, _y1, _x2, _y2, _lw, _rw)
     }
     var _pe = _s.list[scr_sel];
     ui_text_wrap(_rx + 20, _gy + _s.h * _ssc + 14, "Screen " + string(scr_sel + 1) + ": " + string(_pe.w) + " x " + string(_pe.h) + " from (" + string(_pe.sx) + ", " + string(_pe.sy) + ")", global.TH.text_dim, _gw, global.f_small, 1);
+}
+
+/// The Screens tab's Import... once a file is picked (file_pick): the sheet from it, and the
+/// screen picked shows it when it is the first import
+function screens_import_file(_f, _unused)
+{
+    var _s = proj.screens;
+    var _e = _s.list[scr_sel];
+    var _first = !screens_any(proj);
+    undo_mark("scrimp" + string(current_time));
+    var _err = screens_import(_s, _f, machine_cur().aga, scr_imp_depth, clamp(bd_dither, 0, 2));
+    if (_err == "")
+    {
+        if (_first) { _e.on = true; }
+        proj_dirty = true;
+        toast("Sheet imported: " + string(_s.w) + " x " + string(_s.h) + ", " + string(1 << _s.depth) + " colours", 0);
+    }
+    else { toast(_err, 1); }
 }
