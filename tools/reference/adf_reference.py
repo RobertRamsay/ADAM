@@ -217,20 +217,36 @@ def build(proj, aga):
     # (AND DO lines, then IF lines); scr_adf '// rules', adf_do_line / adf_if_lines
     off_rules=len(blob)
     dlg=[]                                 # DO 45 / 46 lines: (where their target word is, the line)
+    # variables (version 29, scr_vars): only when a rule on the disk uses one
+    nvar=min(8,len(proj.get('vars',[])))
+    uses_vars=nvar>0 and any(rule_uses_vars(r) for r in rules)
+    num=lambda v: max(0,min(9999,int(v)))
+    # a DO line's target and value words
+    def do_words(d,val):
+        if 47<=d['act']<=49: return d['vr'],num(d['value'])
+        if d['act']==50:                    # a random number: variable << 28 | from << 14 | to, one long
+            a,b=sorted((num(d['value']),num(d.get('to',0))))
+            w=d['vr']<<28|a<<14|b
+            return w>>16,w&0xffff
+        return d['target'],val
     for r in rules:
         more=r.get('more',[])[:4]          # AND DO lines: R_NAND, then 8 bytes each (engine.s AND_SIZE)
         ifs=r.get('ifs',[])[:3]            # IF lines (version 13) after them: IF_LINE + cond, n, item, 0
         sv=lambda d: max(0,min(len(proj['sfx'])-1,d['value'])) if d['act']==2 else d['value']   # sound: below the count
         if r['act'] in (45,46): dlg.append((len(blob)+10,r))
-        blob+=struct.pack('>HHHHHHHH',r['when'],r['a'],r['b'],r['n'],r['act'],r['target'],sv(r),len(more)+len(ifs))
+        wa,wb,wn=r['a'],r['b'],r['n']
+        if r['when']==25: wa,wb,wn=r['wvr'],r['wcond'],num(r['n'])      # variable, VC_*, n
+        blob+=struct.pack('>HHHHHHHH',r['when'],wa,wb,wn,r['act'],*do_words(r,sv(r)),len(more)+len(ifs))
         for m in more:
             if m['act'] in (45,46): dlg.append((len(blob)+2,m))
-            blob+=struct.pack('>HHHH',m['act'],m['target'],sv(m),0)
+            blob+=struct.pack('>HHHH',m['act'],*do_words(m,sv(m)),0)
         for f in ifs:
             if f.get('kind',0)==1:         # version 18: a position line - IF_LINE + IF_POS + cond, margin, a | b << 8
                 blob+=struct.pack('>HHHH',0x8040|f['cond'],f.get('n',0),f['a']|(f['b']<<8),0)
             elif f.get('kind',0)==2:       # version 19: a counter line - IF_LINE + IF_CNT + cond (0 is / 1 at least / 2 below), n
                 blob+=struct.pack('>HHHH',0x8020|f['cond'],f.get('n',0),0,0)
+            elif f.get('kind',0)==3:       # version 29: a variable line - IF_LINE + IF_VAR + VC_*, n, the variable
+                blob+=struct.pack('>HHHH',0x8010|f['cond'],num(f.get('n',0)),f['vr'],0)
             else:
                 blob+=struct.pack('>HHHH',0x8000|f['cond'],f.get('n',1),f['item'],0)
     align(8)
@@ -575,8 +591,10 @@ def build(proj, aga):
     blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys])+struct.pack('>10H',*lg))
     # version 24: LG_POS = offset of the level places table (engine.s LP_SIZE: per actor 10 x (x, y)),
     # 0 = every actor starts at A_X / A_Y on every level
-    blob.extend(struct.pack('>L',len(blob)+8 if lvown else 0))
+    blob.extend(struct.pack('>L',len(blob)+(24 if uses_vars else 8) if lvown else 0))
     lgspd=len(blob); blob.extend(struct.pack('>L',0))
+    # version 29: LG_VARS = each variable's start value (8 words), only with a rule that uses one
+    if uses_vars: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj['vars'])+[0]*8)[:8]]))
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
     # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
     # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level
@@ -641,7 +659,7 @@ def build(proj, aga):
             pages,ans=dialog_layout(d.get('text',''),d.get('choices','') if d['act']==46 else None)
             h,ansy=dialog_size(pages,ans)
             dlgh=max(dlgh,h)
-            blob.extend(struct.pack('>LHHH',off_dlg,h,len(ans),ansy))
+            blob.extend(struct.pack('>LHBBH',off_dlg,h,d.get('vr',-1)+1 if d['act']==46 else 0,len(ans),ansy))
             blob.extend(b'\x0c'.join(b'\n'.join(dialog_bytes(l) for l in pg) for pg in pages)+b'\0')
             for a in ans: blob.extend(dialog_bytes(a)+b'\0')
         align(8)
@@ -687,12 +705,18 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',28,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)
     blob[0:124]=hdr
     return bytes(blob)
+
+# does rule r use a variable: WHEN 25, an IF line of kind 3, DO 47..50 or a question answered
+# into one (scr_vars rule_uses_vars)
+def rule_uses_vars(r):
+    return (r['when']==25 or any(f.get('kind',0)==3 for f in r.get('ifs',[]))
+            or any(47<=d['act']<=50 or (d['act']==46 and d.get('vr',-1)>=0) for d in [r]+r.get('more',[])))
 
 # message boxes (scr_dialog.gml has the same three): 36 letters a line, 4 lines a page, up to 4 answers
 DLG_COLS=36; DLG_ROWS=4; DLG_ANS=4; DLG_ANS_LEN=34

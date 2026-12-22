@@ -27,7 +27,7 @@
 function project_defs_init()
 {
     global.ROLE_NAMES = ["Player (joystick)", "Bouncer (diagonal)", "Patrol left-right", "Patrol up-down", "Chaser (follows player)", "Still (does not move)", "Platform player (walks + jumps)", "Hopper (jumps left and right)", "Faller (drops onto the ground)", "Shot (fired by a Shoot rule)", "Flyer (shoot 'em up enemy)", "Option (flies behind the player)", "Effect (explosion, sparkle)"];
-    global.WHEN_NAMES = ["Actor touches actor", "Fire button is pressed", "Every few seconds", "Score reaches", "Lives run out", "The game starts", "Actor jumps", "A level starts", "Fire is held (stick still)", "Actor is in view", "Player strikes actor", "Thrown or shot actor hits", "Player picks up actor", "Seconds into the level", "Fire is held (auto-fire)", "The map reaches its end", "An animation ends", "Player gets an item", "Player uses an item on", "Actor reaches an edge", "Actor hits the scenery", "The counter reaches", "The time runs out", "Fire pressed, stick held", "The level's goal is reached"];
+    global.WHEN_NAMES = ["Actor touches actor", "Fire button is pressed", "Every few seconds", "Score reaches", "Lives run out", "The game starts", "Actor jumps", "A level starts", "Fire is held (stick still)", "Actor is in view", "Player strikes actor", "Thrown or shot actor hits", "Player picks up actor", "Seconds into the level", "Fire is held (auto-fire)", "The map reaches its end", "An animation ends", "Player gets an item", "Player uses an item on", "Actor reaches an edge", "Actor hits the scenery", "The counter reaches", "The time runs out", "Fire pressed, stick held", "The level's goal is reached", "A variable becomes"];
     global.DO_NAMES   = ["Add to score", "Lose a life", "Play a sound", "Flash the player", "Send actor back to start",
                          "Move actor to a random spot", "Hide actor", "Show actor", "Change background colour",
                          "Game over", "You win!", "Speed up actor", "Slow down actor", "Add a life", "Move actor to another actor",
@@ -38,14 +38,16 @@ function project_defs_init()
                          "Add one to the counter", "Lose health", "Add health", "Bounce actor back",
                          "Stick actor to another", "Let go of actor", "Stop all sounds", "Pause music", "Resume music",
                          "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level",
-                         "Show a message", "Ask a question"];
+                         "Show a message", "Ask a question",
+                         "Add to a variable", "Take from a variable", "Set a variable", "Set a variable to a random number"];
     global.PAL_FADES = [0, 12, 25, 50, 100, 200];   // DO 27 target: frames the fade takes
     global.PAL_FADE_NAMES = ["at once", "fading 1/4 s", "fading 1/2 s", "fading 1 s", "fading 2 s", "fading 4 s"];
     global.HD_NAMES = ["Hit", "Die", "Hit or Die"];       // DO 26 value (0 / 1), WHEN 16 n (0 / 1 / 2 either)
     global.ITEM_USE_NAMES = ["Used up", "Kept", "A few uses"];   // item.use: what using an item does to it
     global.IF_NAMES = ["has", "uses", "has no", "has at least"];  // IF line cond: check / needs it and uses it / has none / has n or more
     global.IF_POS_NAMES = ["is above", "is below", "is level with", "is left of", "is right of"];   // IF position line cond (kind 1)
-    global.IF_KIND_NAMES = ["The player", "Actor", "The counter"];  // IF line kind: 0 about an item, 1 where an actor is, 2 the counter
+    global.IF_KIND_NAMES = ["The player", "Actor", "The counter", "A variable"];  // IF line kind: 0 about an item, 1 where an actor is, 2 the counter, 3 a variable
+    global.VAR_CMP_NAMES = ["is", "is at least", "is below", "is not", "is at most", "is more than"];   // IF variable line cond (kind 3), WHEN 25 wcond: engine.s VC_*
     global.IF_CNT_NAMES = ["is", "is at least", "is below"];       // IF counter line cond (kind 2)
     global.SIDE_NAMES = ["Left", "Right", "Top", "Bottom"];         // WHEN 19 n: the edge
     global.STICK_NAMES = ["up", "down", "left", "right"];           // WHEN 23 n: the way the stick is held (v_joy bit)
@@ -718,8 +720,11 @@ function rule_new()
     // n: seconds / score / tenths held / seconds in view / item (WHEN 17, 18); value: points / sound /
     // colour / actor / song / tile / item / recipe; more: the AND DO lines (do_new), each runs when the
     // rule fires; ifs: the IF lines (if_new) - the rule fires only when they are all true;
-    // text / choices: what a message box says (act 45 / 46, scr_dialog)
-    return { when : 0, a : 0, b : 1, n : 1, act : 0, target : 0, value : 10, group : -1, more : [], ifs : [], text : "", choices : "" };
+    // text / choices: what a message box says (act 45 / 46, scr_dialog); vr: the variable a DO changes
+    // (act 47..50) or a question answers into (-1 the counter), to: the end of a random number;
+    // wvr / wcond: WHEN 25's variable and how it is compared with n (scr_vars)
+    return { when : 0, a : 0, b : 1, n : 1, act : 0, target : 0, value : 10, group : -1, more : [], ifs : [], text : "", choices : "",
+             vr : -1, to : 6, wvr : -1, wcond : 1 };
 }
 
 /// An IF line of a rule. kind 0: the player cond 0 has item / 1 uses item (it must have one,
@@ -727,16 +732,17 @@ function rule_new()
 /// item. kind 1 (version 18): actor a cond 0 is above / 1 below / 2 level with / 3 left of /
 /// 4 right of actor b - their boxes' middles more than n pixels apart that way (level with:
 /// no more than n apart up or down). kind 2 (version 19): the counter (DO 32) cond 0 is n /
-/// 1 is at least n / 2 is below n, as it was when the frame started.
+/// 1 is at least n / 2 is below n, as it was when the frame started. kind 3 (version 29): variable
+/// vr cond 0 is n / 1 at least / 2 below / 3 is not / 4 at most / 5 more than, as it is now.
 function if_new()
 {
-    return { kind : 0, cond : 0, item : 0, n : 1, a : 0, b : 1 };
+    return { kind : 0, cond : 0, item : 0, n : 1, a : 0, b : 1, vr : -1 };
 }
 
 /// An AND DO line of a rule: what it does, the actor it changes and its value
 function do_new()
 {
-    return { act : 2, target : 0, value : 0, text : "", choices : "" };
+    return { act : 2, target : 0, value : 0, text : "", choices : "", vr : -1, to : 6 };
 }
 
 /// Does rule _r do _act, on its DO line or an AND DO line?
@@ -958,6 +964,7 @@ function project_new()
         level_song : array_create(LEVEL_MAX, -1), // Phase 2 contract: song per level, -1 = none
         palettes : [],                           // named palettes: { name, cols } - cols[i] = $RRGGBB or -1 (the main palette's)
         level_pal : array_create(LEVEL_MAX, 0),  // the palette each level starts with: 0 main, k = palettes[k - 1]
+        vars : [],                               // named variables (Logic page, Variables tab): var_new
         items : [],                              // inventory items (Logic page, Items tab): item_new
         recipes : [],                            // item + item makes an item: recipe_new
         disk2_music : false,                     // the songs levels start with, and the levels' own maps, go on disk 2 (Build page)
@@ -1244,7 +1251,7 @@ function project_from_loaded(_raw)
                     if (!is_numeric(_if.n)) { _if.n = 1; }
                     if (!is_numeric(_if.a)) { _if.a = 0; }
                     if (!is_numeric(_if.b)) { _if.b = 1; }
-                    _if.kind = clamp(floor(_if.kind), 0, 2);
+                    _if.kind = clamp(floor(_if.kind), 0, 3);
                     _if.item = clamp(floor(_if.item), 0, ITEM_MAX - 1);
                     _if.a = clamp(floor(_if.a), 0, ACT_MAX_ALL - 1);
                     _if.b = clamp(floor(_if.b), 0, ACT_MAX_ALL - 1);
@@ -1257,6 +1264,11 @@ function project_from_loaded(_raw)
                     {
                         _if.cond = clamp(floor(_if.cond), 0, 2);
                         _if.n = clamp(floor(_if.n), 0, IF_COUNT_MAX);
+                    }
+                    else if (_if.kind == 3)         // a variable (vars_fix checks which)
+                    {
+                        _if.cond = clamp(floor(_if.cond), 0, 5);
+                        _if.n = clamp(floor(_if.n), 0, VAR_TOP);
                     }
                     else                            // an item the player has
                     {
@@ -1412,6 +1424,7 @@ function project_from_loaded(_raw)
         }
     }
     _p.level_goal = _lgv;
+    vars_fix(_p, _raw);                  // named variables, and the rules' references to them
     items_fix(_p, _raw);                 // inventory items and recipes (older files have none)
     if (!is_numeric(_p.scroll_dir)) { _p.scroll_dir = 0; }
     _p.scroll_dir = clamp(floor(_p.scroll_dir), 0, 4);
@@ -2027,8 +2040,8 @@ function undo_keys(_ws)
         case WS_BACKDROP: return ["pixels", "pal", "depth", "solid", "sky_on", "sky_top", "sky_mid", "sky_bot", "sky_mid_y", "hud_colour", "msg_colour", "terrain_cols", "palettes", "level_pal", "ui"];
         case WS_LEVELS:   return ["levels_on", "levels", "level_maps", "terrain_cols", "goal_on", "goal", "goal_label", "title_on", "title1", "title2", "lev_text", "level_song", "scroll_dir", "scroll_speed", "hills_on", "level_pal"];
         case WS_SPRITES:  return ["sprites"];
-        case WS_ACTORS:   return ["actors", "rules", "spawners", "items"];
-        case WS_LOGIC:    return ["rules", "groups", "items", "recipes", "ui"];
+        case WS_ACTORS:   return ["actors", "rules", "spawners", "items", "vars"];
+        case WS_LOGIC:    return ["rules", "groups", "items", "recipes", "ui", "vars"];
         case WS_SOUND:    return ["sfx", "sound_groups"];
         case WS_MUSIC:    return ["songs", "level_song"];
         case WS_ANIMATE:  return ["actors"];

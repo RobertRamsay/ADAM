@@ -55,7 +55,7 @@
 ;     simple DOs      act_music .. act_win, platforms pat_lim / plat_*,
 ;                     stop_fall, level_skip
 ;     end / text      end_screen, wait_fire, the engine's texts and font, message boxes
-;                     act_dialog / dl_*, level_text, centre_text, big_text
+;                     act_dialog / dl_*, variables vars_reset .. act_vrnd, level_text, centre_text, big_text
 ;     helpers         actor_rec, rand
 ;     palettes        pal_ncol, level_pal, pal_switch, pal_tick
 ;     copper sky      build_grad, rgb12
@@ -126,6 +126,7 @@ LG_TIME     equ 2          ; 10 words: seconds each level has, 0 = no time limit
 LG_KEYS     equ 22         ; 10 raw key codes (version 21): up, down, left, right, fire - two keys each; $ff = none
 LG_GOAL     equ 32         ; 10 words (version 23): things to collect on each level (the goal counter / WHEN 24)
 LG_POS      equ 52         ; long (version 24): offset of the level places table (LP_*), 0 = every level uses A_X / A_Y
+LG_VARS     equ 60         ; VAR_MAX words (version 29, only then): the value each variable starts a new game with
 LG_SPD      equ 56         ; long (version 26): offset of the level speeds table (LSP_*), 0 = every level uses A_SPD
 LG_SIZE     equ 60
 LP_SIZE     equ 40         ; level places: per disk actor 10 x (x word, y word), where it starts on levels 1..10
@@ -172,12 +173,24 @@ IF_CNT      equ $0020      ; with IF_LINE: a counter line (version 19) - act = I
                            ; 0 is n / 1 is at least n / 2 is below n, target = n (the counter as the
                            ; frame started, v_cnt0)
 
+; variables (version 29: a data block has version 29 only when a rule uses one, else 28 and
+; nothing of this): VAR_MAX numbers 0..VAR_TOP that keep their value until a new game starts
+; (LG_VARS). WHEN 25: R_A = the variable, R_B = how it is compared (VC_*), R_N = with what.
+; DO 47 add / 48 take / 49 set: target = the variable, value = n. DO 50 set to a random number:
+; target and value are one long, variable << 28 | from << 14 | to (from <= to).
+IF_VAR      equ $0010      ; with IF_LINE: a variable line - act = IF_LINE + IF_VAR + VC_*,
+                           ; target = n, value = the variable
+VAR_MAX     equ 8
+VAR_TOP     equ 9999
+VC_IS       equ 0          ; is / 1 is at least / 2 is below / 3 is not / 4 is at most / 5 is more than
+
 ; message boxes (DO 45 show a message / DO 46 ask a question): the target and value words of
 ; the DO line are one long, the offset of its DR_* record (no header field: a game without
 ; one has nothing of this on the disk). ADAM has already cut the text into lines and pages.
 DR_BOX      equ 0          ; long: offset of the game's DB_* block
 DR_H        equ 4          ; word: lines the box is high
-DR_NANS     equ 6          ; word: answers 1..4 (a question), 0 = a message
+DR_VAR      equ 6          ; byte: where a question's answer goes: 0 the counter, else a variable + 1
+DR_NANS     equ 7          ; byte: answers 1..4 (a question), 0 = a message
 DR_ANSY     equ 8          ; word: the line in the box of the first answer (the rest DL_LINE apart)
 DR_TEXT     equ 10         ; the text: 10 = next line, 12 = next page, 0 = the end; then each
                            ; answer, 0 terminated
@@ -799,6 +812,8 @@ v_scrdd2    rs.l 1
 v_scrddk    rs.l 1
 v_scrdep    rs.w 1
 v_scrcol    rs.w 1
+v_var       rs.w VAR_MAX   ; the variables
+v_vlat      rs.b RULES_MAX/8 ; bit per rule: a WHEN 25 that has fired this game and has not been false since
 v_dlpre     rs.w 1         ; 1 while the 'game starts' rules run (no level on the screen yet)
 v_dlpix     rs.l 1         ; a message box: its text plane (act_dialog)
 v_dlprev    rs.w 1         ;   v_joy at the last dl_input
@@ -869,6 +884,7 @@ game_restart:
             bsr     init_palette
             bsr     clear_state
             bsr     items_reset             ; what the player carries at the start
+            bsr     vars_reset              ; the variables' start values
             move.l  #0,v_score(a5)
             move.w  H_LIVES(a4),v_lives(a5)
             move.w  #0,v_power(a5)          ; a new game: no power-ups
@@ -6634,7 +6650,7 @@ run_rules:
             add.w   d5,a2                   ; a2 = this rule's latch
             move.l  #-1,v_cta(a5)           ; no copies matched yet (v_cta and v_ctb)
             move.w  R_WHEN(a3),d0
-            cmp.w   #24,d0
+            cmp.w   #25,d0
             bhi     .next
             add.w   d0,d0
             move.w  .jt(pc,d0.w),d0
@@ -6642,7 +6658,22 @@ run_rules:
 .jt         dc.w    .touch-.jt,.fire-.jt,.timer-.jt,.score-.jt,.lives-.jt,.next-.jt,.jump-.jt,.next-.jt
             dc.w    .hold-.jt,.inview-.jt,.strike-.jt,.thrown-.jt,.pickup-.jt,.ltime-.jt,.auto-.jt,.mapend-.jt
             dc.w    .aend-.jt,.iget-.jt,.iuse-.jt,.atedge-.jt,.scen-.jt,.count-.jt,.tout-.jt,.firedir-.jt
-            dc.w    .gdone-.jt
+            dc.w    .gdone-.jt,.varis-.jt
+
+.varis      bsr     var_true                ; a variable has become ... n: once, and again only after
+            beq.s   .vno                    ; it has not been so (var_set clears the bit as soon as a
+            lea     v_vlat(a5),a0           ; DO makes it false, also between two looks here)
+            move.w  d7,d1
+            lsr.w   #3,d1
+            bset    d7,0(a0,d1.w)           ; (set first: the rule's own DO may make it false again)
+            bne     .next
+            bsr     fire_action
+            bne     .next                   ; an IF line said no: try again next frame
+.vno        lea     v_vlat(a5),a0
+            move.w  d7,d1
+            lsr.w   #3,d1
+            bclr    d7,0(a0,d1.w)
+            bra     .next
 
 .gdone      tst.w   v_gdone(a5)             ; the level's goal is reached (once a level)
             beq     .clear
@@ -6982,12 +7013,12 @@ do_action:
             move.w  d4,d5                   ; -> d5 = offset
             lsl.w   #ACTV_SHIFT,d5
             move.w  R_ACT(a3),d0
-            cmp.w   #46,d0
+            cmp.w   #50,d0
             bhi     act_none
             add.w   d0,d0
             move.w  acttab(pc,d0.w),d0
             jmp     acttab(pc,d0.w)
-; jump table, one word per DO number 0..46: offset of act_* from acttab (the
+; jump table, one word per DO number 0..50: offset of act_* from acttab (the
 ; order must match the DO numbers in CLAUDE.md / scr_ws_logic)
 acttab:     dc.w    act_score-acttab
             dc.w    act_loselife-acttab
@@ -7036,6 +7067,10 @@ acttab:     dc.w    act_score-acttab
             dc.w    level_skip-acttab       ; 44 (version 22): go to the next level
             dc.w    act_dialog-acttab       ; 45: show a message
             dc.w    act_dialog-acttab       ; 46: ask a question
+            dc.w    act_vadd-acttab         ; 47 (version 29): add to a variable
+            dc.w    act_vsub-acttab
+            dc.w    act_vset-acttab
+            dc.w    act_vrnd-acttab         ; 50
 
 ; DO that does nothing (also the 'no such actor' way out of the other act_*)
 act_none:   rts
@@ -7380,7 +7415,23 @@ if_check:   movem.l d1-d3/a0-a1,-(sp)
             beq     .fail
             bra     .nx
 .cnt        btst    #5,d0                   ; IF_CNT: the counter (as the frame started)
+            bne.s   .cntr
+            btst    #4,d0                   ; IF_VAR: a variable (as it is now)
             beq     .item
+            tst.w   d3
+            bne     .nx
+            move.w  d2,-(sp)                ; (var_cmp: d0 how, d1 the variable, d2 n)
+            move.w  4(a0),d1
+            and.w   #VAR_MAX-1,d1
+            add.w   d1,d1
+            lea     v_var(a5),a1
+            move.w  0(a1,d1.w),d1
+            move.w  2(a0),d2
+            bsr     var_cmp
+            movem.w (sp)+,d2                ; (movem keeps the flags)
+            beq     .fail
+            bra     .nx
+.cntr
             tst.w   d3
             bne     .nx
             move.w  v_cnt0(a5),d1
@@ -9832,7 +9883,7 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
             lea     0(a4,d0.l),a3           ; a3 = the DR_* record
             move.l  DR_BOX(a3),d0
             lea     0(a4,d0.l),a2           ; a2 = the DB_* block
-            tst.w   DR_NANS(a3)
+            tst.b   DR_NANS(a3)
             beq.s   .nq
             moveq   #0,d0                   ; a question: no answer yet
             bsr     dl_count
@@ -9888,7 +9939,7 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
             bra.s   .type
 .full       move.w  d0,d5                   ; d5 = 12: another page, 0: the last
             bne.s   .more
-            tst.w   DR_NANS(a3)
+            tst.b   DR_NANS(a3)
             bne.s   .ask
 .more       moveq   #'>',d0                 ; read it? (it stands still: nothing here flashes)
             moveq   #38,d1
@@ -9914,7 +9965,7 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
             bra.s   .ac
 .an         add.w   #DL_LINE,d2
             addq.w  #1,d6
-            cmp.w   DR_NANS(a3),d6
+            cmp.b   DR_NANS(a3),d6
             blt.s   .al
             moveq   #0,d6                   ; d6 = the one pointed at
             moveq   #'>',d0
@@ -9927,13 +9978,14 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
             beq.s   .dn
             subq.w  #1,d5
             bpl.s   .mv
-            move.w  DR_NANS(a3),d5
+            moveq   #0,d5
+            move.b  DR_NANS(a3),d5
             subq.w  #1,d5
             bra.s   .mv
 .dn         btst    #1,d0                   ; down, round to the first
             beq.s   .pick
             addq.w  #1,d5
-            cmp.w   DR_NANS(a3),d5
+            cmp.b   DR_NANS(a3),d5
             blt.s   .mv
             moveq   #0,d5
 .mv         moveq   #' ',d0
@@ -9957,9 +10009,21 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 
-; d0 = the counter's new value, also for the IF counter lines of the rules after this one in
+; a3 = the record: the question's answer d0 (0 = none yet) in its variable, or in the counter:
+; the counter's new value, also for the IF counter lines of the rules after this one in
 ; the same frame (they look at v_cnt0), and on the HUD
-dl_count:   move.w  d0,v_counter(a5)
+dl_count:   tst.b   DR_VAR(a3)
+            beq.s   .cnt
+            movem.l d0-d1,-(sp)
+            moveq   #0,d1
+            move.w  d0,d1
+            moveq   #0,d0
+            move.b  DR_VAR(a3),d0
+            subq.w  #1,d0
+            bsr     var_set
+            movem.l (sp)+,d0-d1
+            rts
+.cnt        move.w  d0,v_counter(a5)
             move.w  d0,v_cnt0(a5)
             tst.w   v_dlpre(a5)
             bne.s   .r
@@ -10294,6 +10358,143 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
             move.w  d4,(a1)+
             move.l  #$01060c00,(a1)+
 .cr         rts
+
+; ----------------------------------------------------------------------------
+; variables (version 29): v_var, VAR_MAX words 0..VAR_TOP
+; ----------------------------------------------------------------------------
+; a new game: every variable at its start value, and no WHEN 25 has fired: one that is true of
+; the start values fires in the game's first frame. Called by game_restart
+vars_reset: cmp.w   #29,H_VERSION(a4)
+            blo.s   .r
+            movem.l d7/a0-a1,-(sp)
+            move.l  v_logic(a5),a0
+            lea     LG_VARS(a0),a0
+            lea     v_var(a5),a1
+            moveq   #VAR_MAX-1,d7
+.v          move.w  (a0)+,(a1)+
+            dbf     d7,.v
+            moveq   #RULES_MAX/8-1,d7
+            lea     v_vlat(a5),a0
+.c          clr.b   (a0)+
+            dbf     d7,.c
+            movem.l (sp)+,d7/a0-a1
+.r          rts
+
+; variable d0.w = d1.l, kept in 0..VAR_TOP. Then every WHEN 25 rule about it that is now false
+; may fire again. Keeps all registers
+var_set:    movem.l d0-d3/d6-d7/a0/a3,-(sp)
+            tst.l   d1
+            bpl.s   .lo
+            moveq   #0,d1
+.lo         cmp.l   #VAR_TOP,d1
+            ble.s   .hi
+            move.w  #VAR_TOP,d1
+.hi         and.w   #VAR_MAX-1,d0
+            move.w  d0,d3
+            add.w   d0,d0
+            lea     v_var(a5),a0
+            move.w  d1,0(a0,d0.w)
+            moveq   #0,d7
+            move.w  H_NRULE(a4),d6          ; (a rule called this: there is at least one)
+            move.l  H_RULES(a4),d0
+            lea     0(a4,d0.l),a3
+.l          cmp.w   #25,R_WHEN(a3)
+            bne.s   .n
+            cmp.w   R_A(a3),d3
+            bne.s   .n
+            bsr     var_true
+            bne.s   .n
+            lea     v_vlat(a5),a0
+            move.w  d7,d1
+            lsr.w   #3,d1
+            bclr    d7,0(a0,d1.w)
+.n          bsr     rule_next
+            addq.w  #1,d7
+            cmp.w   d6,d7
+            blt.s   .l
+            movem.l (sp)+,d0-d3/d6-d7/a0/a3
+            rts
+
+; a3 = a WHEN 25 rule: Z clear (d0 = 1) while its variable is as it says. Changes d1, d2, a0
+var_true:   move.w  R_A(a3),d1
+            and.w   #VAR_MAX-1,d1
+            add.w   d1,d1
+            lea     v_var(a5),a0
+            move.w  0(a0,d1.w),d1
+            move.w  R_B(a3),d0
+            move.w  R_N(a3),d2
+; d1 compared with d2 the way d0 says (VC_*): Z clear (d0 = 1) = yes. Keeps d1, d2
+var_cmp:    and.w   #7,d0
+            beq.s   .is
+            subq.w  #2,d0
+            bmi.s   .least
+            beq.s   .below
+            subq.w  #2,d0
+            bmi.s   .not
+            beq.s   .most
+            cmp.w   d2,d1                   ; is more than
+            bhi.s   .yes
+            bra.s   .no
+.is         cmp.w   d2,d1
+            beq.s   .yes
+            bra.s   .no
+.least      cmp.w   d2,d1
+            bhs.s   .yes
+            bra.s   .no
+.below      cmp.w   d2,d1
+            blo.s   .yes
+            bra.s   .no
+.not        cmp.w   d2,d1
+            bne.s   .yes
+            bra.s   .no
+.most       cmp.w   d2,d1
+            bls.s   .yes
+.no         moveq   #0,d0
+            rts
+.yes        moveq   #1,d0
+            rts
+
+; DO 47 add value to variable target / 48 take it from it / 49 set it to value
+act_vadd:   bsr.s   var_get
+            add.l   d2,d1
+            bra     var_set
+act_vsub:   bsr.s   var_get
+            sub.l   d2,d1
+            bra     var_set
+act_vset:   bsr.s   var_get
+            move.l  d2,d1
+            bra     var_set
+; a3 = the DO line -> d0 = its variable, d1.l = what is in it, d2.l = the line's value
+var_get:    moveq   #0,d1
+            moveq   #0,d2
+            move.w  R_TGT(a3),d0
+            and.w   #VAR_MAX-1,d0
+            lea     v_var(a5),a0
+            move.w  d0,d1
+            add.w   d1,d1
+            move.w  0(a0,d1.w),d1
+            move.w  R_VAL(a3),d2
+            rts
+; DO 50: a variable = a random number, both ends included
+act_vrnd:   move.l  R_TGT(a3),d2            ; variable << 28 | from << 14 | to
+            move.l  d2,d1
+            and.l   #$3fff,d2               ; d2 = to
+            moveq   #14,d0
+            lsr.l   d0,d1
+            move.l  d1,d3
+            and.l   #$3fff,d1               ; d1 = from
+            lsr.l   d0,d3                   ; d3 = the variable
+            sub.w   d1,d2
+            addq.w  #1,d2                   ; how many numbers there are (1..10000)
+            bsr     rand
+            lsr.l   #8,d0
+            and.l   #$ffff,d0
+            divu    d2,d0
+            clr.w   d0
+            swap    d0
+            add.l   d0,d1
+            move.w  d3,d0
+            bra     var_set
 
 ; "LEVEL 3" into v_text
 level_text: move.l  v_game(a5),a0

@@ -48,6 +48,7 @@ boing_init();
 examples_init();
 community_init();      // community games (only in builds made with release_build.ps1 -Community)
 find_init();
+vars_init();                // the Variables tab (scr_vars)
 dialog_edit_init();         // the panel message boxes are typed in (scr_dialog)
 
 // ---------- UI state ----------
@@ -368,7 +369,7 @@ grid_drag_my = 0;
 grid_drag_moved = false;     // the mouse has moved since: the actor follows it (grid_drag_live)
 logic_resort = false;
 logic_reveal = -1;          // rule struct to scroll into view next frame (-1 = none)
-logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes
+logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes, 2 = variables
 logic_drag_item = -1;       // Items tab: the item being dragged onto a recipe slot (-1 = none)
 ground_cache = array_create(BD_W, 256);
 ground_cache_time = -10000;

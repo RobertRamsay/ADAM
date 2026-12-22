@@ -162,7 +162,10 @@ function dialog_block(_b, _p, _list, _sky, _aga)
         _hmax = max(_hmax, _sz.h);
         be32(_b, _box);
         be16(_b, _sz.h);
-        be16(_b, array_length(_ans));
+        // DR_VAR: the variable + 1 that takes the answer, 0 = the counter; DR_NANS
+        if (_d.act == 46) { buffer_write(_b, buffer_u8, _d.vr + 1); }
+        else { buffer_write(_b, buffer_u8, 0); }
+        buffer_write(_b, buffer_u8, array_length(_ans));
         be16(_b, _sz.ansy);
         for (var g = 0; g < array_length(_pages); g++)
         {
@@ -247,7 +250,7 @@ function dialog_warnings(_rules, _warn)
             var _what = "Message";
             if (_d.act == 46)
             {
-                _asks = true;
+                if (_d.vr == VAR_NONE) { _asks = true; }        // (into a variable: vars_warnings)
                 _what = "Question";
             }
             var _pr = dialog_problems(_d);
@@ -377,7 +380,7 @@ function dialog_edit_draw(_gw, _gh)
     if (_ask)
     {
         ui_label(_x1 + 24, _cy, "Answers, with a / between them (up to " + string(DLG_ANS) + ")");
-        var _nc = ui_textfield("dlg_choices", _x1 + 24, _cy + 18, _tw, 32, _d.choices, DLG_CHOICES_MAX, "Answers|For example: Yes / No, or Sword / Shield / Potion / Nothing. The player picks one with up and down, then fire. The counter becomes 1 for the first, 2 for the second and so on, for an IF line 'The counter is 1'.");
+        var _nc = ui_textfield("dlg_choices", _x1 + 24, _cy + 18, _tw, 32, _d.choices, DLG_CHOICES_MAX, "Answers|For example: Yes / No, or Sword / Shield / Potion / Nothing. The player picks one with up and down, then fire. The variable picked on the rule card (or the counter) becomes 1 for the first, 2 for the second and so on, for IF lines on the rules below it.");
         set_val(_d, "choices", string_replace_all(_nc, chr(9), ""), "dlgchoices");
         _cy += 58;
         if (_foc >= 0 && keyboard_check_pressed(vk_tab))

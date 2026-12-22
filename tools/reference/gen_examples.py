@@ -1031,7 +1031,7 @@ def disk_project(p):
     def rl(d):
         d=dict(d)
         # (scr_project do_target_is_actor / do_value_is_actor) DO 27 Switch palette: fade frames;
-        # 28 / 29 items: how many; 30..34, 38..40, 43..46: no actor; 35 bounce, 36 stick, 37 let go,
+        # 28 / 29 items: how many; 30..34, 38..40, 43..50: no actor; 35 bounce, 36 stick, 37 let go,
         # 41 stop, 42 move again: an actor
         if d['act']<27 or 35<=d['act']<=37 or d['act'] in (41,42): d['target']=m(d['target'])
         if d['act'] in (14,22,24,25,36): d['value']=m(d['value'])
@@ -1050,12 +1050,16 @@ def disk_project(p):
     for r in p['rules']:
         if (r['when'] in WA and not on(r['a'])) or (r['when'] in WB and not on(r['b'])): continue
         if any(f.get('kind',0)==1 and not (on(f['a']) and on(f['b'])) for f in r.get('ifs',[])): continue
+        # (scr_adf disk_expand) a variable that was deleted: the rule, or just the DO line, stays off the disk
+        nv=min(8,len(p.get('vars',[]))); isv=lambda v: 0<=v<nv
+        if r['when']==25 and not isv(r.get('wvr',-1)): continue
+        if any(f.get('kind',0)==3 and not isv(f.get('vr',-1)) for f in r.get('ifs',[])): continue
         lines=[d for d in [r]+r.get('more',[])
-               if not ((d['act'] in TU and not on(d['target'])) or (d['act'] in VA and not on(d['value'])))]
+               if not ((47<=d['act']<=50 and not isv(d.get('vr',-1))) or (d['act']==46 and d.get('vr',-1)!=-1 and not isv(d['vr']))) and not ((d['act'] in TU and not on(d['target'])) or (d['act'] in VA and not on(d['value'])))]
         if not lines: continue
         r2=rl(r); r2['a']=m(r['a']); r2['b']=m(r['b'])
         d0=rl(lines[0]); r2['act'],r2['target'],r2['value']=d0['act'],d0['target'],d0['value']
-        for k in ('text','choices'):            # DO 45 / 46: the message goes with its line
+        for k in ('text','choices','vr','to'):  # DO 45 / 46: the message goes with its line; 46..50: the variable
             if k in d0: r2[k]=d0[k]
             elif k in r2: del r2[k]
         r2['more']=[rl(x) for x in lines[1:]]
@@ -1121,6 +1125,7 @@ def to_builder(p):
     lt=list(p.get('level_time',[0]*10))[:10]
     if not p.get('levels_on'): lt=[lt[0] if lt else 0]+[0]*9
     bp['health']=p.get('health',0); bp['level_time']=lt
+    bp['vars']=[v.get('start',0) for v in p.get('vars',[])[:8]]      # version 29: the variables' start values
     if p.get('levels_on'): bp['level_goal']=list(p.get('level_goal',[0]*10))[:10]   # version 23: a goal per level (0 = level 1's)
     if p.get('steady25'): bp['steady25']=True                  # H_FLAGS bit 3: every frame takes two
     if p.get('disk2_music'):

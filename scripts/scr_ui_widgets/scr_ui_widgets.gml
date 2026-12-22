@@ -77,6 +77,7 @@ function ui_frame_begin()
     ui_help_body = "";
     ui_force_input = false;
     ui_clip_on = false;
+    if (var_test_on) { ds_map_copy(var_test_rects, ui_rects); }     // dev: -adam_vartest
     ds_map_clear(ui_rects);
 
     ui_input_ok = true;

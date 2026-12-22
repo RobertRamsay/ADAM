@@ -73,6 +73,7 @@ function find_build_static()
     // Logic
     array_push(_l, { title : "Logic -> WHEN / IF / DO Rules & Collapsible Groups", ws : WS_LOGIC, sub_k : "logic", sub_v : 0, target : "tab_4", keys : "logic rules when if do and group trigger action counter position above below" });
     array_push(_l, { title : "Logic -> DO Show a message / Ask a question (dialogue boxes)", ws : WS_LOGIC, sub_k : "logic", sub_v : 0, target : "tab_4", keys : "dialogue dialog message box text speech talk npc story question choice choices answer branch typewriter" });
+    array_push(_l, { title : "Logic -> Variables (named numbers: gold, choice, random)", ws : WS_LOGIC, sub_k : "logic", sub_v : 2, target : "logic_tab_vars", keys : "variable variables number name remember flag gold keep value random dice set add take becomes compare start" });
     array_push(_l, { title : "Logic -> Items, Inventory & Crafting Recipes", ws : WS_LOGIC, sub_k : "logic", sub_v : 1, target : "tab_4", keys : "items inventory recipes crafting space menu key door" });
 
     // Sound & Music

@@ -114,6 +114,7 @@ function tut_init()
         tut_step(WS_LOGIC, "logic_tab_items", "Items", "Keys, potions, coins, torches: things the player picks up and carries. Each item is an actor touched to pick it up (or one only rules give), used up, kept or good for a few uses. The space bar menu in the game uses them."),
         tut_step(WS_LOGIC, "item_add", "Add an item", "Name it, pick the actor that is picked up as it, and say how it is used and how many the player can carry. IF lines on rule cards check for it, and DOs give it, take it or drop it."),
         tut_step(WS_LOGIC, "recipe_add", "Recipes", "Two items make another: a STICK and a CLOTH make a TORCH. The player makes it with the space bar menu when it has both."),
+        tut_step(WS_LOGIC, "logic_tab_vars", "Variables", "Numbers with names that rules change and look at: gold, a door that is open, the answer to a question. They keep their value from level to level until a new game starts, while the counter starts again on each level."),
         tut_step(WS_LOGIC, "logic_addgroup", "Groups", "Keep related rules together in named groups, like 'Hoppers hit the hero'. Groups can sit inside other groups. Collapse a group to tidy the list, or switch it off to test your game without those rules."),
         tut_step(WS_LOGIC, "logic_tpl_0", "Quick recipes", "Not sure where to start? These buttons add complete, ready-made rules for the most common game ideas."),
         // ---------- SOUND ----------

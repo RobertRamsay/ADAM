@@ -7,8 +7,8 @@
 
 #macro ADF_SIZE 901120
 #macro ADF_HDR 124
-#macro WHEN_DISK_MAX 24         // the last WHEN the engine knows (run_rules' jump table)
-#macro DO_DISK_MAX 46           // the last DO the engine knows (acttab)
+#macro WHEN_DISK_MAX 25         // the last WHEN the engine knows (run_rules' jump table)
+#macro DO_DISK_MAX 50           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
 #macro D2_RAW_BYTES 12800       // engine.s RAW_WORDS x 2: the raw track buffer
@@ -85,6 +85,11 @@ function buf_zeros(_b, _n)
 /// A DO line on the disk: act, target, value (6 bytes) - a rule's DO or one of its AND DO lines
 function adf_do_line(_b, _d, _ncol, _nsnd)
 {
+    if (do_is_var(_d.act))
+    {
+        var_do_line(_b, _d);            // (scr_vars)
+        return;
+    }
     var _val = _d.value;
     if (_d.act == 8) { _val = clamp(_val, 0, _ncol - 1); }
     if (_d.act == 2) { _val = clamp(_val, 0, _nsnd - 1); }
@@ -118,6 +123,15 @@ function adf_if_lines(_b, _r)
             be16(_b, 0x8000 | 0x40 | clamp(_fl.cond, 0, 4));
             be16(_b, clamp(_fl.n, 0, IF_POS_MARGIN_MAX));
             be16(_b, clamp(_fl.a, 0, ACT_MAX_ALL - 1) | (clamp(_fl.b, 0, ACT_MAX_ALL - 1) << 8));
+            be16(_b, 0);
+            continue;
+        }
+        if (_fl.kind == 3)
+        {
+            // a variable line (version 29): IF_LINE + IF_VAR + VC_*, n, the variable
+            be16(_b, 0x8000 | 0x10 | clamp(_fl.cond, 0, 5));
+            be16(_b, clamp(_fl.n, 0, VAR_TOP));
+            be16(_b, _fl.vr);
             be16(_b, 0);
             continue;
         }
@@ -596,6 +610,12 @@ function disk_expand(_p, _warn = undefined)
             if (_say) { array_push(_warn, _rn + adf_actor_name(_acts, _gone) + ", which" + _why + " - the rule is left out."); }
             continue;
         }
+        var _nov = rule_var_missing(_ru);       // a variable that was deleted, or not picked yet
+        if (_nov != "")
+        {
+            if (_say) { array_push(_warn, "Rule " + string(r + 1) + ": " + _nov + " has no variable (deleted, or not picked) - the rule is left out."); }
+            continue;
+        }
         var _lines = [_ru];             // its DO line and AND DO lines, less those acting on an actor not on the disk
         for (var m0 = 0; m0 < array_length(_ru.more); m0++) { array_push(_lines, _ru.more[m0]); }
         var _keepl = [];
@@ -603,6 +623,11 @@ function disk_expand(_p, _warn = undefined)
         {
             var _ln = _lines[l0];
             var _miss = -1;
+            if (do_var_missing(_ln))
+            {
+                if (_say) { array_push(_warn, "Rule " + string(r + 1) + ": a DO line has no variable (deleted, or not picked) - that line is left out."); }
+                continue;
+            }
             if (do_target_used(_ln.act) && !disk_has(_first, _ln.target)) { _miss = _ln.target; }
             else if (do_value_is_actor(_ln.act) && !disk_has(_first, _ln.value)) { _miss = _ln.value; }
             if (_miss >= 0)
@@ -620,6 +645,8 @@ function disk_expand(_p, _warn = undefined)
         _r2.value = _d0.value;
         _r2.text = _d0.text;            // (a message box's words go with its line)
         _r2.choices = _d0.choices;
+        _r2.vr = _d0.vr;                // (and so does its variable)
+        _r2.to = _d0.to;
         _r2.a = disk_actor(_first, _ru.a);
         _r2.b = disk_actor(_first, _ru.b);
         var _mo = [];
@@ -1113,9 +1140,18 @@ function adam_data_block_raw(_p, _measure = false)
         var _nand = min(array_length(_ru.more), RULE_DOS_MAX - 1);
         var _nif = min(array_length(_ru.ifs), RULE_IFS_MAX);
         be16(_b, clamp(_ru.when, 0, WHEN_DISK_MAX));
-        be16(_b, clamp(_ru.a, 0, ACT_MAX_ALL - 1));
-        be16(_b, clamp(_ru.b, 0, ACT_MAX_ALL - 1));
-        if (_ru.when == 17 || _ru.when == 18) { be16(_b, clamp(_ru.n, 0, max(0, array_length(_p.items) - 1))); }   // the item
+        if (_ru.when == 25)                     // a variable becomes: R_A = which, R_B = how (VC_*)
+        {
+            be16(_b, _ru.wvr);
+            be16(_b, clamp(_ru.wcond, 0, 5));
+        }
+        else
+        {
+            be16(_b, clamp(_ru.a, 0, ACT_MAX_ALL - 1));
+            be16(_b, clamp(_ru.b, 0, ACT_MAX_ALL - 1));
+        }
+        if (_ru.when == 25) { be16(_b, clamp(_ru.n, 0, VAR_TOP)); }
+        else if (_ru.when == 17 || _ru.when == 18) { be16(_b, clamp(_ru.n, 0, max(0, array_length(_p.items) - 1))); }   // the item
         else if (_ru.when == 19) { be16(_b, clamp(_ru.n, 0, 3)); }                  // the edge: 0 left, 1 right, 2 top, 3 bottom
         else if (_ru.when == 21) { be16(_b, clamp(_ru.n, 1, COUNTER_MAX)); }        // the counter
         else { be16(_b, clamp(_ru.n, 1, 65535)); }
@@ -1788,6 +1824,19 @@ function adam_data_block_raw(_p, _measure = false)
     var _lg_pos = buffer_tell(_b);
     be32(_b, 0);
     be32(_b, 0);                        // LG_SPD (version 26), filled in below
+    // version 29: LG_VARS = the value each variable starts a new game with (VAR_MAX words). Only
+    // with a rule that uses one: every other game's data is as it was, and still version 28
+    var _uses_vars = false;
+    for (var uv = 0; uv < _nr; uv++)
+    {
+        if (rule_uses_vars(_rules[uv])) { _uses_vars = true; }
+    }
+    for (var vq = 0; vq < VAR_MAX && _uses_vars; vq++)
+    {
+        var _vst = 0;
+        if (vq < array_length(_p.vars)) { _vst = clamp(_p.vars[vq].start, 0, VAR_TOP); }
+        be16(_b, _vst);
+    }
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
@@ -1926,6 +1975,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 12: disk 2; 11: named palettes; 10: shoot 'em up map; 9: scrolling backdrop; 8: 16-frame animations
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
     poke16(_b, 4, 28);
+    if (_uses_vars) { poke16(_b, 4, 29); }      // 29: LG_VARS, WHEN 25, DO 47..50, IF variable lines, DR_VAR
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2020,6 +2070,7 @@ function adam_data_block_raw(_p, _measure = false)
         }
     }
     dialog_warnings(_rules, _warn);
+    vars_warnings(_rules, _warn);
     if (_rcut) { array_push(_warn, "The game has more than " + string(RULES_DISK_MAX) + " rules - the ones after that are left out. Merge some into AND DO lines."); }
     if (_na == 0) { array_push(_warn, "There are no actors yet - the game will just show your backdrop."); }
     if (_player < 0 && _na > 0) { array_push(_warn, "No actor is set as Player, so the joystick will not move anything."); }
@@ -2531,7 +2582,7 @@ function dev_cli_build()
 
 /// Dev tool (ADAM_DEV_TOOLS): a PNG of every page, then quit.
 ///     Runner.exe -game data.win -adam_shots in.adam outdir [-adam_shots_w 1920 -adam_shots_h 1080] [-adam_shots_tut]
-///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
+///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_vartest 1 (scr_vars var_test_steps -> outdir/vartest.txt)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
 /// -adam_shots_tut shoots shot_tut_pages instead: pages with one tutorial step showing.
 /// The window is set to that size at 100% scale, the mouse is ignored and nothing is
 /// saved (no autosave, settings or window place), so the session is unchanged.
@@ -2595,6 +2646,12 @@ function dev_cli_shots()
         for (var q2 = 0; q2 < _n - 1; q2++)
         {
             if (parameter_string(q2) == "-adam_shots_lvl") { place_level_set(clamp(real(parameter_string(q2 + 1)) - 1, 0, LEVEL_MAX - 1)); }
+            if (parameter_string(q2) == "-adam_vartest")
+            {
+                var_test_on = true;             // (its last page: the test ends the run)
+                var_test_file = shot_dir + "/vartest.txt";
+                shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_after" }, { ws : WS_LOGIC, panel : 2, name : "logic_vars" }];
+            }
             if (parameter_string(q2) == "-adam_shots_msg") { dialog_edit_open(proj.rules[clamp(real(parameter_string(q2 + 1)) - 1, 0, array_length(proj.rules) - 1)]); }
             if (parameter_string(q2) == "-adam_shots_actor") { sel_actor = clamp(real(parameter_string(q2 + 1)) - 1, 0, max(0, array_length(proj.actors) - 1)); }
         }
@@ -2629,8 +2686,11 @@ function dev_shots_step()
     bd_panel = _pg.panel;
     ui_page_tab = 0;
     if (_pg.ws == WS_UI) { ui_page_tab = _pg.panel; }
-    logic_tab = 0;
-    if (_pg.ws == WS_LOGIC) { logic_tab = _pg.panel; }
+    if (!var_test_on)                   // (the variables test clicks the tabs itself)
+    {
+        logic_tab = 0;
+        if (_pg.ws == WS_LOGIC) { logic_tab = _pg.panel; }
+    }
     if (shot_tut_on)
     {
         // -adam_shots_tut: the page with one of its tutorial steps showing
@@ -2664,6 +2724,12 @@ function dev_shots_begin()
     ui_rheld = false;
     ui_pressed_raw = false;
     ui_wheel = 0;
+    if (var_test_on)
+    {
+        shot_wait = 0;
+        var_test_frame();
+        return false;
+    }
     if (shot_wait < 40 || shot_i >= array_length(shot_pages)) { return false; }
     if (prof_on) { return false; }     // timed, not saved
     if (!surface_exists(shot_surf) || surface_get_width(shot_surf) != gui_w || surface_get_height(shot_surf) != gui_h)
