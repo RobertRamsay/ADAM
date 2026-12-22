@@ -132,7 +132,7 @@ LG_BOSS     equ 76         ; long (version 30): offset of the boss table (BO_*),
 LG_SIZE     equ 60
 ; boss table: a word (how many, up to MAX_ACT), then for each, in actor order:
 BO_ACT      equ 0          ; word: the actor
-BO_SONG     equ 2          ; word: the song that starts when it first comes on the screen on a level, -1 = none
+BO_SONG     equ 2          ; word: the song that starts when it becomes the boss on the HUD, -1 = none
 BO_NAME     equ 4          ; 18 bytes: up to 16 letters, 0 ends it
 BO_SIZE     equ 22
 BOSS_LINGER equ 50         ; frames its bar stays after it goes out of view (it may be only at the edge)
@@ -845,7 +845,9 @@ v_bosname   rs.w 1         ;   the one whose name is drawn
 v_bosshp    rs.w 1         ;   the hits it has left, as drawn
 v_bossful   rs.w 1         ;   and starts with
 v_bossoff   rs.w 1         ;   frames until its bar goes when it is out of view
-v_bossmet   rs.l 1         ; bit per boss: it has been on the screen on this level
+v_bossmet   rs.l 1         ; bit per boss: it has been on the screen and is still shown (the fight is on)
+v_bossmus   rs.w 1         ; the boss song that was started, -1 = none
+v_bossrul   rs.w 1         ;   1 = a rule has played or stopped music since: its choice stays
 V_SIZE      rs.b 0
 
 ; ============================================================================
@@ -1018,6 +1020,7 @@ level_start:
             move.w  #0,v_dlpre(a5)
             bsr     level_pal               ; this level's palette, at once
             bsr     init_actors
+            bsr     boss_hush               ; (a boss's song does not go on into this level)
             bsr     boss_reset
             bsr     clear_latches
             move.w  #0,v_goal(a5)
@@ -9117,10 +9120,12 @@ overlap_pair:
             rts
 
 ; play song R_VAL from the top / stop the music
-act_music:  move.w  R_VAL(a3),d0
+act_music:  move.w  #1,v_bossrul(a5)
+            move.w  R_VAL(a3),d0
             bra     music_play
 ; DO 19: stop the music
 act_nomusic:
+            move.w  #1,v_bossrul(a5)
             bra     music_stop
 
 ; DO 15: show target d4 for MOMENT frames (move_actors counts v_life down and hides it)
@@ -10425,12 +10430,62 @@ boss_reset: move.w  #-1,v_boss(a5)
             move.w  #-1,v_bosname(a5)
             move.w  #0,v_bosshp(a5)
             move.l  #0,v_bossmet(a5)
+            move.w  #-1,v_bossmus(a5)
             rts
 
-; A frame: a boss that is on the screen for the first time on this level starts its song.
-; The first one to come on is on the HUD until it is hidden or has been out of view for
-; BOSS_LINGER frames, then the next (the first in actor order). Redraws the field only when
-; the boss or its hits change. Keeps all registers.
+; stops a boss's song, unless a rule has chosen the music since. Keeps all registers
+boss_hush:  move.w  d0,-(sp)
+            move.w  v_bossmus(a5),d0
+            bmi.s   .r
+            tst.w   v_bossrul(a5)
+            bne.s   .r
+            cmp.w   v_song(a5),d0
+            bne.s   .r
+            bsr     music_stop
+.r          move.w  (sp)+,d0
+            rts
+
+; no boss is left: after a boss's song the level's own starts again, or silence when it has
+; none. Not when a rule has chosen the music since; paused music (DO 39) stays paused
+boss_over:  movem.l d0/a0,-(sp)
+            tst.w   v_bossmus(a5)
+            bmi.s   .r
+            tst.w   v_bossrul(a5)
+            bne.s   .d
+            lea     _mt_Enable(pc),a0
+            move.b  (a0),d0
+            bsr.s   boss_hush
+            bsr     level_music
+            tst.b   d0
+            bne.s   .d
+            bsr     act_pause
+.d          move.w  #-1,v_bossmus(a5)
+.r          movem.l (sp)+,d0/a0
+            rts
+
+; boss d0 (its place in the table) is on the HUD now: its song, when it has one and it is not
+; the one the last boss started. Keeps all registers
+boss_song:  movem.l d0/a0,-(sp)
+            tst.w   d0
+            bmi.s   .r
+            mulu    #BO_SIZE,d0
+            move.l  v_bosstab(a5),a0
+            move.w  2+BO_SONG(a0,d0.w),d0
+            bmi.s   .r
+            cmp.w   v_bossmus(a5),d0
+            beq.s   .r
+            move.w  d0,v_bossmus(a5)
+            move.w  #0,v_bossrul(a5)
+            cmp.w   v_song(a5),d0           ; (it plays already)
+            beq.s   .r
+            bsr     music_play
+.r          movem.l (sp)+,d0/a0
+            rts
+
+; A frame: the first boss to come on the screen is on the HUD until it is hidden or has been
+; out of view for BOSS_LINGER frames, then the next (the first in actor order). Its song starts
+; with it (boss_song); when every boss that came on is hidden the level's is back (boss_over).
+; Redraws the field only when the boss or its hits change. Keeps all registers.
 boss_tick:  tst.l   v_bosstab(a5)
             beq     .r0
             movem.l d0-d7/a0,-(sp)
@@ -10439,27 +10494,28 @@ boss_tick:  tst.l   v_bosstab(a5)
             moveq   #0,d6                   ; this one
             moveq   #-1,d5                  ; the first on the screen
             moveq   #0,d4                   ; a bit for each that is
+            move.l  v_bossmet(a5),d3
             bra.s   .n
 .l          move.w  BO_ACT(a0),d0
-            bsr     on_screen
+            move.w  d0,d2
+            lsl.w   #ACTV_SHIFT,d2
+            tst.w   v_vis(a5,d2.w)
+            bne.s   .sh
+            bclr    d6,d3                   ; hidden: beaten, or gone
+.sh         bsr     on_screen
             beq.s   .nx
             bset    d6,d4
+            bset    d6,d3
             tst.w   d5
-            bpl.s   .met
+            bpl.s   .nx
             move.w  d6,d5
-.met        move.l  v_bossmet(a5),d1
-            bset    d6,d1
-            bne.s   .nx
-            move.l  d1,v_bossmet(a5)
-            move.w  BO_SONG(a0),d0
-            bmi.s   .nx
-            cmp.w   v_song(a5),d0           ; (it plays already)
-            beq.s   .nx
-            bsr     music_play
 .nx         lea     BO_SIZE(a0),a0
             addq.w  #1,d6
 .n          dbf     d7,.l
-            move.w  v_boss(a5),d0           ; the one on the HUD stays while it is about
+            move.l  d3,v_bossmet(a5)
+            bne.s   .on
+            bsr     boss_over
+.on         move.w  v_boss(a5),d0           ; the one on the HUD stays while it is about
             bmi.s   .new
             btst    d0,d4
             bne.s   .in
@@ -10479,7 +10535,9 @@ boss_tick:  tst.l   v_bosstab(a5)
             bne.s   .show
             cmp.w   v_bosshp(a5),d1
             beq.s   .r
-.show       move.w  d0,v_boss(a5)
+            bra.s   .hit
+.show       bsr     boss_song
+.hit       move.w  d0,v_boss(a5)
             move.w  d1,v_bosshp(a5)
             tst.w   d0
             bmi.s   .q

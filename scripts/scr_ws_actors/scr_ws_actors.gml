@@ -1375,7 +1375,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             for (var bs = 0; bs < array_length(_bsl); bs++) { array_push(_bsn, _bsl[bs]); }
             var _bsi = _s.boss_song + 1;
             if (_bsi >= array_length(_bsn)) { _bsi = 0; }
-            var _bsq = ui_dropdown("act_bosssong", _fx2, _y + 18, _fw2, 32, _bsn, _bsi, "Boss music|A song from the Music page that starts when it first comes on the screen on a level. It plays on after the boss is gone: a level with a song of its own changes it back, or a 'Play music' rule (WHEN a shot hits the boss).");
+            var _bsq = ui_dropdown("act_bosssong", _fx2, _y + 18, _fw2, 32, _bsn, _bsi, "Boss music|A song from the Music page that starts with its bar. Another boss with a song changes it, one without keeps it. When no boss is left the level's own song starts again (silence when the level has none), unless a 'Play music' or 'Stop music' rule has changed the music during the fight.");
             if (_bsq != _bsi) { set_val(_s, "boss_song", _bsq - 1, "actbosssong"); }
             _y += 58;
             var _bmsg2 = "Its bar is in the row next to the standard HUD. For a place, colours and a size of its own, use a custom HUD (UI page) with a Boss bar field.";

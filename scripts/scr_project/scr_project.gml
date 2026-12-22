@@ -181,7 +181,7 @@ function actor_new(_name)
         hits : 1,               // shots it takes before WHEN 'Thrown or shot actor hits' fires (toughness)
         boss : false,           // its name and the hits it has left show in the HUD's Boss bar while it is about (scr_ws_ui)
         boss_name : "",         // the name there, "" = the actor's
-        boss_song : -1,         // the song that starts when it first comes on the screen on a level, -1 = the music plays on
+        boss_song : -1,         // the song that starts with its bar (the level's comes back when no boss is left), -1 = the music plays on
         copies : 1,             // how many of it go on the disk (a wave, a pool of shots); rules name them all
         copies_placed : false,  // its copies start shown, each where it is placed (gems, spikes), not hidden
         copy_at : [],           // with copies_placed: { x, y } of copy 1, 2 ... (actor_copy_xy; missing = 24 px on)
