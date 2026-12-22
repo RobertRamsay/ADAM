@@ -244,6 +244,8 @@ function logic_do_phrase(_d, _names, _na)
         case 42: _s += _tn + " starts moving again"; break;
         case 43: _s += "the level starts again"; break;
         case 44: _s += "go on to the next level"; break;
+        case 45: _s += "show the message '" + _d.text + "'"; break;
+        case 46: _s += "ask '" + _d.text + "' (" + _d.choices + ") and put the answer in the counter"; break;
         case 39: _s += "pause the music"; break;
         case 40: _s += "the music plays on"; break;
     }
@@ -513,7 +515,14 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
     ui_rrect(_dx, _dy + 4, _dx + 56, _dy + 26, 11, global.TH.accent, global.TH.accent_dark, 1);
     ui_text(_dx + 28, _dy + 15, _pill, c_white, fa_center, fa_middle, global.f_small, 1);
     _dx += 66;
+    var _wasact = _d.act;
     set_val(_d, "act", ui_dropdown(_rid + "_act", _dx, _dy, LOGIC_DO_W, 30, global.DO_NAMES, _d.act, "DO|What happens when the WHEN part is true. AND DO lines happen too, in order, every time it fires."), _rid + "act");
+    if (do_is_dialog(_d.act) && _d.act != _wasact)      // just picked: something to start from
+    {
+        if (_d.text == "" && _d.act == 45) { _d.text = "Hello!"; }
+        if (_d.text == "" && _d.act == 46) { _d.text = "Choose one:"; }
+        if (_d.choices == "" && _d.act == 46) { _d.choices = "Yes / No"; }
+    }
     _dx += LOGIC_DO_W + 10;
     var _act = _d.act;
     if (_act == 4 || _act == 5 || _act == 6 || _act == 7 || _act == 11 || _act == 12 || _act == 14 || _act == 15 || _act == 16 || _act == 20)
@@ -669,6 +678,23 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
     {
         set_val(_d, "target", ui_dropdown(_rid + "_t", _dx, _dy, LOGIC_ACTOR_W, 30, _anames, _d.target, "Which actor|An actor stopped by 'Stop actor where it is' moves (or takes the joystick) again."), _rid + "t");
     }
+    if (do_is_dialog(_act))
+    {
+        // what it says, and a click to type it (scr_dialog); '!' when some of it will not show as typed
+        var _mw = max(100, min(420, _xr - _dx));
+        var _bad = (array_length(dialog_problems(_d)) > 0);
+        if (_bad) { _mw = max(100, min(420, _xr - _dx - 20)); }
+        var _mt = _d.text;
+        var _mhelp = "The message|Click to type it and see it as the Amiga shows it. The game stands still while it is up (the music plays on), fire turns the page, and the card's next DO lines happen after it.";
+        if (_act == 46)
+        {
+            if (string_trim(_mt) != "") { _mt += "  "; }
+            _mt += "[" + _d.choices + "]";
+            _mhelp = "The question|Click to type it and its answers (up to 4). Up and down pick, fire takes it. The answer goes in the counter - 1 for the first, 2 for the second... - so give another rule with the same WHEN, below this one, an IF line 'The counter is 1'. The counter is 0 while the question is up.";
+        }
+        if (ui_button(_rid + "_msg", _dx, _dy, _mw, 30, ui_text_fit(_mt, global.f_bold, _mw - 24), _mhelp, BTN_NORMAL)) { dialog_edit_open(_d); }
+        if (_bad) { ui_text(_dx + _mw + 10, _dy + 15, "!", global.TH.warn, fa_center, fa_middle, global.f_bold, 1); }
+    }
     if ((_act == 43 || _act == 44) && _xr - _dx >= 120)
     {
         ui_text(_dx, _dy + 15, ui_text_fit("(put it last on the card)", global.f_small, _xr - _dx), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
@@ -698,7 +724,7 @@ function logic_if_row(_f, _rid, _x, _y, _xr)
     ui_rrect(_dx, _y + 4, _dx + 56, _y + 26, 11, global.TH.warn, merge_colour(global.TH.warn, c_black, 0.3), 1);
     ui_text(_dx + 28, _y + 15, "IF", make_colour_rgb(40, 28, 8), fa_center, fa_middle, global.f_small, 1);
     _dx += 66;
-    var _nk = ui_dropdown(_rid + "_kind", _dx, _y, 120, 30, global.IF_KIND_NAMES, clamp(_f.kind, 0, 2), "IF about|The player: an item they carry (Items tab). Actor: where one actor is from another - above, below, level with, left of or right of it. The counter: how far DO 'Add one to the counter' has got - so one button can do a different thing each time (stop the first column, then the next...).");
+    var _nk = ui_dropdown(_rid + "_kind", _dx, _y, 120, 30, global.IF_KIND_NAMES, clamp(_f.kind, 0, 2), "IF about|The player: an item they carry (Items tab). Actor: where one actor is from another - above, below, level with, left of or right of it. The counter: how far DO 'Add one to the counter' has got, or which answer DO 'Ask a question' was given - so one button can do a different thing each time (stop the first column, then the next...).");
     if (_nk != _f.kind)
     {
         undo_mark(_rid + "kind");
@@ -712,7 +738,7 @@ function logic_if_row(_f, _rid, _x, _y, _xr)
     {
         set_val(_f, "cond", ui_dropdown(_rid + "_cc", _dx, _y, 130, 30, global.IF_CNT_NAMES, clamp(_f.cond, 0, 2), "Counter|Is: exactly this. Is at least: this or more. Is below: less than this. The rule sees the counter as it was when the frame started, so a rule that adds one does not set off the next rule in the same moment (one fire press = one step)."), _rid + "cc");
         _dx += 138;
-        set_val(_f, "n", ui_stepper(_rid + "_cn", _dx, _y, 110, clamp(_f.n, 0, IF_COUNT_MAX), 0, IF_COUNT_MAX, "Number|The counter starts at 0 each level; DO 'Add one to the counter' counts up. Hold Shift for steps of 10."), _rid + "cn");
+        set_val(_f, "n", ui_stepper(_rid + "_cn", _dx, _y, 110, clamp(_f.n, 0, IF_COUNT_MAX), 0, IF_COUNT_MAX, "Number|The counter starts at 0 each level; DO 'Add one to the counter' counts up. After DO 'Ask a question' it is the answer picked: 1, 2, 3 or 4. Hold Shift for steps of 10."), _rid + "cn");
         return;
     }
     if (_f.kind == 1)

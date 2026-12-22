@@ -304,6 +304,7 @@ function shortcuts_step()
     if (confirm_active) { return; }
     if (whatsnew_active) { return; }
     if (submit_active || crash_active) { return; }
+    if (dlg_active) { return; }
     var _ctrl = keyboard_check(vk_control);
     if (_ctrl && keyboard_check_pressed(ord("F"))) { find_toggle(); return; }
     if (find_open) { return; }

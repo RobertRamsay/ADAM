@@ -49,6 +49,7 @@ tut_draw(gui_w, gui_h);
 lesson_draw(gui_w, gui_h);
 whatsnew_draw(gui_w, gui_h);
 find_draw(gui_w, gui_h);
+dialog_edit_draw(gui_w, gui_h);
 submit_draw(gui_w, gui_h);
 machine_pick_draw(gui_w, gui_h);
 crash_draw(gui_w, gui_h);

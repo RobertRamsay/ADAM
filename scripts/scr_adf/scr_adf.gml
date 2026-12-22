@@ -8,7 +8,7 @@
 #macro ADF_SIZE 901120
 #macro ADF_HDR 124
 #macro WHEN_DISK_MAX 24         // the last WHEN the engine knows (run_rules' jump table)
-#macro DO_DISK_MAX 44           // the last DO the engine knows (acttab)
+#macro DO_DISK_MAX 46           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
 #macro D2_RAW_BYTES 12800       // engine.s RAW_WORDS x 2: the raw track buffer
@@ -618,6 +618,8 @@ function disk_expand(_p, _warn = undefined)
         _r2.act = _d0.act;
         _r2.target = _d0.target;
         _r2.value = _d0.value;
+        _r2.text = _d0.text;            // (a message box's words go with its line)
+        _r2.choices = _d0.choices;
         _r2.a = disk_actor(_first, _ru.a);
         _r2.b = disk_actor(_first, _ru.b);
         var _mo = [];
@@ -1104,6 +1106,7 @@ function adam_data_block_raw(_p, _measure = false)
     // rules
     var _off_rules = buffer_tell(_b);
     // each rule: 16 bytes (R_*, R_NAND = its AND DO lines), then 8 bytes per AND DO line
+    var _dlgs = [];                 // message boxes (DO 45 / 46): their target and value words become an offset
     for (var r = 0; r < _nr; r++)
     {
         var _ru = _rules[r];
@@ -1116,10 +1119,12 @@ function adam_data_block_raw(_p, _measure = false)
         else if (_ru.when == 19) { be16(_b, clamp(_ru.n, 0, 3)); }                  // the edge: 0 left, 1 right, 2 top, 3 bottom
         else if (_ru.when == 21) { be16(_b, clamp(_ru.n, 1, COUNTER_MAX)); }        // the counter
         else { be16(_b, clamp(_ru.n, 1, 65535)); }
+        dialog_note(_dlgs, _b, _ru);
         adf_do_line(_b, _ru, _ncol, _nsnd);
         be16(_b, _nand + _nif);          // R_NAND: the AND DO lines, then the IF lines
         for (var rm2 = 0; rm2 < _nand; rm2++)
         {
+            dialog_note(_dlgs, _b, _ru.more[rm2]);
             adf_do_line(_b, _ru.more[rm2], _ncol, _nsnd);
             be16(_b, 0);
         }
@@ -1827,6 +1832,9 @@ function adam_data_block_raw(_p, _measure = false)
         be32(_b, 0);
         buf_align(_b, 8);
     }
+    // message boxes (DO 45 / 46, engine.s DB_* / DR_*; scr_dialog): nothing when no rule has one.
+    // No header field: each DO line holds the offset of its record
+    var _dblk = dialog_block(_b, _p, _dlgs, _off_grad > 0, _m.aga);
     // _size = bytes that go on the disk. Everything below is cleared memory after the data
     // (BSS): not on the disk, but boot.s allocates loadsize + bsssize of chip RAM and
     // clears it. _bss = how many bytes past _size the engine uses. A tile world and a
@@ -1878,6 +1886,14 @@ function adam_data_block_raw(_p, _measure = false)
         var _scbase = (_size + _bss + 7) & ~7;
         poke32(_b, _scr_fix, _scbase);
         _bss = _scbase + _scr_bufb - _size;
+    }
+    if (!is_undefined(_dblk))
+    {
+        // message boxes: the copper list with the box in it, then the box's picture
+        var _dbase = (_size + _bss + 7) & ~7;
+        poke32(_b, _dblk.fix, _dbase);
+        poke32(_b, _dblk.fix + 4, _dbase + _dblk.cop);
+        _bss = _dbase + _dblk.cop + _dblk.pix - _size;
     }
 
     // header
@@ -2003,6 +2019,7 @@ function adam_data_block_raw(_p, _measure = false)
             array_push(_warn, "The standard HUD has no room for health and time next to the goal counter or the tile carried - add Health / Time fields on a custom HUD (UI page).");
         }
     }
+    dialog_warnings(_rules, _warn);
     if (_rcut) { array_push(_warn, "The game has more than " + string(RULES_DISK_MAX) + " rules - the ones after that are left out. Merge some into AND DO lines."); }
     if (_na == 0) { array_push(_warn, "There are no actors yet - the game will just show your backdrop."); }
     if (_player < 0 && _na > 0) { array_push(_warn, "No actor is set as Player, so the joystick will not move anything."); }
@@ -2514,7 +2531,7 @@ function dev_cli_build()
 
 /// Dev tool (ADAM_DEV_TOOLS): a PNG of every page, then quit.
 ///     Runner.exe -game data.win -adam_shots in.adam outdir [-adam_shots_w 1920 -adam_shots_h 1080] [-adam_shots_tut]
-///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
+///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
 /// -adam_shots_tut shoots shot_tut_pages instead: pages with one tutorial step showing.
 /// The window is set to that size at 100% scale, the mouse is ignored and nothing is
 /// saved (no autosave, settings or window place), so the session is unchanged.
@@ -2578,6 +2595,7 @@ function dev_cli_shots()
         for (var q2 = 0; q2 < _n - 1; q2++)
         {
             if (parameter_string(q2) == "-adam_shots_lvl") { place_level_set(clamp(real(parameter_string(q2 + 1)) - 1, 0, LEVEL_MAX - 1)); }
+            if (parameter_string(q2) == "-adam_shots_msg") { dialog_edit_open(proj.rules[clamp(real(parameter_string(q2 + 1)) - 1, 0, array_length(proj.rules) - 1)]); }
             if (parameter_string(q2) == "-adam_shots_actor") { sel_actor = clamp(real(parameter_string(q2 + 1)) - 1, 0, max(0, array_length(proj.actors) - 1)); }
         }
         return true;

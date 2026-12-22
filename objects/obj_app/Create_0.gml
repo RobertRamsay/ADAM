@@ -48,6 +48,7 @@ boing_init();
 examples_init();
 community_init();      // community games (only in builds made with release_build.ps1 -Community)
 find_init();
+dialog_edit_init();         // the panel message boxes are typed in (scr_dialog)
 
 // ---------- UI state ----------
 ui_mx = 0;

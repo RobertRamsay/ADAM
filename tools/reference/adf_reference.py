@@ -22,7 +22,8 @@ BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 #   + sfx table, copper sky, painted ground, game block (G_*), tile world (T_*, TP_*, TL_*,
 #   TA_*), custom HUD (UI_*), music (M_*) and disk 2 songs / maps, work and display planes,
 #   BOB second display + background, scroll block (SC_*, MP_*, SP_*), named palettes (PS_*),
-#   items (IT_* / RC_*), logic (LG_*: health, time limits), title / end screens (SS_*), disk 2 block (D2_*). Cleared
+#   items (IT_* / RC_*), logic (LG_*: health, time limits), title / end screens (SS_*), disk 2 block (D2_*),
+#   message boxes (DB_* / DR_*, only with a DO 45 / 46). Cleared
 #   memory (BSS) follows the data.
 def build(proj, aga):
     depth=proj['depth']; ncol=1<<depth
@@ -215,12 +216,16 @@ def build(proj, aga):
     # rules (H_RULES 44, engine.s R_*): 16 bytes each, R_NAND = how many 8-byte lines follow it
     # (AND DO lines, then IF lines); scr_adf '// rules', adf_do_line / adf_if_lines
     off_rules=len(blob)
+    dlg=[]                                 # DO 45 / 46 lines: (where their target word is, the line)
     for r in rules:
         more=r.get('more',[])[:4]          # AND DO lines: R_NAND, then 8 bytes each (engine.s AND_SIZE)
         ifs=r.get('ifs',[])[:3]            # IF lines (version 13) after them: IF_LINE + cond, n, item, 0
         sv=lambda d: max(0,min(len(proj['sfx'])-1,d['value'])) if d['act']==2 else d['value']   # sound: below the count
+        if r['act'] in (45,46): dlg.append((len(blob)+10,r))
         blob+=struct.pack('>HHHHHHHH',r['when'],r['a'],r['b'],r['n'],r['act'],r['target'],sv(r),len(more)+len(ifs))
-        for m in more: blob+=struct.pack('>HHHH',m['act'],m['target'],sv(m),0)
+        for m in more:
+            if m['act'] in (45,46): dlg.append((len(blob)+2,m))
+            blob+=struct.pack('>HHHH',m['act'],m['target'],sv(m),0)
         for f in ifs:
             if f.get('kind',0)==1:         # version 18: a position line - IF_LINE + IF_POS + cond, margin, a | b << 8
                 blob+=struct.pack('>HHHH',0x8040|f['cond'],f.get('n',0),f['a']|(f['b']<<8),0)
@@ -621,6 +626,25 @@ def build(proj, aga):
         blob.extend(struct.pack('>LLLL',d2id,0,0,0))    # D2_ID, D2_RAW, D2_BUF, D2_MAP (version 17)
         align(8)
     proj['_disk2']=bytes(disk2) if disk2 is not None else None
+    # message boxes (DO 45 / 46, engine.s DB_* / DR_*; scr_dialog dialog_block): the DB_* block, then
+    # a record per DO line, whose target and value words become the long offset of its record
+    off_dlg=0
+    if dlg:
+        align(8)
+        off_dlg=len(blob)
+        fill,ink=dialog_colours(proj['pal'],proj['msg_col'])
+        blob.extend(struct.pack('>LLLL',fill,ink,0,0))      # DB_COP / DB_PIX: filled in below
+        dlgh=0
+        for pos,d in dlg:
+            align(8)
+            struct.pack_into('>L',blob,pos,len(blob))
+            pages,ans=dialog_layout(d.get('text',''),d.get('choices','') if d['act']==46 else None)
+            h,ansy=dialog_size(pages,ans)
+            dlgh=max(dlgh,h)
+            blob.extend(struct.pack('>LHHH',off_dlg,h,len(ans),ansy))
+            blob.extend(b'\x0c'.join(b'\n'.join(dialog_bytes(l) for l in pg) for pg in pages)+b'\0')
+            for a in ans: blob.extend(dialog_bytes(a)+b'\0')
+        align(8)
     # tile world: the map as played and the scrolling picture go in cleared memory after the data
     bss=0
     if t:
@@ -648,7 +672,13 @@ def build(proj, aga):
         base=(size_now+bss+7)//8*8
         struct.pack_into('>L',blob,off_scr+16,base)
         bss=base+scr_bufb-size_now
-    proj['_need']=((len(blob)+7)//8*8)+bss if (t or sc or off_d2 or off_scr) else 0     # bytes needed from the data start
+    if off_dlg:                                 # message boxes: the copper list with the box in it, then its picture
+        size_now=(len(blob)+7)//8*8
+        base=(size_now+bss+7)//8*8
+        cop=(6144 if aga else 3072) if off_grad else 1024
+        struct.pack_into('>LL',blob,off_dlg+8,base,base+cop)
+        bss=base+cop+64+dlgh*40-size_now
+    proj['_need']=((len(blob)+7)//8*8)+bss if (t or sc or off_d2 or off_scr or off_dlg) else 0     # bytes needed from the data start
     # the header (engine.s H_*, 124 bytes; scr_adf '// header'): 'ADAM', version 19, flags, depth,
     # counts, HUD settings, the player actor, then the offset of every block above (0 = absent)
     player=-1
@@ -663,6 +693,38 @@ def build(proj, aga):
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)
     blob[0:124]=hdr
     return bytes(blob)
+
+# message boxes (scr_dialog.gml has the same three): 36 letters a line, 4 lines a page, up to 4 answers
+DLG_COLS=36; DLG_ROWS=4; DLG_ANS=4; DLG_ANS_LEN=34
+def dialog_bytes(t): return t.upper().encode('ascii','replace')
+def dialog_layout(text,choices):
+    """-> (pages, answers): pages = lists of lines (at least one page; a page may have no line)"""
+    lines=[]; cur=''
+    for w in text.split(' '):
+        if not w: continue
+        while len(w)>DLG_COLS:                  # a word longer than a line is cut
+            if cur: lines.append(cur); cur=''
+            lines.append(w[:DLG_COLS]); w=w[DLG_COLS:]
+        if not w: continue
+        if cur and len(cur)+1+len(w)>DLG_COLS: lines.append(cur); cur=w
+        else: cur=cur+' '+w if cur else w
+    if cur: lines.append(cur)
+    pages=[lines[k:k+DLG_ROWS] for k in range(0,len(lines),DLG_ROWS)] or [[]]
+    if choices is None: return pages,[]
+    ans=[c.strip()[:DLG_ANS_LEN] for c in choices.split('/') if c.strip()][:DLG_ANS]
+    return pages,ans or ['YES','NO']
+def dialog_size(pages,ans):
+    """-> (DR_H the box's height in lines, DR_ANSY the first answer's line in it)"""
+    n=len(pages[-1])
+    ansy=8+n*10+(4 if n else 0)
+    end=max(8+len(p)*10 for p in pages)
+    if ans: end=max(end,ansy+len(ans)*10)
+    return max(end,18)+6,ansy
+def dialog_colours(pal,msg):
+    """-> (box, text): the message colour on near black, or white when that would be hard to read"""
+    c=pal[msg] if msg<len(pal) else 0xffffff
+    lum=((c>>16)&255)*30+((c>>8)&255)*59+(c&255)*11
+    return 0x101020,(c if lum>=11000 else 0xffffff)
 
 # title / end screens (scr_screens screen_fit / screens_any): proj['screens'] cleaned up, or None
 # when no screen shows a picture (then H_SCREENS is 0). Parts kept in the sheet and on the screen,

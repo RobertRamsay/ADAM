@@ -1031,7 +1031,7 @@ def disk_project(p):
     def rl(d):
         d=dict(d)
         # (scr_project do_target_is_actor / do_value_is_actor) DO 27 Switch palette: fade frames;
-        # 28 / 29 items: how many; 30..34, 38..40, 43: no actor; 35 bounce, 36 stick, 37 let go,
+        # 28 / 29 items: how many; 30..34, 38..40, 43..46: no actor; 35 bounce, 36 stick, 37 let go,
         # 41 stop, 42 move again: an actor
         if d['act']<27 or 35<=d['act']<=37 or d['act'] in (41,42): d['target']=m(d['target'])
         if d['act'] in (14,22,24,25,36): d['value']=m(d['value'])
@@ -1055,6 +1055,9 @@ def disk_project(p):
         if not lines: continue
         r2=rl(r); r2['a']=m(r['a']); r2['b']=m(r['b'])
         d0=rl(lines[0]); r2['act'],r2['target'],r2['value']=d0['act'],d0['target'],d0['value']
+        for k in ('text','choices'):            # DO 45 / 46: the message goes with its line
+            if k in d0: r2[k]=d0[k]
+            elif k in r2: del r2[k]
         r2['more']=[rl(x) for x in lines[1:]]
         r2['ifs']=[fl(x) for x in r.get('ifs',[])]
         rules.append(r2)

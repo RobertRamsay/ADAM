@@ -54,7 +54,8 @@
 ;                     act_shoot, vol_tab, shot_aim, shoot_one, overlap_pair
 ;     simple DOs      act_music .. act_win, platforms pat_lim / plat_*,
 ;                     stop_fall, level_skip
-;     end / text      end_screen, wait_fire, level_text, centre_text, big_text
+;     end / text      end_screen, wait_fire, the engine's texts and font, message boxes
+;                     act_dialog / dl_*, level_text, centre_text, big_text
 ;     helpers         actor_rec, rand
 ;     palettes        pal_ncol, level_pal, pal_switch, pal_tick
 ;     copper sky      build_grad, rgb12
@@ -170,6 +171,27 @@ IF_POS      equ $0040      ; with IF_LINE: a position line (version 18) - act = 
 IF_CNT      equ $0020      ; with IF_LINE: a counter line (version 19) - act = IF_LINE + IF_CNT +
                            ; 0 is n / 1 is at least n / 2 is below n, target = n (the counter as the
                            ; frame started, v_cnt0)
+
+; message boxes (DO 45 show a message / DO 46 ask a question): the target and value words of
+; the DO line are one long, the offset of its DR_* record (no header field: a game without
+; one has nothing of this on the disk). ADAM has already cut the text into lines and pages.
+DR_BOX      equ 0          ; long: offset of the game's DB_* block
+DR_H        equ 4          ; word: lines the box is high
+DR_NANS     equ 6          ; word: answers 1..4 (a question), 0 = a message
+DR_ANSY     equ 8          ; word: the line in the box of the first answer (the rest DL_LINE apart)
+DR_TEXT     equ 10         ; the text: 10 = next line, 12 = next page, 0 = the end; then each
+                           ; answer, 0 terminated
+DB_FILL     equ 0          ; long: the box's colour $00RRGGBB (COLOR01 inside the box)
+DB_INK      equ 4          ; long: the text's (COLOR03)
+DB_COP      equ 8          ; long: offset of the copper list with the box in it (cleared memory)
+DB_PIX      equ 12         ; long: offset of the box's picture (cleared memory): DL_ONES bytes, then
+                           ; the biggest box's lines x 40 bytes. One plane for every machine and depth
+DB_SIZE     equ 16
+DL_ONES     equ 64         ; plane 1 = one line of set bits shown again and again
+DL_TOP      equ 8          ; the first text line in the box
+DL_LINE     equ 10         ; lines from one row of text to the next
+DL_COL      equ 2          ; text columns 2..37 (36 letters a line)
+DL_WAIT     equ 10         ; frames before a press counts
 
 ; disk 2 (version 12): level songs that did not go on the game disk. A song's
 ; music table offset with bit 31 set is a byte offset on disk 2 (a track start).
@@ -777,6 +799,12 @@ v_scrdd2    rs.l 1
 v_scrddk    rs.l 1
 v_scrdep    rs.w 1
 v_scrcol    rs.w 1
+v_dlpre     rs.w 1         ; 1 while the 'game starts' rules run (no level on the screen yet)
+v_dlpix     rs.l 1         ; a message box: its text plane (act_dialog)
+v_dlprev    rs.w 1         ;   v_joy at the last dl_input
+v_dlwait    rs.w 1         ;   frames until a press counts
+v_dlt       rs.w 4         ;   beam lines where dl_cop changes the copper list
+v_dlpad     rs.w 1         ;   bytes fetched before the screen's left edge (fine scroll: 2, else 0)
 V_SIZE      rs.b 0
 
 ; ============================================================================
@@ -872,6 +900,7 @@ game_restart:
             beq.s   .notitle
             bsr     wait_fire
 .notitle    bsr     level_offs              ; who is on the starting level, for these rules
+            move.w  #1,v_dlpre(a5)          ; (a message box then has no level behind it)
             moveq   #5,d0                   ; 'the game starts' rules
             bsr     run_when_rules
             bra.s   level_card
@@ -944,6 +973,7 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
 ; set up, HUD drawn, sprites placed, its song, then WHEN 7 'level starts'
 ; rules. Falls into mainloop.
 level_start:
+            move.w  #0,v_dlpre(a5)
             bsr     level_pal               ; this level's palette, at once
             bsr     init_actors
             bsr     clear_latches
@@ -6952,12 +6982,12 @@ do_action:
             move.w  d4,d5                   ; -> d5 = offset
             lsl.w   #ACTV_SHIFT,d5
             move.w  R_ACT(a3),d0
-            cmp.w   #44,d0
+            cmp.w   #46,d0
             bhi     act_none
             add.w   d0,d0
             move.w  acttab(pc,d0.w),d0
             jmp     acttab(pc,d0.w)
-; jump table, one word per DO number 0..31: offset of act_* from acttab (the
+; jump table, one word per DO number 0..46: offset of act_* from acttab (the
 ; order must match the DO numbers in CLAUDE.md / scr_ws_logic)
 acttab:     dc.w    act_score-acttab
             dc.w    act_loselife-acttab
@@ -7004,6 +7034,8 @@ acttab:     dc.w    act_score-acttab
             dc.w    act_go-acttab
             dc.w    act_again-acttab        ; 43
             dc.w    level_skip-acttab       ; 44 (version 22): go to the next level
+            dc.w    act_dialog-acttab       ; 45: show a message
+            dc.w    act_dialog-acttab       ; 46: ask a question
 
 ; DO that does nothing (also the 'no such actor' way out of the other act_*)
 act_none:   rts
@@ -9759,6 +9791,510 @@ wait_fire:
             bne.s   .wu
             rts
 
+; (here in the middle of the code, so that all of it reaches them with label(pc))
+; texts the engine shows itself (upper case: the font has characters 32..95 only)
+str_score:  dc.b    "SCORE ",0              ; draw_hud
+str_lives:  dc.b    "LIVES ",0              ; draw_hud
+str_time:   dc.b    "TIME ",0               ; draw_hud (a time limit)
+str_health: dc.b    "HEALTH ",0             ; draw_hud (health)
+str_fire:   dc.b    "PRESS FIRE",0          ; level_card
+str_disk2:  dc.b    "PLEASE INSERT DISK 2",0 ; disk2_find
+str_loading: dc.b   "LOADING",0             ; song_fetch, map_fetch
+str_d2err:  dc.b    "DISK 2 ERROR - PRESS FIRE",0 ; song_fetch, map_fetch
+str_use:    dc.b    "USE ",0                ; menu_entry: '< USE KEY 2 >'
+str_make:   dc.b    "MAKE ",0               ; menu_entry: '< MAKE TORCH >'
+            even
+
+; the built-in 8 x 8 font (64 characters, 32..95, 8 bytes each, top line first);
+; a custom HUD may bring its own (UI_FONT) - v_font points at the one in use
+font:
+            include "font.inc"
+            even
+
+; ----------------------------------------------------------------------------
+; Message boxes: DO 45 show a message, DO 46 ask a question (up to 4 answers).
+; The box is a two-colour picture of its own that the copper shows in place of the lines
+; it covers: v_disp, the BOB buffers, the tile ring and the scroll buffers are never drawn
+; in, so the game is back untouched when the game's own copper list is put back. It looks
+; and costs the same on OCS and AGA, at any depth, scrolling or not. On the copper list
+; used while it shows (dl_cop):
+;   one line above:  bitplanes off, playfield in front of the sprites, the box's planes
+;                    (1 = one line of set bits repeated, 2 = the text), COLOR01 / COLOR03
+;   the box:         2 bitplanes - every pixel is colour 1 or 3, so no sprite shows through
+;   one line below:  bitplanes off, the game's planes, scroll, priority and colours again
+; The rule waits here until the box is done, so the whole game stands still (ptplayer runs
+; from its interrupt: the music plays on) and a card's next DO lines come after the box.
+; In: a3 = the DO line. Changes nothing (fire_action keeps what matters anyway).
+; ----------------------------------------------------------------------------
+act_dialog: movem.l d0-d7/a0-a3,-(sp)
+            move.l  R_TGT(a3),d0
+            beq     .out
+            lea     0(a4,d0.l),a3           ; a3 = the DR_* record
+            move.l  DR_BOX(a3),d0
+            lea     0(a4,d0.l),a2           ; a2 = the DB_* block
+            tst.w   DR_NANS(a3)
+            beq.s   .nq
+            moveq   #0,d0                   ; a question: no answer yet
+            bsr     dl_count
+.nq         tst.w   v_dlpre(a5)             ; before the first level: the plain backdrop behind it,
+            beq.s   .lev                    ; not the title's text
+            bsr     restore_backdrop
+            bra.s   .shown
+.lev        tst.w   v_bob(a5)               ; BOBs: show them where they are now
+            beq.s   .shown
+            tst.w   v_drawn(a5)
+            bne.s   .fl
+            bsr     bob_draw
+.fl         bsr     wait_vbl
+            bsr     bob_flip
+.shown      move.l  DB_PIX(a2),d0
+            lea     0(a4,d0.l),a0
+            moveq   #-1,d1
+            moveq   #DL_ONES/4-1,d7
+.ones       move.l  d1,(a0)+
+            dbf     d7,.ones
+            move.l  a0,v_dlpix(a5)
+            bsr     dl_clear
+            bsr     dl_cop                  ; -> a0 = the copper list with the box
+            bsr     wait_vbl
+            move.l  a0,$80(a6)              ; COP1LC: from the next frame
+            move.w  #-1,v_dlprev(a5)        ; whatever is held now is not a press
+            move.w  #DL_WAIT,v_dlwait(a5)
+            lea     DR_TEXT(a3),a0          ; a0 = the text
+
+.page       moveq   #DL_TOP,d2              ; d2 = line, d1 = column
+            moveq   #DL_COL,d1
+            moveq   #0,d4                   ; d4 = 1: fire pressed, the rest of the page at once
+.type       bsr     dl_input
+            btst    #4,d0
+            beq.s   .slow
+            moveq   #1,d4
+.slow       moveq   #1,d3                   ; two letters a frame
+.let        moveq   #0,d0
+            move.b  (a0)+,d0
+            beq.s   .full
+            cmp.b   #12,d0
+            beq.s   .full
+            cmp.b   #10,d0
+            bne.s   .chr
+            add.w   #DL_LINE,d2
+            moveq   #DL_COL,d1
+            bra.s   .let
+.chr        bsr     dl_char
+            addq.w  #1,d1
+            tst.w   d4
+            bne.s   .let
+            dbf     d3,.let
+            bra.s   .type
+.full       move.w  d0,d5                   ; d5 = 12: another page, 0: the last
+            bne.s   .more
+            tst.w   DR_NANS(a3)
+            bne.s   .ask
+.more       moveq   #'>',d0                 ; read it? (it stands still: nothing here flashes)
+            moveq   #38,d1
+            move.w  DR_H(a3),d2
+            sub.w   #13,d2
+            bsr     dl_char
+.press      bsr     dl_input
+            btst    #4,d0
+            beq.s   .press
+            tst.w   d5
+            beq.s   .done
+            bsr     dl_clear
+            bra.s   .page
+
+.ask        moveq   #0,d6                   ; the answers under the text
+            move.w  DR_ANSY(a3),d2
+.al         moveq   #DL_COL+2,d1
+.ac         moveq   #0,d0
+            move.b  (a0)+,d0
+            beq.s   .an
+            bsr     dl_char
+            addq.w  #1,d1
+            bra.s   .ac
+.an         add.w   #DL_LINE,d2
+            addq.w  #1,d6
+            cmp.w   DR_NANS(a3),d6
+            blt.s   .al
+            moveq   #0,d6                   ; d6 = the one pointed at
+            moveq   #'>',d0
+            bsr     dl_point
+.pick       bsr     dl_input
+            btst    #4,d0
+            bne.s   .got
+            move.w  d6,d5
+            btst    #0,d0                   ; up, round to the last
+            beq.s   .dn
+            subq.w  #1,d5
+            bpl.s   .mv
+            move.w  DR_NANS(a3),d5
+            subq.w  #1,d5
+            bra.s   .mv
+.dn         btst    #1,d0                   ; down, round to the first
+            beq.s   .pick
+            addq.w  #1,d5
+            cmp.w   DR_NANS(a3),d5
+            blt.s   .mv
+            moveq   #0,d5
+.mv         moveq   #' ',d0
+            bsr     dl_point
+            move.w  d5,d6
+            moveq   #'>',d0
+            bsr     dl_point
+            bra.s   .pick
+.got        move.w  d6,d0                   ; the answer, 1..4, in the counter
+            addq.w  #1,d0
+            bsr     dl_count
+
+.done       bsr     dl_input                ; fire let go first: that press was for the box
+            move.w  v_joy(a5),d0
+            btst    #4,d0
+            bne.s   .done
+            move.w  d0,v_joyprev(a5)
+            bsr     wait_vbl
+            lea     copper-V-128(a5),a0     ; the game's own copper list again
+            move.l  a0,$80(a6)
+.out        movem.l (sp)+,d0-d7/a0-a3
+            rts
+
+; d0 = the counter's new value, also for the IF counter lines of the rules after this one in
+; the same frame (they look at v_cnt0), and on the HUD
+dl_count:   move.w  d0,v_counter(a5)
+            move.w  d0,v_cnt0(a5)
+            tst.w   v_dlpre(a5)
+            bne.s   .r
+            move.w  #HQ_COUNT,v_hudq(a5)
+            bsr     hud_q
+.r          rts
+
+; the pointer (d0 = '>' or a space) at answer d6. Changes d1, d2
+dl_point:   move.w  d6,d2
+            mulu    #DL_LINE,d2
+            add.w   DR_ANSY(a3),d2
+            moveq   #DL_COL,d1
+            bra     dl_char
+
+; waits for the next frame and reads the stick, button and keys: d0 = what has just been
+; pressed (v_joy bits), nothing until v_dlwait has run out
+dl_input:   movem.l d1-d2,-(sp)
+            bsr     wait_vbl
+            bsr     read_joy
+            bsr     read_key
+            bsr     key_joy
+            move.w  v_joy(a5),d0
+            move.w  v_dlprev(a5),d1
+            move.w  d0,v_dlprev(a5)
+            not.w   d1
+            and.w   d1,d0
+            tst.w   v_dlwait(a5)
+            beq.s   .r
+            subq.w  #1,v_dlwait(a5)
+            moveq   #0,d0
+.r          movem.l (sp)+,d1-d2
+            rts
+
+; one letter in the box: d0 = character, d1 = column, d2 = line of its top
+dl_char:    movem.l d0/d3/a1-a2,-(sp)
+            and.w   #$ff,d0
+            cmp.w   #96,d0                  ; as draw_char: lower case is upper case
+            blo.s   .up
+            sub.w   #32,d0
+.up         cmp.w   #32,d0
+            blo.s   .sp
+            cmp.w   #96,d0
+            blo.s   .ok
+.sp         moveq   #32,d0
+.ok         sub.w   #32,d0
+            lsl.w   #3,d0
+            move.l  v_font(a5),a1
+            add.w   d0,a1
+            move.w  d2,d3
+            mulu    #40,d3
+            add.w   d1,d3
+            move.l  v_dlpix(a5),a2
+            add.w   d3,a2
+            moveq   #7,d3
+.l          move.b  (a1)+,(a2)
+            lea     40(a2),a2
+            dbf     d3,.l
+            movem.l (sp)+,d0/d3/a1-a2
+            rts
+
+; a3 = the record: the box empty, with a thin frame 4 pixels in from the sides
+dl_clear:   movem.l d0-d1/d7/a0-a1,-(sp)
+            move.l  v_dlpix(a5),a0
+            move.w  DR_H(a3),d7
+            mulu    #10,d7
+            subq.w  #1,d7
+            moveq   #0,d0
+.l          move.l  d0,(a0)+
+            dbf     d7,.l
+            move.l  v_dlpix(a5),a0
+            lea     2*40(a0),a0             ; the top is line 2, the bottom line height - 3
+            move.w  DR_H(a3),d7
+            subq.w  #5,d7
+            move.w  d7,d1
+            mulu    #40,d1
+            lea     0(a0,d1.w),a1
+            move.l  a0,-(sp)
+            moveq   #-1,d0
+            moveq   #9,d1
+.h          move.l  d0,(a0)+
+            move.l  d0,(a1)+
+            dbf     d1,.h
+            and.b   #$0f,-40(a1)
+            and.b   #$f0,-1(a1)
+            move.l  (sp)+,a0
+            and.b   #$0f,(a0)
+            and.b   #$f0,39(a0)
+            subq.w  #2,d7                   ; the sides, between them
+.v          lea     40(a0),a0
+            move.b  #$08,(a0)
+            move.b  #$10,39(a0)
+            dbf     d7,.v
+            movem.l (sp)+,d0-d1/d7/a0-a1
+            rts
+
+; a2 = DB_* block, a3 = the record -> a0 = a copy of the game's copper list with the box in it.
+; The game's list is followed move by move (its WAITs come in line order) and the changes go
+; in at four beam lines, v_dlt: 0 the line above the box, 1 its first line, 2 the line under
+; it, 3 the line after that. The box ends 8 lines above the bottom of the screen, or on top
+; of a HUD in the bottom half.
+dl_cop:     movem.l d0-d7/a1-a3,-(sp)
+            moveq   #0,d0                   ; a fine scrolling display fetches a word early
+            tst.w   v_tmode(a5)
+            bne.s   .pad
+            move.w  v_scr(a5),d1
+            beq.s   .npad
+            btst    #0,d1
+            bne.s   .npad
+.pad        moveq   #2,d0
+.npad       move.w  d0,v_dlpad(a5)
+            move.w  #248,d0
+            move.w  v_hudrow(a5),d1
+            cmp.w   #16,d1
+            blo.s   .bot
+            lsl.w   #3,d1
+            subq.w  #1,d1
+            cmp.w   d0,d1
+            bhs.s   .bot
+            move.w  d1,d0
+.bot        add.w   #$2c,d0                 ; the display starts on beam line $2c
+            move.w  d0,v_dlt+4(a5)
+            addq.w  #1,d0
+            move.w  d0,v_dlt+6(a5)
+            subq.w  #1,d0
+            sub.w   DR_H(a3),d0
+            move.w  d0,v_dlt+2(a5)
+            subq.w  #1,d0
+            move.w  d0,v_dlt(a5)
+            lea     copper-V-128(a5),a0
+            move.l  DB_COP(a2),d0
+            lea     0(a4,d0.l),a1
+            move.l  a1,-(sp)
+            moveq   #(cop_grad-copper)/4-1,d7   ; bitplane and sprite pointers, modulos: as they are
+.head       move.l  (a0)+,(a1)+
+            dbf     d7,.head
+            moveq   #0,d6                   ; d6 = the next change x 2
+            moveq   #0,d7                   ; d7 = 256 once the list is past beam line 255
+.src        move.l  (a0)+,d0
+            btst    #16,d0
+            beq.s   .copy                   ; a MOVE
+            cmp.l   #$fffffffe,d0
+            beq.s   .end
+            cmp.l   #$ffdffffe,d0           ; the wait for line 255's end
+            bne.s   .wait
+            move.w  #256,d1
+            bsr.s   .upto
+            tst.w   d7
+            bne.s   .src
+            move.w  #256,d7
+.copy       move.l  d0,(a1)+
+            bra.s   .src
+.wait       move.l  d0,d1
+            swap    d1
+            lsr.w   #8,d1
+            add.w   d7,d1
+            bsr.s   .upto
+            move.l  d0,(a1)+
+            cmp.w   #8,d6                   ; a change on this very line: after its WAIT
+            bhs.s   .src
+            lea     v_dlt(a5),a3
+            cmp.w   0(a3,d6.w),d1
+            bne.s   .src
+            bsr     .change
+            bra.s   .src
+.end        move.w  #$7fff,d1
+            bsr.s   .upto
+            move.l  #$fffffffe,(a1)+
+            move.l  (sp)+,a0
+            movem.l (sp)+,d0-d7/a1-a3
+            rts
+
+; the changes on lines before d1, each with a WAIT of its own
+.upto       cmp.w   #8,d6
+            bhs.s   .ur
+            lea     v_dlt(a5),a3
+            move.w  0(a3,d6.w),d2
+            cmp.w   d1,d2
+            bhs.s   .ur
+            cmp.w   #256,d2
+            blo.s   .uw
+            tst.w   d7
+            bne.s   .uw
+            move.l  #$ffdffffe,(a1)+
+            move.w  #256,d7
+.uw         lsl.w   #8,d2
+            or.w    #$0007,d2
+            move.w  d2,(a1)+
+            move.w  #$fffe,(a1)+
+            bsr.s   .change
+            bra.s   .upto
+.ur         rts
+
+; change d6 / 2 -> the list at a1; d6 moves on. Keeps d0, d1, d7, a0, a2
+.change     movem.l d0-d1/a0,-(sp)
+            move.w  v_bcon0(a5),d0          ; BPLCON0 without its bitplanes
+            and.w   #$0201,d0
+            move.w  #$0100,(a1)+
+            tst.w   d6
+            beq.s   .above
+            cmp.w   #4,d6
+            beq     .below
+            bhi.s   .game
+            or.w    #$2000,d0               ; the box: 2 planes
+            bra.s   .c0
+.game       move.w  v_bcon0(a5),d0
+.c0         move.w  d0,(a1)+
+            bra     .cx
+
+.above      move.w  d0,(a1)+
+            tst.w   v_ddfs(a5)              ; a narrow map: the box has the whole width (written
+            beq.s   .aw                     ; first, before this line's data fetch would start)
+            move.l  #$00920038,(a1)+
+            move.l  #$009400d0,(a1)+
+.aw
+            move.w  #$0104,(a1)+            ; BPLCON2: the playfield over every sprite
+            btst    #0,H_FLAGS+1(a4)
+            bne.s   .ap
+            move.w  #$0000,(a1)+
+            bra.s   .pp
+.ap         move.w  #$0200,(a1)+            ; (KILLEHB, as init_display)
+.pp         move.l  DB_PIX(a2),d1
+            add.l   a4,d1
+            addq.l  #8,d1
+            sub.w   v_dlpad(a5),d1          ; (well inside the set bits: no borrow)
+            move.w  #$00e0,d0
+            bsr     .ptr
+            move.l  v_dlpix(a5),d1
+            moveq   #0,d2
+            move.w  v_dlpad(a5),d2
+            sub.l   d2,d1
+            move.w  #$00e4,d0
+            bsr     .ptr
+            neg.w   d2                      ; BPL2MOD: the lines follow one another
+            move.w  #$010a,(a1)+
+            move.w  d2,(a1)+
+            sub.w   #40,d2                  ; BPL1MOD: the same line again
+            move.w  #$0108,(a1)+
+            move.w  d2,(a1)+
+            move.l  #$01020000,(a1)+
+            move.l  DB_FILL(a2),d1
+            move.w  #$0182,d0
+            bsr     .colour
+            move.l  DB_INK(a2),d1
+            move.w  #$0186,d0
+            bsr     .colour
+            bra     .cx
+
+.below      move.w  d0,(a1)+
+            move.w  v_ddfs(a5),d1           ; a narrow map's own data fetch again
+            beq.s   .bw
+            move.w  #$0092,(a1)+
+            move.w  d1,(a1)+
+            move.w  #$0094,(a1)+
+            move.w  v_ddfe(a5),(a1)+
+.bw
+            move.w  #$0104,(a1)+
+            btst    #0,H_FLAGS+1(a4)
+            bne.s   .bp
+            move.w  #$0024,(a1)+
+            bra.s   .bg
+.bp         move.w  #$0224,(a1)+
+.bg         move.w  v_dlt+6(a5),d3          ; d3 = bytes from where the game's pointers are for
+            sub.w   #$2c,d3                 ; to the line after this one
+            lea     cop_bpl-V-128(a5),a0
+            moveq   #40,d2
+            moveq   #0,d4                   ; d4 = its modulo, d5 = its fine scroll
+            moveq   #0,d5
+            tst.w   v_split(a5)
+            beq.s   .bf
+            sub.w   v_hudlines(a5),d3       ; the picture starts at the copper split
+            move.l  v_csplit(a5),a0
+            move.w  v_tline(a5),d2
+            tst.w   v_tmode(a5)
+            bne.s   .bs
+            move.w  v_sbpr(a5),d2
+.bs         move.w  v_smod(a5),d4
+            move.w  H_DEPTH(a4),d5
+            lsl.w   #3,d5
+            move.w  10(a0,d5.w),d5
+.bf         mulu    d2,d3
+            move.w  H_DEPTH(a4),d2
+            subq.w  #1,d2
+            move.w  #$00e0,d0
+.bpl        move.w  2(a0),d1
+            swap    d1
+            move.w  6(a0),d1
+            add.l   d3,d1
+            bsr     .ptr
+            addq.l  #8,a0
+            addq.w  #4,d0
+            dbf     d2,.bpl
+            move.w  #$0108,(a1)+
+            move.w  d4,(a1)+
+            move.w  #$010a,(a1)+
+            move.w  d4,(a1)+
+            move.w  #$0102,(a1)+
+            move.w  d5,(a1)+
+            move.l  v_curpal+4(a5),d1
+            move.w  #$0182,d0
+            bsr.s   .colour
+            move.l  v_curpal+12(a5),d1
+            move.w  #$0186,d0
+            bsr.s   .colour
+.cx         addq.w  #2,d6
+            movem.l (sp)+,d0-d1/a0
+            rts
+
+; bitplane pointer d0 (its high register) = d1. Keeps both
+.ptr        move.w  d0,(a1)+
+            swap    d1
+            move.w  d1,(a1)+
+            swap    d1
+            addq.w  #2,d0
+            move.w  d0,(a1)+
+            move.w  d1,(a1)+
+            subq.w  #2,d0
+            rts
+
+; colour register d0 = d1 ($00RRGGBB); on AGA its low nibbles too. Changes d1, d4
+.colour     btst    #0,H_FLAGS+1(a4)
+            beq.s   .chi
+            move.l  #$01060c00,(a1)+        ; BPLCON3: bank 0, high nibbles
+.chi        bsr     rgb12
+            move.w  d0,(a1)+
+            move.w  d4,(a1)+
+            btst    #0,H_FLAGS+1(a4)
+            beq.s   .cr
+            move.l  #$01060e00,(a1)+        ; LOCT: low nibbles
+            lsl.l   #4,d1
+            bsr     rgb12
+            move.w  d0,(a1)+
+            move.w  d4,(a1)+
+            move.l  #$01060c00,(a1)+
+.cr         rts
+
 ; "LEVEL 3" into v_text
 level_text: move.l  v_game(a5),a0
             lea     G_LEVTXT(a0),a0
@@ -11728,24 +12264,6 @@ hud_tools:  tst.w   v_tmode(a5)
             tst.w   T_NTOOL(a0)
             move.l  (sp)+,a0
 .r          rts
-
-; texts the engine shows itself (upper case: the font has characters 32..95 only)
-str_score:  dc.b    "SCORE ",0              ; draw_hud
-str_lives:  dc.b    "LIVES ",0              ; draw_hud
-str_time:   dc.b    "TIME ",0               ; draw_hud (a time limit)
-str_health: dc.b    "HEALTH ",0             ; draw_hud (health)
-str_fire:   dc.b    "PRESS FIRE",0          ; level_card
-str_disk2:  dc.b    "PLEASE INSERT DISK 2",0 ; disk2_find
-str_loading: dc.b   "LOADING",0             ; song_fetch, map_fetch
-str_d2err:  dc.b    "DISK 2 ERROR - PRESS FIRE",0 ; song_fetch, map_fetch
-str_use:    dc.b    "USE ",0                ; menu_entry: '< USE KEY 2 >'
-str_make:   dc.b    "MAKE ",0               ; menu_entry: '< MAKE TORCH >'
-            even
-
-; the built-in 8 x 8 font (64 characters, 32..95, 8 bytes each, top line first);
-; a custom HUD may bring its own (UI_FONT) - v_font points at the one in use
-font:
-            include "font.inc"
 
 ; ============================================================================
 ;  ptplayer 6.4 by Frank Wille (public domain - ptplayer/LICENSE).

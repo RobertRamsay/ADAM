@@ -37,7 +37,8 @@ function project_defs_init()
                          "Give the player an item", "Take an item away", "Make a recipe", "Drop an item",
                          "Add one to the counter", "Lose health", "Add health", "Bounce actor back",
                          "Stick actor to another", "Let go of actor", "Stop all sounds", "Pause music", "Resume music",
-                         "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level"];
+                         "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level",
+                         "Show a message", "Ask a question"];
     global.PAL_FADES = [0, 12, 25, 50, 100, 200];   // DO 27 target: frames the fade takes
     global.PAL_FADE_NAMES = ["at once", "fading 1/4 s", "fading 1/2 s", "fading 1 s", "fading 2 s", "fading 4 s"];
     global.HD_NAMES = ["Hit", "Die", "Hit or Die"];       // DO 26 value (0 / 1), WHEN 16 n (0 / 1 / 2 either)
@@ -299,7 +300,8 @@ function do_value_is_actor(_act)
 
 /// False for the DO actions whose target is not an actor (27 Switch palette: fade frames;
 /// 28 Give / 29 Take an item: how many; 30 Make a recipe, 31 Drop an item, 32 counter,
-/// 33 / 34 health, 38..40 sound and music, 43 start the level again, 44 next level: unused). 35 Bounce,
+/// 33 / 34 health, 38..40 sound and music, 43 start the level again, 44 next level, 45 / 46 message
+/// boxes: unused). 35 Bounce,
 /// 36 Stick, 37 Let go, 41 Stop, 42 Start moving again: an actor.
 function do_target_is_actor(_act)
 {
@@ -715,8 +717,9 @@ function rule_new()
 {
     // n: seconds / score / tenths held / seconds in view / item (WHEN 17, 18); value: points / sound /
     // colour / actor / song / tile / item / recipe; more: the AND DO lines (do_new), each runs when the
-    // rule fires; ifs: the IF lines (if_new) - the rule fires only when they are all true
-    return { when : 0, a : 0, b : 1, n : 1, act : 0, target : 0, value : 10, group : -1, more : [], ifs : [] };
+    // rule fires; ifs: the IF lines (if_new) - the rule fires only when they are all true;
+    // text / choices: what a message box says (act 45 / 46, scr_dialog)
+    return { when : 0, a : 0, b : 1, n : 1, act : 0, target : 0, value : 10, group : -1, more : [], ifs : [], text : "", choices : "" };
 }
 
 /// An IF line of a rule. kind 0: the player cond 0 has item / 1 uses item (it must have one,
@@ -733,7 +736,7 @@ function if_new()
 /// An AND DO line of a rule: what it does, the actor it changes and its value
 function do_new()
 {
-    return { act : 2, target : 0, value : 0 };
+    return { act : 2, target : 0, value : 0, text : "", choices : "" };
 }
 
 /// Does rule _r do _act, on its DO line or an AND DO line?
@@ -1223,10 +1226,11 @@ function project_from_loaded(_raw)
             {
                 for (var mi = 0; mi < min(RULE_DOS_MAX - 1, array_length(_ru.more)); mi++)
                 {
-                    if (is_struct(_ru.more[mi])) { array_push(_mo, struct_overlay(do_new(), _ru.more[mi])); }
+                    if (is_struct(_ru.more[mi])) { array_push(_mo, dialog_from_loaded(struct_overlay(do_new(), _ru.more[mi]))); }
                 }
             }
             _ru.more = _mo;
+            dialog_from_loaded(_ru);
             var _ifs = [];                  // IF lines (older files have none)
             if (is_array(_ru.ifs))
             {
