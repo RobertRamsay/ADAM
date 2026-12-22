@@ -114,6 +114,29 @@ function var_uses(_k)
     return _n;
 }
 
+/// How many HUD fields show variable _k
+function var_hud_uses(_k)
+{
+    var _n = 0;
+    for (var i = 0; i < array_length(proj.ui.fields); i++)
+    {
+        if (proj.ui.fields[i].type == UI_F_VAR && proj.ui.fields[i].vr == _k) { _n += 1; }
+    }
+    return _n;
+}
+
+/// The loader's part for the HUD (after ui_from_loaded and vars_fix): a field's variable that is
+/// not there becomes VAR_GONE
+function vars_fix_hud(_p)
+{
+    for (var i = 0; i < array_length(_p.ui.fields); i++)
+    {
+        var _f = _p.ui.fields[i];
+        _f.vr = floor(_f.vr);
+        if (_f.vr >= array_length(_p.vars) || _f.vr < VAR_NONE) { _f.vr = VAR_GONE; }
+    }
+}
+
 /// Runs _func(struct, key) on every place a rule keeps a variable, used at the moment or not (a
 /// DO line changed to something else keeps its variable, and must not come back as another one)
 function vars_each_ref(_rules, _func)
@@ -128,26 +151,38 @@ function vars_each_ref(_rules, _func)
     }
 }
 
-/// Deletes variable _k: the rules that used it have none until another is picked
+/// Deletes variable _k: the rules and HUD fields that used it have none until another is picked
 function var_delete(_k)
 {
     undo_mark("vardel" + string(current_time));
     array_delete(proj.vars, _k, 1);
     var_del_k = _k;
     vars_each_ref(proj.rules, function(_s, _key) { _s[$ _key] = item_ref_after_remove(_s[$ _key], var_del_k, VAR_GONE); });
+    for (var i = 0; i < array_length(proj.ui.fields); i++)
+    {
+        proj.ui.fields[i].vr = item_ref_after_remove(proj.ui.fields[i].vr, _k, VAR_GONE);
+    }
 }
 
-/// Asks first when rules use variable _k
+/// Asks first when rules or the HUD use variable _k
 function var_delete_ask(_k)
 {
     var _n = var_uses(_k);
-    if (_n == 0)
+    var _h = var_hud_uses(_k);
+    if (_n == 0 && _h == 0)
     {
         var_delete(_k);
         return;
     }
     var _t = string(_n) + " rules use it. Those rules will say '(deleted)' and stay off the disk until you pick another variable in them. You can Undo this.";
     if (_n == 1) { _t = "1 rule uses it. That rule will say '(deleted)' and stay off the disk until you pick another variable in it. You can Undo this."; }
+    if (_h > 0)
+    {
+        var _ht = "The HUD shows it (UI page): that field stays empty until you pick another variable for it.";
+        if (_h > 1) { _ht = "The HUD shows it in " + string(_h) + " fields (UI page): they stay empty until you pick another variable for them."; }
+        if (_n == 0) { _t = _ht + " You can Undo this."; }
+        else { _t = _ht + " " + _t; }
+    }
     confirm_open("Delete the variable " + var_name(_k) + "?", _t, "Delete", "Keep it", true, var_delete, _k);
 }
 
@@ -235,6 +270,12 @@ function vars_warnings(_rules, _warn)
 {
     var _set = array_create(VAR_MAX, false);
     var _read = array_create(VAR_MAX, false);
+    var _hud = array_create(VAR_MAX, false);        // shown on the custom HUD
+    for (var h = 0; h < array_length(proj.ui.fields) && proj.ui.on; h++)
+    {
+        var _hf = proj.ui.fields[h];
+        if (_hf.type == UI_F_VAR && var_ok(_hf.vr) && _hf.row < proj.ui.rows) { _hud[_hf.vr] = true; }
+    }
     for (var r = 0; r < array_length(_rules); r++)
     {
         var _ru = _rules[r];
@@ -269,8 +310,9 @@ function vars_warnings(_rules, _warn)
     }
     for (var k = 0; k < array_length(proj.vars); k++)
     {
-        if (_set[k] && !_read[k]) { array_push(_warn, "The variable '" + var_name(k) + "' is changed by rules, but no rule looks at it (an IF line, or WHEN 'A variable becomes')."); }
+        if (_set[k] && !_read[k] && !_hud[k]) { array_push(_warn, "The variable '" + var_name(k) + "' is changed by rules, but no rule looks at it (an IF line, or WHEN 'A variable becomes')."); }
         if (_read[k] && !_set[k]) { array_push(_warn, "The variable '" + var_name(k) + "' is looked at by rules, but none changes it - it stays at " + string(proj.vars[k].start) + "."); }
+        else if (_hud[k] && !_set[k]) { array_push(_warn, "The HUD shows the variable '" + var_name(k) + "', but no rule changes it - it stays at " + string(proj.vars[k].start) + "."); }
         for (var j = 0; j < k; j++)
         {
             if ((_set[k] || _read[k]) && string_lower(var_name(j)) == string_lower(var_name(k))) { array_push(_warn, "Two variables are called '" + var_name(k) + "' - rename one, so you can tell them apart in rules."); }
@@ -469,6 +511,7 @@ function vars_init()
     var_del_k = -1;
     var_fix_n = 0;
     var_test_on = false;        // dev: -adam_vartest
+    var_test_hud = false;       // -adam_vartest 2: hud_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -515,9 +558,15 @@ function logic_vars_draw(_x1, _y1, _x2, _y2)
         var _u = var_uses(i);
         var _ut = "used by " + string(_u) + " rules";
         if (_u == 1) { _ut = "used by 1 rule"; }
-        if (_u == 0) { _ut = "not used yet"; }
+        var _uh = var_hud_uses(i);
+        if (_u == 0)
+        {
+            _ut = "not used yet";
+            if (_uh > 0) { _ut = "on the HUD"; }
+        }
+        else if (_uh > 0) { _ut += ", on the HUD"; }
         ui_text(_wx + 146, _y + 25, ui_text_fit(_ut, global.f_small, _lx + _cw - 52 - _wx - 146), global.TH.text_faint, fa_left, fa_middle, global.f_small, 1);
-        if (ui_button(_id + "_del", _lx + _cw - 40, _y + 10, 30, 30, "X", "Delete variable|Takes it off the list. It asks first when rules use it; those rules then need another variable. You can Undo this.", BTN_DANGER)) { _del = i; }
+        if (ui_button(_id + "_del", _lx + _cw - 40, _y + 10, 30, 30, "X", "Delete variable|Takes it off the list. It asks first when rules or the HUD use it; those then need another variable. You can Undo this.", BTN_DANGER)) { _del = i; }
         _y += 58;
     }
     if (_del >= 0) { var_delete_ask(_del); }
@@ -619,6 +668,78 @@ function var_test_steps()
     ];
 }
 
+/// The steps of -adam_vartest 2: HUD fields that show a variable or a boss, and an actor as a boss
+/// (the same project; it starts on the UI page)
+function hud_test_steps()
+{
+    return [
+        ["do", function() { var_add("gold"); proj.health = 8; }],
+        ["click", "ui_on"],
+        ["check", "custom HUD on", function() { return proj.ui.on; }],
+        ["pick", "ui_add", "Variable"],
+        ["check", "a Variable field shows the first variable", function() { var _f = hud_test_last(); return _f.type == UI_F_VAR && _f.vr == 0 && array_length(proj.vars) == 1; }],
+        ["pick", "ui_fvar", "+ New variable"],
+        ["check", "+ New variable makes and picks one", function() { return array_length(proj.vars) == 2 && hud_test_last().vr == 1; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo takes the variable away too", function() { return array_length(proj.vars) == 1 && hud_test_last().vr == 0; }],
+        ["do", function() { redo_do(); }],
+        ["check", "Redo", function() { return array_length(proj.vars) == 2 && hud_test_last().vr == 1; }],
+        ["click", "ui_fbar"],
+        ["click", "ui_fbarw_p"],
+        ["click", "ui_fbarfull_p"],
+        ["check", "a bar, 11 columns, full at 101", function() { var _f = hud_test_last(); return ui_field_is_bar(_f) && _f.bar_w == 11 && _f.bar_full == 101; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo the full value", function() { return hud_test_last().bar_full == 100; }],
+        ["do", function() { redo_do(); }],
+        ["do", function() { proj.vars[1].name = "mana"; }],
+        ["check", "a rename: the field follows", function() { return var_name(hud_test_last().vr) == "mana"; }],
+        ["check", "Build says no rule changes it", function() { return var_test_warned("shows the variable 'mana'"); }],
+        ["pick", "ui_add", "Health"],
+        ["click", "ui_fbar"],
+        ["check", "health as a bar, full at what a life starts with", function() { return ui_field_is_bar(hud_test_last()) && ui_bar_full(hud_test_last()) == 8; }],
+        ["do", function() { var_delete_ask(1); }],
+        ["check", "deleting a variable names the HUD", function() { return confirm_active && string_pos("The HUD shows it", confirm_body) > 0; }],
+        ["click", "confirm_yes"],
+        ["check", "the field is empty, not another variable", function() { var _f = proj.ui.fields[array_length(proj.ui.fields) - 2]; return array_length(proj.vars) == 1 && _f.vr == VAR_GONE && ui_field_text(_f) == "nothing - pick a variable"; }],
+        ["check", "Build says so", function() { return var_test_warned("has no variable"); }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo brings both back", function() { return array_length(proj.vars) == 2 && proj.ui.fields[array_length(proj.ui.fields) - 2].vr == 1; }],
+        ["do", function() { var_delete(0); }],
+        ["check", "another one deleted: it still shows mana", function() { return var_name(proj.ui.fields[array_length(proj.ui.fields) - 2].vr) == "mana"; }],
+        ["pick", "ui_add", "Boss bar"],
+        ["check", "a Boss bar field", function() { return hud_test_last().type == UI_F_BOSS; }],
+        ["check", "Build: no actor is a boss", function() { return var_test_warned("no actor is a boss"); }],
+        ["click", "ui_del"],
+        ["do", function() { shot_pages[0].ws = WS_ACTORS; sel_actor = 1; }],
+        ["click", "act_boss"],
+        ["check", "the actor is a boss", function() { return actor_is_boss(proj.actors[1]); }],
+        ["check", "Build: one hit, no rule for it, no field", function() { return var_test_warned("goes down with one hit") && var_test_warned("is worn down") && var_test_warned("no Boss bar field"); }],
+        ["click", "act_bossname"],
+        ["type", "Big Hop"],
+        ["pick", "act_bosssong", "1: " + logic_song_name(0)],
+        ["check", "its name and music", function() { return boss_bar_name(proj.actors[1]) == "BIG HOP" && proj.actors[1].boss_song == 0; }],
+        ["click", "act_bossfield"],
+        ["check", "the button puts the field where there is room", function() { var _f = hud_test_last(); return _f.type == UI_F_BOSS && _f.row < proj.ui.rows && _f.col + ui_field_cols(_f) <= 40; }],
+        ["click", "act_hits_p"],
+        ["check", "two hits: no warning about that", function() { return proj.actors[1].hits == 2 && !var_test_warned("goes down with one hit"); }],
+        ["do", function() { var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep everything", function() { return project_to_json(proj) == var_test_keep; }],
+        ["do", function() { undo_do(); undo_do(); undo_do(); undo_do(); undo_do(); }],
+        ["check", "Undo back to no boss", function() { return !proj.actors[1].boss; }],
+        ["do", function() { redo_do(); redo_do(); redo_do(); redo_do(); redo_do(); }],
+        ["check", "Redo", function() { return project_to_json(proj) == var_test_keep; }],
+        ["do", function() { music_song_delete(0); }],
+        ["check", "its song deleted: the music plays on", function() { return proj.actors[1].boss_song == -1; }],
+        ["do", function() { shot_pages[0].ws = WS_UI; }]
+    ];
+}
+
+/// The HUD's last field
+function hud_test_last()
+{
+    return proj.ui.fields[array_length(proj.ui.fields) - 1];
+}
+
 /// Did building the disk warn with _part in it?
 function var_test_warned(_part)
 {
@@ -634,7 +755,9 @@ function var_test_warned(_part)
 /// One frame of the test, before the page is drawn (dev_shots_begin)
 function var_test_frame()
 {
-    var _steps = var_test_steps();
+    var _steps = [];
+    if (var_test_hud) { _steps = hud_test_steps(); }
+    else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {
         // an error ends the run with its text in the results, not in a window nobody is watching

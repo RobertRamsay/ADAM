@@ -179,6 +179,9 @@ function actor_new(_name)
         enter : 1,              // a flyer's edge: 0 top, 1 right, 2 bottom, 3 left
         comeback : true,        // a flyer that leaves the far edge comes in again (else it hides)
         hits : 1,               // shots it takes before WHEN 'Thrown or shot actor hits' fires (toughness)
+        boss : false,           // its name and the hits it has left show in the HUD's Boss bar while it is about (scr_ws_ui)
+        boss_name : "",         // the name there, "" = the actor's
+        boss_song : -1,         // the song that starts when it first comes on the screen on a level, -1 = the music plays on
         copies : 1,             // how many of it go on the disk (a wave, a pool of shots); rules name them all
         copies_placed : false,  // its copies start shown, each where it is placed (gems, spikes), not hidden
         copy_at : [],           // with copies_placed: { x, y } of copy 1, 2 ... (actor_copy_xy; missing = 24 px on)
@@ -1139,6 +1142,11 @@ function project_from_loaded(_raw)
             }
             if (!is_numeric(_lact.hits)) { _lact.hits = 1; }
             _lact.hits = clamp(floor(_lact.hits), 1, 99);
+            if (!is_bool(_lact.boss)) { _lact.boss = (is_numeric(_lact.boss) && _lact.boss != 0); }
+            if (!is_string(_lact.boss_name)) { _lact.boss_name = ""; }
+            _lact.boss_name = string_copy(_lact.boss_name, 1, BOSS_NAME_LEN);
+            if (!is_numeric(_lact.boss_song)) { _lact.boss_song = -1; }
+            _lact.boss_song = max(-1, floor(_lact.boss_song));
             if (!is_numeric(_lact.aim)) { _lact.aim = 0; }
             _lact.aim = clamp(floor(_lact.aim), 0, 6);
             if (!is_numeric(_lact.copies)) { _lact.copies = 1; }
@@ -1439,6 +1447,7 @@ function project_from_loaded(_raw)
     tiles_fix(_p);                       // tile world (older files have none)
     shmup_fix(_p, _raw);                 // shoot 'em up map, spawners, stamps (older files have none)
     _p.ui = ui_from_loaded(_raw[$ "ui"]);       // custom HUD (older files have none)
+    vars_fix_hud(_p);
     _p.loadscr = loadscr_from_loaded(_raw[$ "loadscr"]);   // loading screen (older files have none)
     _p.screens = screens_from_loaded(_raw[$ "screens"]);   // title / end screens (older files have none)
     return _p;
@@ -2046,7 +2055,7 @@ function undo_keys(_ws)
         case WS_MUSIC:    return ["songs", "level_song"];
         case WS_ANIMATE:  return ["actors"];
         case WS_TILES:    return ["tiles_on", "tile_size", "tiles", "map_w", "map_h", "map", "level_maps", "tile_dig", "tile_fixed", "tools", "actors", "shmup_map", "spawners", "stamps", "scroll_dir"];
-        case WS_UI:       return ["ui", "loadscr", "screens"];
+        case WS_UI:       return ["ui", "loadscr", "screens", "vars"];
     }
     return [];
 }

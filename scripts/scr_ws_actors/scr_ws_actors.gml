@@ -1361,6 +1361,42 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         ui_heading(_fx2, _y, "Toughness (hits)");
         set_val(_s, "hits", ui_stepper("act_hits", _fx2, _y + 18, _half, _s.hits, 1, 99, "Toughness|How many shots it takes before WHEN 'Thrown or shot actor hits' fires. Each hit before that flashes it white. 1 for small fry, 40 for a boss."), "acthits");
         _y += 62;
+        // a boss: its name and hits on the HUD, music of its own
+        set_val(_s, "boss", ui_toggle("act_boss", _fx2, _y, "This is a boss", _s.boss, "This is a boss|While it is on the screen the HUD shows its name and a bar of the hits it has left. The bar goes when it is hidden, or a second after it leaves the view. One boss shows at a time: the first to come on."), "actboss");
+        _y += 34;
+        if (_s.boss)
+        {
+            ui_heading(_fx2, _y, "Name on the bar");
+            set_val(_s, "boss_name", ui_textfield("act_bossname", _fx2, _y + 18, _fw2, 32, _s.boss_name, BOSS_NAME_LEN, "Name on the bar|Up to " + string(BOSS_NAME_LEN) + " letters. Leave it empty to use the actor's name."), "actbossname");
+            _y += 62;
+            ui_heading(_fx2, _y, "Boss music");
+            var _bsn = ["- keep playing -"];
+            var _bsl = logic_song_names();
+            for (var bs = 0; bs < array_length(_bsl); bs++) { array_push(_bsn, _bsl[bs]); }
+            var _bsi = _s.boss_song + 1;
+            if (_bsi >= array_length(_bsn)) { _bsi = 0; }
+            var _bsq = ui_dropdown("act_bosssong", _fx2, _y + 18, _fw2, 32, _bsn, _bsi, "Boss music|A song from the Music page that starts when it first comes on the screen on a level. It plays on after the boss is gone: a level with a song of its own changes it back, or a 'Play music' rule (WHEN a shot hits the boss).");
+            if (_bsq != _bsi) { set_val(_s, "boss_song", _bsq - 1, "actbosssong"); }
+            _y += 58;
+            var _bmsg2 = "Its bar is in the row next to the standard HUD. For a place, colours and a size of its own, use a custom HUD (UI page) with a Boss bar field.";
+            var _badd = (proj.ui.on && ui_field_find(proj.ui, UI_F_BOSS) < 0);
+            if (proj.ui.on)
+            {
+                _bmsg2 = "Its bar is in the HUD's Boss bar field (UI page).";
+                if (_badd) { _bmsg2 = "Your custom HUD has no Boss bar field yet, so the bar does not show."; }
+            }
+            draw_set_font(global.f_small);
+            var _bmh = ceil(ui_sh_ext(_bmsg2, _fw2 - 4));
+            var _bmc = global.TH.text_dim;
+            if (_badd) { _bmc = global.TH.warn; }
+            ui_text_wrap(_fx2 + 2, _y, _bmsg2, _bmc, _fw2 - 4, global.f_small, 1);
+            _y += _bmh + 10;
+            if (_badd)
+            {
+                if (ui_button("act_bossfield", _fx2, _y, _fw2, 32, "Put a Boss bar on the HUD", "Boss bar|Adds the field to your custom HUD, where there is room (one row more when there is none). Move it on the UI page.", BTN_ACCENT)) { boss_field_add(); }
+                _y += 42;
+            }
+        }
     }
     if (_s.role != 0 && _s.role != 6)
     {

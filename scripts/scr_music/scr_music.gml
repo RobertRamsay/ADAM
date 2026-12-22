@@ -2187,6 +2187,12 @@ function music_song_delete(_i)
             if (proj.level_song[l] > _i) { proj.level_song[l] -= 1; }
         }
     }
+    for (var a = 0; a < array_length(proj.actors); a++)        // a boss's music: the song plays on
+    {
+        var _bs = proj.actors[a].boss_song;
+        if (_bs == _i) { proj.actors[a].boss_song = -1; }
+        else if (_bs > _i) { proj.actors[a].boss_song = _bs - 1; }
+    }
     var _hit = 0;
     for (var r = 0; r < array_length(proj.rules); r++)
     {

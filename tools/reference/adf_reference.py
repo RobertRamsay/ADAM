@@ -408,21 +408,37 @@ def build(proj, aga):
     # panel (320 x rows*8 colour indexes or None), fields = [ui_ref field dicts])
     off_ui=0
     u=proj.get('ui')
+    # version 30 (hud30): a Variable or Boss bar field, a bar, or a boss (scr_ws_ui boss_*)
+    bosses=[(i,a) for i,a in enumerate(actors) if a.get('boss') and a['role'] not in (0,6,9,11,12)]
+    hud30=bool(bosses); std=0
+    if not u and bosses:                        # the standard HUD: the bar in a row next to it
+        import ui_ref
+        near=lambda rgb: ui_ref.pal_nearest(proj['pal'],rgb,1<<depth)
+        low=not proj.get('tiles') and not proj.get('scroll') and proj['hud_row']>=16
+        u=dict(rows=2,fields=[dict(type=12,col=1,row=-1 if low else 1,colour=max(1,min((1<<depth)-1,proj['hud_col'])),
+                                   number_colour=near(0xe03030),bar_back=near(0x303030),bar_w=16)]); std=4
     if u:
         import ui_ref
+        hud30=hud30 or any(f['type']>=11 or ui_ref.is_bar(f) for f in u['fields'])
+        namew=max([len(boss_name(a)) for i,a in bosses] or [4])+1
         align(8)
         off_ui=len(blob)
-        blob.extend(struct.pack('>HHHH',1|(2 if u.get('bottom') else 0),u['rows'],len(u['fields']),0))
+        blob.extend(struct.pack('>HHHH',std|1|(2 if u.get('bottom') else 0),u['rows'],len(u['fields']),0))
         ufix=len(blob)
         blob.extend(b'\0'*8)
         ffix=len(blob)
-        for f in u['fields']: blob.extend(ui_ref.field_bytes(f, 1 << depth))
+        for f in u['fields']: blob.extend(ui_ref.field_bytes(f, 1 << depth, nvar, namew))
         align(8)
         for k,f in enumerate(u['fields']):         # icons (version 28): F_ICON -> their cells
             ib=ui_ref.icon_bytes(f, depth)
             if ib:
                 struct.pack_into('>L',blob,ffix+k*40+34,len(blob))
                 blob.extend(ib); align(2)
+        for k,f in enumerate(u['fields']):         # bars (version 30): F_BAR -> from the UI block
+            bb=ui_ref.bar_bytes(f, depth, proj.get('health',0))
+            if bb:
+                struct.pack_into('>H',blob,ffix+k*40+32,len(blob)-off_ui)
+                blob.extend(bb)
         align(8)
         off_font=0
         if u.get('font'):
@@ -591,13 +607,21 @@ def build(proj, aga):
     blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys])+struct.pack('>10H',*lg))
     # version 24: LG_POS = offset of the level places table (engine.s LP_SIZE: per actor 10 x (x, y)),
     # 0 = every actor starts at A_X / A_Y on every level
-    blob.extend(struct.pack('>L',len(blob)+(24 if uses_vars else 8) if lvown else 0))
+    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or hud30)+4*hud30) if lvown else 0))
     lgspd=len(blob); blob.extend(struct.pack('>L',0))
     # version 29: LG_VARS = each variable's start value (8 words), only with a rule that uses one
-    if uses_vars: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj['vars'])+[0]*8)[:8]]))
+    # (version 30 always has them), then LG_BOSS = offset of the boss table (engine.s BO_*), 0 = none
+    if uses_vars or hud30: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj.get('vars',[]))+[0]*8)[:8]]))
+    lgboss=len(blob)
+    if hud30: blob.extend(struct.pack('>L',0))
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
     # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
     # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level
+    if bosses:
+        blob[lgboss:lgboss+4]=struct.pack('>L',len(blob))
+        blob.extend(struct.pack('>H',len(bosses)))
+        for i,a in bosses:
+            blob.extend(struct.pack('>Hh18s',i,a.get('boss_song',-1),boss_name(a).encode('ascii','replace')))
     if any(lvspd):
         blob[lgspd:lgspd+4]=struct.pack('>L',len(blob))
         blob.extend(bytes(lvspd))
@@ -705,12 +729,15 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)
     blob[0:124]=hdr
     return bytes(blob)
+
+# the name on a boss's bar: its own, or the actor's (scr_ws_ui boss_bar_name)
+def boss_name(a): return (a.get('boss_name','').strip() or a.get('name','').strip() or 'BOSS')[:16].upper()
 
 # does rule r use a variable: WHEN 25, an IF line of kind 3, DO 47..50 or a question answered
 # into one (scr_vars rule_uses_vars)

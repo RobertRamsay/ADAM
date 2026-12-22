@@ -62,11 +62,14 @@ function find_build_static()
     // Actors
     array_push(_l, { title : "Actors: Placement, roles, hitboxes, columns & sprite pairs", ws : WS_ACTORS, sub_k : "", sub_v : 0, target : "tab_3", keys : "actors player enemy patrol chaser hopper flyer option platform solid column carry throw shoot colour pairs snap grid" });
 
+    array_push(_l, { title : "Actors -> This is a boss (name, health bar, boss music)", ws : WS_ACTORS, sub_k : "", sub_v : 0, target : "act_boss", keys : "boss health bar energy hits toughness name music end of level guardian" });
+
     // Animate
     array_push(_l, { title : "Animate: 8-dir & With Fire 3x3 joysticks, Hit/Die & Test mode", ws : WS_ANIMATE, sub_k : "", sub_v : 0, target : "tab_9", keys : "animate animation idle walk jump fall fire hit die 8-dir joystick library test" });
 
     // UI
     array_push(_l, { title : "UI -> Custom HUD (9-slice frame, font, field icons, panel strip)", ws : WS_UI, sub_k : "ui", sub_v : 0, target : "tab_11", keys : "ui hud custom frame 9-slice font icon repeat hearts panel picture score lives health" });
+    array_push(_l, { title : "UI -> Variables, health & boss bars on the HUD", ws : WS_UI, sub_k : "ui", sub_v : 0, target : "ui_add", keys : "hud variable variables show number gold bar fill energy fuel mana health bar boss bar icons" });
     array_push(_l, { title : "UI -> Loading Screen (progress bar & milestone sprites, Pro)", ws : WS_UI, sub_k : "ui", sub_v : 1, target : "tab_11", keys : "loading screen progress bar milestone sprites loadscr pro" });
     array_push(_l, { title : "UI -> Title, Lose, Level & Game Complete Screens", ws : WS_UI, sub_k : "ui", sub_v : 2, target : "tab_11", keys : "screens title game over win level complete sheet crop" });
 

@@ -128,7 +128,14 @@ LG_GOAL     equ 32         ; 10 words (version 23): things to collect on each le
 LG_POS      equ 52         ; long (version 24): offset of the level places table (LP_*), 0 = every level uses A_X / A_Y
 LG_VARS     equ 60         ; VAR_MAX words (version 29, only then): the value each variable starts a new game with
 LG_SPD      equ 56         ; long (version 26): offset of the level speeds table (LSP_*), 0 = every level uses A_SPD
+LG_BOSS     equ 76         ; long (version 30): offset of the boss table (BO_*), 0 = no bosses
 LG_SIZE     equ 60
+; boss table: a word (how many, up to MAX_ACT), then for each, in actor order:
+BO_ACT      equ 0          ; word: the actor
+BO_SONG     equ 2          ; word: the song that starts when it first comes on the screen on a level, -1 = none
+BO_NAME     equ 4          ; 18 bytes: up to 16 letters, 0 ends it
+BO_SIZE     equ 22
+BOSS_LINGER equ 50         ; frames its bar stays after it goes out of view (it may be only at the edge)
 LP_SIZE     equ 40         ; level places: per disk actor 10 x (x word, y word), where it starts on levels 1..10
 LSP_SIZE    equ 10         ; level speeds: per disk actor 10 bytes, its speed on levels 1..10 (0 = A_SPD)
 
@@ -304,14 +311,17 @@ SPQ_MAX     equ 8          ; waves going out at once
 
 ; custom HUD (UI_*): a panel strip of ROWS text rows at the top or bottom, its
 ; picture (the backdrop with the panel frame baked in), a font and the fields
-UI_FLAGS    equ 0          ; bit 0 on, bit 1 at the bottom (the top in a tile world)
+UI_FLAGS    equ 0          ; bit 0 on, bit 1 at the bottom (the top in a tile world), bit 2 (version 30) the
+                           ; standard HUD in its own row, with the fields as well (a boss bar next to it)
 UI_ROWS     equ 2          ; height in text rows (8 lines each), 1..6
 UI_NF       equ 4          ; number of fields
 UI_FONT     equ 8          ; long offset: 64 x 8 bytes font (characters 32..95), 0 = the built-in one
 UI_PANEL    equ 12         ; long offset: panel picture, depth planes x ROWS x 8 lines x 40 bytes, 0 = none
 UI_FIELDS   equ 16         ; NF x F_SIZE bytes (F_*)
 F_TYPE      equ 0          ; 0 text, 1 score, 2 lives, 3 goal, 4 tile carried, 5 level, 6 tool,
-                           ; 7 item count, 8 health, 9 time left, 10 counter
+                           ; 7 item count, 8 health, 9 time left, 10 counter, and (version 30)
+                           ; 11 variable (F_DIGITS high byte = which, 255 none), 12 boss: its name
+                           ; (F_DIGITS columns) and a bar of the hits it has left
 F_COL       equ 2          ; text column 0..39
 F_ROW       equ 4          ; row in the panel
 F_COLOUR    equ 6
@@ -319,17 +329,22 @@ F_SHADOW    equ 8          ; shadow colour (down and right one pixel), -1 = none
 F_DIGITS    equ 10         ; digits of the number
 F_LABEL     equ 12         ; 20 bytes: label before the value, or the text (0 ends it)
 F_NUMCOLOUR equ 32         ; number colour, -1 uses F_COLOUR
+F_BAR       equ 32         ; (IM_BAR, in place of F_NUMCOLOUR) word: from the UI block to the bar's
+                           ; BR_FULL (word: the value of a full bar, 0 = the boss's), then 9 cells as
+                           ; F_ICON's: 0 to 8 pixels filled
 F_ICON      equ 34         ; long offset: the field's icon (version 28), 0 = none. Cells of 8 x 8:
                            ; 8 mask bytes (1 = the icon's pixel, 0 = the panel shows), then
                            ; H_DEPTH x 8 plane bytes; 1 cell, or 4 (16 x 16: top left, top right,
                            ; bottom left, bottom right). A repeat field: its 'empty' picture next.
 F_IMODE     equ 38         ; byte: bit 0 repeat (the icon value times, up to F_IMAX, the rest
-                           ; empty; no number), bit 1 16 x 16 (two columns, two rows)
-F_IMAX      equ 39         ; byte: a repeat field's places, 1..40
+                           ; empty; no number), bit 1 16 x 16 (two columns, two rows),
+                           ; bit 3 a bar in place of the number (version 30)
+F_IMAX      equ 39         ; byte: a repeat field's places or a bar's columns, 1..40
 F_SIZE      equ 40
 IM_REPEAT   equ 0          ; F_IMODE bits (draw_icon also takes IM_NOLOW in d4)
 IM_BIG      equ 1
 IM_NOLOW    equ 2          ; draw_icon: leave out a 16 x 16 icon's bottom half (the panel's last row)
+IM_BAR      equ 3
 
 ; tile world (version 6): a map of 16 x 16 tiles that scrolls both ways
 ; behind the actors, with a HUD strip at the top of the screen
@@ -517,6 +532,8 @@ HQ_ITEMS    equ 1<<7
 HQ_HEALTH   equ 1<<8
 HQ_TIME     equ 1<<9
 HQ_COUNT    equ 1<<10
+HQ_VAR      equ 1<<11       ; only variable v_hudvar's fields
+HQ_BOSS     equ 1<<12
 GRAVITY     equ 4          ; 1/16 pixel per frame per frame
 MAX_FALL    equ 96
 HOP_SQUAT   equ 14         ; frames a hopper crouches before it jumps
@@ -820,6 +837,15 @@ v_dlprev    rs.w 1         ;   v_joy at the last dl_input
 v_dlwait    rs.w 1         ;   frames until a press counts
 v_dlt       rs.w 4         ;   beam lines where dl_cop changes the copper list
 v_dlpad     rs.w 1         ;   bytes fetched before the screen's left edge (fine scroll: 2, else 0)
+v_hudvar    rs.w 1         ; HQ_VAR: the variable that changed
+v_barpx     rs.w 16        ; per HUD field: the pixels its bar was drawn with, -1 = draw every column
+v_bosstab   rs.l 1         ; the boss table (BO_*), 0 = none
+v_boss      rs.w 1         ; the boss on the HUD: its place in the table, -1 = none
+v_bosname   rs.w 1         ;   the one whose name is drawn
+v_bosshp    rs.w 1         ;   the hits it has left, as drawn
+v_bossful   rs.w 1         ;   and starts with
+v_bossoff   rs.w 1         ;   frames until its bar goes when it is out of view
+v_bossmet   rs.l 1         ; bit per boss: it has been on the screen on this level
 V_SIZE      rs.b 0
 
 ; ============================================================================
@@ -992,6 +1018,7 @@ level_start:
             move.w  #0,v_dlpre(a5)
             bsr     level_pal               ; this level's palette, at once
             bsr     init_actors
+            bsr     boss_reset
             bsr     clear_latches
             move.w  #0,v_goal(a5)
             move.w  #0,v_gdone(a5)
@@ -1062,6 +1089,16 @@ init_display:
             move.l  d1,d0
             add.l   a4,d0
 .nolg       move.l  d0,v_logic(a5)
+            bsr     boss_reset              ; no boss on the HUD
+            move.l  #0,v_bosstab(a5)
+            cmp.w   #30,H_VERSION(a4)
+            blo.s   .nobos
+            move.l  d0,a0
+            move.l  LG_BOSS(a0),d1
+            beq.s   .nobos
+            add.l   a4,d1
+            move.l  d1,v_bosstab(a5)
+.nobos
             lea     font(pc),a0                 ; text: the built-in font, no shadow
             move.l  a0,v_font(a5)
             move.w  #-1,v_shadow(a5)
@@ -1082,6 +1119,8 @@ init_display:
 .uif        move.w  UI_ROWS(a0),d1
             lsl.w   #3,d1
             move.w  d1,v_hudlines(a5)
+            btst    #2,UI_FLAGS+1(a0)       ; (the standard HUD too: its own row)
+            bne.s   .noui
             move.w  #0,v_hudrow0(a5)
             btst    #1,UI_FLAGS+1(a0)
             beq.s   .noui
@@ -1896,7 +1935,8 @@ frame:
             move.w  #1,v_sectick(a5)
             addq.w  #1,v_ltime(a5)
             bsr     time_tick               ; the time limit: a second less
-.f1         bsr     scroll_tick             ; scrolling backdrop: the scenery moves on
+.f1         bsr     boss_tick               ; a boss's bar, as the last frame left it
+            bsr     scroll_tick             ; scrolling backdrop: the scenery moves on
             bsr     spawn_tick              ; a scrolling map's spawners
             bsr     carry_tick              ; fire picks up / throws
             bsr     move_actors
@@ -10380,6 +10420,89 @@ vars_reset: cmp.w   #29,H_VERSION(a4)
             movem.l (sp)+,d7/a0-a1
 .r          rts
 
+; no boss is about (a level starts). Changes nothing
+boss_reset: move.w  #-1,v_boss(a5)
+            move.w  #-1,v_bosname(a5)
+            move.w  #0,v_bosshp(a5)
+            move.l  #0,v_bossmet(a5)
+            rts
+
+; A frame: a boss that is on the screen for the first time on this level starts its song.
+; The first one to come on is on the HUD until it is hidden or has been out of view for
+; BOSS_LINGER frames, then the next (the first in actor order). Redraws the field only when
+; the boss or its hits change. Keeps all registers.
+boss_tick:  tst.l   v_bosstab(a5)
+            beq     .r0
+            movem.l d0-d7/a0,-(sp)
+            move.l  v_bosstab(a5),a0
+            move.w  (a0)+,d7
+            moveq   #0,d6                   ; this one
+            moveq   #-1,d5                  ; the first on the screen
+            moveq   #0,d4                   ; a bit for each that is
+            bra.s   .n
+.l          move.w  BO_ACT(a0),d0
+            bsr     on_screen
+            beq.s   .nx
+            bset    d6,d4
+            tst.w   d5
+            bpl.s   .met
+            move.w  d6,d5
+.met        move.l  v_bossmet(a5),d1
+            bset    d6,d1
+            bne.s   .nx
+            move.l  d1,v_bossmet(a5)
+            move.w  BO_SONG(a0),d0
+            bmi.s   .nx
+            cmp.w   v_song(a5),d0           ; (it plays already)
+            beq.s   .nx
+            bsr     music_play
+.nx         lea     BO_SIZE(a0),a0
+            addq.w  #1,d6
+.n          dbf     d7,.l
+            move.w  v_boss(a5),d0           ; the one on the HUD stays while it is about
+            bmi.s   .new
+            btst    d0,d4
+            bne.s   .in
+            bsr.s   .where
+            tst.w   v_vis(a5,d2.w)
+            beq.s   .new
+            subq.w  #1,v_bossoff(a5)
+            bgt.s   .keep
+.new        move.w  d5,d0
+.in         move.w  #BOSS_LINGER,v_bossoff(a5)
+.keep       moveq   #0,d1                   ; d0 = the boss, d1 = its hits
+            tst.w   d0
+            bmi.s   .cmp
+            bsr.s   .where
+            move.w  v_hp(a5,d2.w),d1
+.cmp        cmp.w   v_boss(a5),d0
+            bne.s   .show
+            cmp.w   v_bosshp(a5),d1
+            beq.s   .r
+.show       move.w  d0,v_boss(a5)
+            move.w  d1,v_bosshp(a5)
+            tst.w   d0
+            bmi.s   .q
+            lsr.w   #ACTV_SHIFT-2,d2        ; what it starts with
+            lea     v_arec(a5),a0
+            move.l  0(a0,d2.w),a0
+            move.w  A_HP(a0),d1
+            bne.s   .fu
+            moveq   #1,d1
+.fu         move.w  d1,v_bossful(a5)
+.q          tst.l   v_ui(a5)
+            beq.s   .r
+            move.w  #HQ_BOSS,v_hudq(a5)
+            bsr     hud_q
+.r          movem.l (sp)+,d0-d7/a0
+.r0         rts
+.where      move.w  d0,d2                   ; d2 = the per actor offset of boss d0
+            mulu    #BO_SIZE,d2
+            move.l  v_bosstab(a5),a0
+            move.w  2+BO_ACT(a0,d2.w),d2
+            lsl.w   #ACTV_SHIFT,d2
+            rts
+
 ; variable d0.w = d1.l, kept in 0..VAR_TOP. Then every WHEN 25 rule about it that is now false
 ; may fire again. Keeps all registers
 var_set:    movem.l d0-d3/d6-d7/a0/a3,-(sp)
@@ -10393,8 +10516,17 @@ var_set:    movem.l d0-d3/d6-d7/a0/a3,-(sp)
             move.w  d0,d3
             add.w   d0,d0
             lea     v_var(a5),a0
+            cmp.w   0(a0,d0.w),d1
+            beq.s   .same
             move.w  d1,0(a0,d0.w)
-            moveq   #0,d7
+            tst.l   v_ui(a5)                ; the HUD fields that show it
+            beq.s   .same
+            tst.w   v_dlpre(a5)             ; (no level on the screen yet)
+            bne.s   .same
+            move.w  d3,v_hudvar(a5)
+            move.w  #HQ_VAR,v_hudq(a5)
+            bsr     hud_q
+.same       moveq   #0,d7
             move.w  H_NRULE(a4),d6          ; (a rule called this: there is at least one)
             move.l  H_RULES(a4),d0
             lea     0(a4,d0.l),a3
@@ -11614,8 +11746,15 @@ two_digits: movem.l d0/d4,-(sp)
 ; Called whenever the score, lives, goal, tile or items change, and at level start.
 draw_hud:
             tst.l   v_ui(a5)
-            bne     ui_hud
-            movem.l d0-d4/a0-a1,-(sp)
+            beq.s   hud_std
+            move.l  a0,-(sp)
+            move.l  v_ui(a5),a0
+            btst    #2,UI_FLAGS+1(a0)       ; both
+            move.l  (sp)+,a0
+            beq     ui_hud
+            bsr.s   hud_std
+            bra     ui_hud
+hud_std:    movem.l d0-d4/a0-a1,-(sp)
             move.w  v_hudrow(a5),d2
             move.w  H_HUDCOL(a4),d3
             tst.w   H_SHOWSC(a4)
@@ -11807,8 +11946,8 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             subq.w  #1,d7
             lea     UI_FIELDS(a3),a2
 .f          move.w  F_ROW(a2),d2
-            cmp.w   UI_ROWS(a3),d2          ; only rows the panel has
-            bcc     .nx
+            cmp.w   UI_ROWS(a3),d2          ; only rows the panel has (-1: above the standard HUD)
+            bge     .nx
             add.w   v_hudrow(a5),d2
             move.w  F_COL(a2),d1
             move.w  F_COLOUR(a2),d3
@@ -11855,9 +11994,23 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             tst.w   LG_HEALTH(a1)
             beq     .nx
 .tmq        cmp.w   #9,d6                   ; time: only on a level with a time limit
-            bne.s   .dl
+            bne.s   .vq
             bsr     level_tlimit
             beq     .nx
+.vq         cmp.w   #11,d6                  ; variable: only when it has one
+            bne.s   .bq
+            move.w  F_DIGITS(a2),d0
+            lsr.w   #8,d0
+            cmp.w   #VAR_MAX,d0
+            bhs     .nx
+            tst.w   v_hudq(a5)
+            beq.s   .dl
+            cmp.w   v_hudvar(a5),d0         ; (another one changed)
+            bne     .nx
+.bq         cmp.w   #12,d6
+            bne.s   .dl
+            bsr     ui_boss
+            bra     .nx
 .dl         bsr     ui_iflags               ; an icon before the label (version 28)
             beq.s   .dl1
             btst    #IM_REPEAT,d4
@@ -11878,7 +12031,12 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             beq.s   .va
             addq.w  #1,d1
             bra.s   .adv
-.va         bsr     ui_iflags               ; a repeat field: the icon value times
+.va         btst    #IM_BAR,F_IMODE(a2)     ; a bar
+            beq.s   .vi
+            bsr     ui_ivalue
+            bsr     ui_bar
+            bra     .nx
+.vi         bsr     ui_iflags               ; a repeat field: the icon value times
             beq.s   .va0
             btst    #IM_REPEAT,d4
             beq.s   .va0
@@ -11973,8 +12131,12 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
             move.w  v_tleft(a5),d0
             bra.s   .nnum
 .n10        cmp.w   #10,d6
-            bne.s   .nt4
+            bne.s   .n11
             move.w  v_counter(a5),d0
+            bra.s   .nnum
+.n11        cmp.w   #11,d6
+            bne.s   .nt4
+            bsr     ui_ivalue
 .nnum       move.w  F_DIGITS(a2),d4
             and.w   #$ff,d4
             bsr     ui_number
@@ -12027,7 +12189,7 @@ ui_iflags:  move.l  d0,-(sp)
             rts
 
 ; d0 = the number a repeat field (a2, type d6) shows as icons: lives, goal (got), level,
-; item count, health, counter; N set for the other types. After a goal's or an item's
+; item count, health, counter, variable; N set for the other types. After a goal's or an item's
 ; own name (no label) d1 moves on a column, as for the number. Keeps the other registers.
 ui_ivalue:  move.l  a1,-(sp)
             moveq   #0,d0
@@ -12064,14 +12226,129 @@ ui_ivalue:  move.l  a1,-(sp)
             move.w  v_health(a5),d0
             bra.s   .r
 .c          cmp.w   #10,d6
-            bne.s   .no
+            bne.s   .v
             move.w  v_counter(a5),d0
+            bra.s   .r
+.v          cmp.w   #11,d6                  ; (ui_hud checked which one)
+            bne.s   .no
+            move.w  F_DIGITS(a2),d0
+            lsr.w   #8,d0
+            add.w   d0,d0
+            lea     v_var(a5),a1
+            move.w  0(a1,d0.w),d0
 .r          move.l  (sp)+,a1
             and.l   #$ffff,d0               ; (N clear)
             rts
 .no         move.l  (sp)+,a1
             moveq   #-1,d0
             rts
+
+; A bar (field a2 of the UI block a3, its place from the end d7): d0 of BR_FULL as F_IMAX
+; columns from column d1 on row d2. Anything above 0 shows at least a pixel, more than full
+; is full. v_hudq set: only the columns that changed since v_barpx. Keeps all registers.
+ui_bar:     movem.l d0-d7/a0-a1,-(sp)
+            moveq   #0,d3
+            move.w  F_BAR(a2),d3
+            lea     0(a3,d3.l),a1
+            move.w  (a1)+,d5                ; full
+            bne.s   .f
+            move.w  v_bossful(a5),d5
+.f          cmp.w   d5,d0
+            bls.s   .c
+            move.w  d5,d0
+.c          moveq   #0,d6
+            move.b  F_IMAX(a2),d6
+            move.w  d6,d3
+            lsl.w   #3,d3                   ; its pixels
+            move.w  d0,d4
+            beq.s   .px
+            mulu    d3,d0
+            divu    d5,d0
+            tst.w   d0
+            bne.s   .px
+            moveq   #1,d0
+.px         add.w   d7,d7
+            lea     v_barpx(a5),a0
+            add.w   d7,a0
+            move.w  (a0),d5                 ; the pixels it shows now
+            tst.w   v_hudq(a5)
+            bne.s   .pt
+            moveq   #-1,d5
+.pt         move.w  d0,(a0)
+            move.w  d5,a0                   ; (a0 < 0: every column)
+            move.w  H_DEPTH(a4),d7
+            addq.w  #1,d7
+            lsl.w   #3,d7                   ; bytes a cell
+            bra.s   .n
+.l          move.w  d5,d4
+            bsr.s   .cell
+            move.w  d4,d3
+            move.w  d0,d4
+            bsr.s   .cell
+            cmp.w   d3,d4                   ; as it is already?
+            bne.s   .d
+            cmp.w   #0,a0
+            bge.s   .s
+.d          mulu    d7,d4
+            move.l  a1,-(sp)
+            add.l   d4,a1
+            bsr     hud_cell
+            move.l  (sp)+,a1
+.s          addq.w  #1,d1
+            subq.w  #8,d0
+            subq.w  #8,d5
+.n          dbf     d6,.l
+            movem.l (sp)+,d0-d7/a0-a1
+            rts
+.cell       tst.w   d4                      ; d4 pixels from here on: 0..8 in this column
+            bpl.s   .c1
+            moveq   #0,d4
+.c1         cmp.w   #8,d4
+            ble.s   .c2
+            moveq   #8,d4
+.c2         rts
+
+; The boss field (a2, a3, d7 as ui_bar; column d1, row d2, colour d3): the name of the boss
+; that is about (F_DIGITS columns) and its bar, or nothing. Changes d0, d1, d4, d5, a0
+ui_boss:    move.w  F_DIGITS(a2),d4
+            move.w  v_boss(a5),d5
+            tst.w   v_hudq(a5)
+            beq.s   .nm
+            cmp.w   v_bosname(a5),d5
+            bne.s   .nm
+            add.w   d4,d1                   ; its name is there
+            bra.s   .bar
+.nm         move.w  d5,v_bosname(a5)
+            move.w  d7,d0                   ; and draw the whole bar
+            add.w   d0,d0
+            lea     v_barpx(a5),a0
+            move.w  #-1,0(a0,d0.w)
+            lea     F_LABEL(a2),a0          ; (empty)
+            tst.w   d5
+            bpl.s   .is
+            moveq   #0,d0
+            move.b  F_IMAX(a2),d0           ; none: spaces over the bar as well
+            add.w   d0,d4
+            bra.s   .ne
+.is         move.w  d5,d0
+            mulu    #BO_SIZE,d0
+            move.l  v_bosstab(a5),a0
+            lea     2+BO_NAME(a0,d0.w),a0
+            bra.s   .ne
+.ch         moveq   #0,d0
+            move.b  (a0),d0
+            beq.s   .sp
+            addq.l  #1,a0
+            bra.s   .dr
+.sp         moveq   #' ',d0
+.dr         bsr     draw_char
+            addq.w  #1,d1
+.ne         dbf     d4,.ch
+.bar        tst.w   d5
+            bmi.s   .r
+            move.w  v_bosshp(a5),d0
+            bra     ui_bar
+.r          rts
 
 ; A repeat field's icons (field a2, its icon at F_ICON, the empty picture after it):
 ; F_IMAX places from column d1 on row d2, the first d0 of them the icon, the rest the

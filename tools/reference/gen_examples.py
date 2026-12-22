@@ -1113,13 +1113,14 @@ def to_builder(p):
                sprite=a['sprite'],chan=max(0,chan[i]),anim=a['anim_sprite'],rate=a['anim_rate'],amode=int(a['anim_moving']),anims=a.get('anims',[]),carry=a.get('carry',False),aim=a.get('aim',0),flip=a.get('anim_flip',False),dirs=a.get('anim_dirs',False),
                pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
                type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),last=a.get('to_level',10),lvlmask=a.get('lvl_mask',0),**{'from':a['from_level'],'fast':a['faster_every']})
+        if a.get('boss'): d.update(boss=True,boss_name=a.get('boss_name',''),name=a.get('name',''),boss_song=a['boss_song'] if 0<=a.get('boss_song',-1)<min(4,len(p.get('songs',[]))) else -1)   # version 30
         if a.get('lvl_xy'): d['lvl_xy']=a['lvl_xy']      # version 24: its place on each level (disk_project)
         if a.get('lvl_spd_d'): d['lvl_spd']=a['lvl_spd_d']   # version 26: its speed on each level (disk_project)
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
         acts.append(d)
     bp=dict(depth=p['depth'],pal=[qm(c) for c in p['pal']],pixels=p['pixels'],sprites=spr,actors=acts,rules=p['rules'],
-                sfx=[s for s in p['sfx']],lives=p['lives'],show_score=1,show_lives=1,hud_row=0,hud_col=p['hud_colour'],msg_col=p['msg_colour'],
+                sfx=[s for s in p['sfx']],lives=p['lives'],show_score=1,show_lives=1,hud_row=p.get('hud_row',0),hud_col=p['hud_colour'],msg_col=p['msg_colour'],
                 over=p['over_text'],win=p['win_text'],grad=sky_table(p,aga),ground=ground_table(p),game=game_block(p))
     # health and time limits (version 18; scr_adf writes level 1's limit only when levels are off)
     lt=list(p.get('level_time',[0]*10))[:10]
@@ -1136,6 +1137,8 @@ def to_builder(p):
         for r in p['rules']:
             for d in [r]+list(r.get('more',[])):
                 if d['act']==18: d2.discard(d['value'])
+        for a in p['actors']:
+            if a.get('boss') and a['role'] not in (0,6,9,11,12): d2.discard(a.get('boss_song',-1))
         bp['d2songs']=sorted(d2)
     if p.get('items'):
         # items (version 13): the actor each is found as becomes a disk actor (scr_adf the same)

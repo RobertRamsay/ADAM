@@ -1457,8 +1457,17 @@ function adam_data_block_raw(_p, _measure = false)
     // custom HUD (ADAM Pro UI page, engine.s UI_*): flags, rows, the fields, the
     // font (when not the built-in one) and the panel picture (the backdrop strip
     // with the frame baked in), depth planes x rows x 8 lines x 40 bytes
+    // version 30 (hud30): a Variable or Boss bar field, a bar, or a boss
     var _off_ui = 0;
     var _u = _p.ui;
+    var _nboss = boss_count(_acts, _na);
+    var _hud30 = (_nboss > 0);
+    var _ustd = 0;
+    if (!_u.on && _nboss > 0)               // a boss and the standard HUD: its bar in a row next to that
+    {
+        _u = boss_std_ui(_p, _ncol);
+        _ustd = 4;
+    }
     if (_u.on)
     {
         buf_align(_b, 8);
@@ -1474,7 +1483,7 @@ function adam_data_block_raw(_p, _measure = false)
             if (_u.fields[uq].row < _u.rows && _u.fields[uq].col < 40 && array_length(_ufl) < 16) { array_push(_ufl, _u.fields[uq]); }
         }
         var _unf = array_length(_ufl);
-        be16(_b, _uf);
+        be16(_b, _uf | _ustd);
         be16(_b, _u.rows);
         be16(_b, _unf);
         be16(_b, 0);
@@ -1486,15 +1495,27 @@ function adam_data_block_raw(_p, _measure = false)
             var _fd = _ufl[uf];
             be16(_b, _fd.type);
             be16(_b, _fd.col);
-            be16(_b, _fd.row);
+            be16(_b, _fd.row & 0xffff);     // (-1: the boss's row above a standard HUD)
             be16(_b, clamp(_fd.colour, 0, _ncol - 1));
             var _shc = -1;
             if (_fd.shadow >= 0) { _shc = clamp(_fd.shadow, 0, _ncol - 1); }
             be16(_b, _shc & 0xffff);
             var _fdig = _fd.digits;
             if (_fd.type == 7) { _fdig = (clamp(_fd.item, 0, ITEM_MAX - 1) << 8) | _fd.digits; }   // item count: the item in the high byte
+            var _flab = _fd.label;
+            if (_fd.type == UI_F_VAR)       // the variable in the high byte, 255 = none
+            {
+                _fdig = 0xff00 | _fd.digits;
+                if (var_ok(_fd.vr)) { _fdig = (_fd.vr << 8) | _fd.digits; }
+            }
+            if (_fd.type == UI_F_BOSS)      // the columns of the name (its label is the boss's name)
+            {
+                _fdig = boss_name_cols(_acts);
+                _flab = "";
+            }
+            if (_fd.type >= UI_F_VAR || ui_field_is_bar(_fd)) { _hud30 = true; }
             be16(_b, _fdig);
-            buf_fixed_text(_b, string_upper(string_copy(_fd.label, 1, UI_LABEL_MAX)), 20);
+            buf_fixed_text(_b, string_upper(string_copy(_flab, 1, UI_LABEL_MAX)), 20);
             be16(_b, clamp(_fd.number_colour, -1, _ncol - 1) & 0xffff);
             // F_ICON (filled in below), F_IMODE (bit 0 repeat, bit 1 16 x 16), F_IMAX
             var _ion = ui_field_icon_disk(_fd);
@@ -1511,6 +1532,15 @@ function adam_data_block_raw(_p, _measure = false)
             if (array_length(_ib) == 0) { continue; }
             poke32(_b, _uffix + ui2 * 40 + 34, buffer_tell(_b));
             for (var ib = 0; ib < array_length(_ib); ib++) { buffer_write(_b, buffer_u8, _ib[ib]); }
+        }
+        // the bars (version 30): F_BAR, in F_NUMCOLOUR's place, = from the UI block to its full
+        // value and cells (ui_bar_disk = ui_ref.bar_bytes)
+        for (var ui3 = 0; ui3 < _unf; ui3++)
+        {
+            var _bb = ui_bar_disk(_ufl[ui3], _ncol, _depth);
+            if (array_length(_bb) == 0) { continue; }
+            poke16(_b, _uffix + ui3 * 40 + 32, buffer_tell(_b) - _off_ui);
+            for (var bb = 0; bb < array_length(_bb); bb++) { buffer_write(_b, buffer_u8, _bb[bb]); }
         }
         buf_align(_b, 8);
         var _off_ufont = 0;
@@ -1826,7 +1856,8 @@ function adam_data_block_raw(_p, _measure = false)
     be32(_b, 0);                        // LG_SPD (version 26), filled in below
     // version 29: LG_VARS = the value each variable starts a new game with (VAR_MAX words). Only
     // with a rule that uses one: every other game's data is as it was, and still version 28
-    var _uses_vars = false;
+    // (a version 30 block always has them - a HUD field may show one - and then LG_BOSS)
+    var _uses_vars = _hud30;
     for (var uv = 0; uv < _nr; uv++)
     {
         if (rule_uses_vars(_rules[uv])) { _uses_vars = true; }
@@ -1837,6 +1868,9 @@ function adam_data_block_raw(_p, _measure = false)
         if (vq < array_length(_p.vars)) { _vst = clamp(_p.vars[vq].start, 0, VAR_TOP); }
         be16(_b, _vst);
     }
+    // version 30: LG_BOSS = offset of the boss table (BO_*), 0 = none
+    var _lg_boss = buffer_tell(_b);
+    if (_hud30) { be32(_b, 0); }
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
@@ -1846,6 +1880,11 @@ function adam_data_block_raw(_p, _measure = false)
     // on every level). The table (engine.s LSP_SIZE): per disk actor, 10 bytes - its own speed on
     // levels 1..10, 0 = A_SPD (actor lvl_spd, Actors page Speed on level 2+; engine level_speed)
     var _lg_spd = _lg_pos + 4;
+    if (_nboss > 0)
+    {
+        poke32(_b, _lg_boss, buffer_tell(_b));
+        boss_table(_b, _p, _acts, _na);
+    }
     if (_spdown)
     {
         poke32(_b, _lg_spd, buffer_tell(_b));
@@ -1976,6 +2015,7 @@ function adam_data_block_raw(_p, _measure = false)
     // 7: custom HUD; 6: tile world; 5: animation tables; 4: BOBs
     poke16(_b, 4, 28);
     if (_uses_vars) { poke16(_b, 4, 29); }      // 29: LG_VARS, WHEN 25, DO 47..50, IF variable lines, DR_VAR
+    if (_hud30) { poke16(_b, 4, 30); }          // 30: HUD fields 11 and 12, bars (F_BAR), UI_FLAGS bit 2, LG_BOSS
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2071,6 +2111,7 @@ function adam_data_block_raw(_p, _measure = false)
     }
     dialog_warnings(_rules, _warn);
     vars_warnings(_rules, _warn);
+    hud_boss_warnings(_p, _acts, _na, _rules, _warn);
     if (_rcut) { array_push(_warn, "The game has more than " + string(RULES_DISK_MAX) + " rules - the ones after that are left out. Merge some into AND DO lines."); }
     if (_na == 0) { array_push(_warn, "There are no actors yet - the game will just show your backdrop."); }
     if (_player < 0 && _na > 0) { array_push(_warn, "No actor is set as Player, so the joystick will not move anything."); }
@@ -2121,6 +2162,12 @@ function disk2_song_flags(_p, _rules, _ns, _on)
             var _d = _ru.more[m];
             if (_d.act == 18 && _d.value >= 0 && _d.value < _ns) { _f[floor(_d.value)] = false; }
         }
+    }
+    // a boss's song starts in the middle of a level: no waiting for a disk then either
+    for (var a = 0; a < array_length(_p.actors); a++)
+    {
+        var _bs = _p.actors[a].boss_song;
+        if (actor_is_boss(_p.actors[a]) && _bs >= 0 && _bs < _ns) { _f[_bs] = false; }
     }
     // a title / end screen's song plays from the first disk (scr_open plays it without disk 2)
     var _sl = _p.screens.list;
@@ -2651,6 +2698,11 @@ function dev_cli_shots()
                 var_test_on = true;             // (its last page: the test ends the run)
                 var_test_file = shot_dir + "/vartest.txt";
                 shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_after" }, { ws : WS_LOGIC, panel : 2, name : "logic_vars" }];
+                if (real(parameter_string(q2 + 1)) == 2)        // the HUD and boss one
+                {
+                    var_test_hud = true;
+                    shot_pages = [{ ws : WS_UI, panel : 0, name : "ui_hud" }, { ws : WS_ACTORS, panel : 0, name : "actors_boss" }];
+                }
             }
             if (parameter_string(q2) == "-adam_shots_msg") { dialog_edit_open(proj.rules[clamp(real(parameter_string(q2 + 1)) - 1, 0, array_length(proj.rules) - 1)]); }
             if (parameter_string(q2) == "-adam_shots_actor") { sel_actor = clamp(real(parameter_string(q2 + 1)) - 1, 0, max(0, array_length(proj.actors) - 1)); }
