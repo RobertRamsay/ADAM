@@ -47,6 +47,7 @@ pixel_sprite_init();
 boing_init();
 examples_init();
 community_init();      // community games (only in builds made with release_build.ps1 -Community)
+find_init();
 
 // ---------- UI state ----------
 ui_mx = 0;

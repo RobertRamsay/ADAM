@@ -48,6 +48,7 @@ update_card_draw(gui_w, gui_h);
 tut_draw(gui_w, gui_h);
 lesson_draw(gui_w, gui_h);
 whatsnew_draw(gui_w, gui_h);
+find_draw(gui_w, gui_h);
 submit_draw(gui_w, gui_h);
 machine_pick_draw(gui_w, gui_h);
 crash_draw(gui_w, gui_h);

@@ -100,6 +100,10 @@ function ui_frame_begin()
     {
         ui_input_ok = false;
     }
+    if (find_open)
+    {
+        ui_input_ok = false;
+    }
     if (submit_active || crash_active)
     {
         ui_input_ok = false;
