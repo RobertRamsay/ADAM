@@ -390,12 +390,10 @@ function dialog_edit_draw(_gw, _gh)
             if (_foc == 0)
             {
                 ui_focus = "dlg_choices";
-                keyboard_string = _d.choices;
             }
             else
             {
                 ui_focus = "dlg_text";
-                keyboard_string = _d.text;
             }
         }
     }
@@ -407,7 +405,7 @@ function dialog_edit_draw(_gw, _gh)
     {
         dlg_seen = _d.text;
         dlg_page = _np - 1;
-        if (ui_focus == "dlg_text") { dlg_page = min(dlg_page, array_length(dialog_pages(keyboard_string)) - 1); }     // where the caret is
+        if (ui_focus == "dlg_text") { dlg_page = min(dlg_page, array_length(dialog_pages(ui_tf_head)) - 1); }     // where the caret is
     }
     dlg_page = clamp(dlg_page, 0, _np - 1);
     ui_label(_x1 + 24, _cy + 2, "On the Amiga: page " + string(dlg_page + 1) + " of " + string(_np));
