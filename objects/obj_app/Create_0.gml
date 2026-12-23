@@ -77,6 +77,11 @@ ui_anim = ds_map_create();
 ui_anim_k = 0.22;           // ui_anim_to's step this frame (0.22 at 60 fps; more when frames are slower)
 ui_scroll = ds_map_create();
 ui_focus = "";
+ui_tf_id = "";              // the text field being typed in, as ui_text_type knows it
+ui_tf_tail = "";            // its text after the caret (keyboard_string = the text before it)
+ui_tf_from = 0;             // the first letter (ui_textarea: line) it shows
+ui_key_held = -1;           // ui_key_repeat: the key held, and when it counts again
+ui_key_next = 0;
 ui_focus_claimed = false;
 ui_drag_id = "";
 ui_clip = [0, 0, 0, 0];
@@ -584,6 +589,9 @@ undo_stacks = [];
 redo_stacks = [];
 undo_last_tag = "";
 undo_last_time = 0;
+undo_seq = 0;                // identities handed out to entries of the lists other pages point into (undo_lists)
+undo_ids = {};               //   list name -> the identity of each entry
+undo_era = {};               //   list name -> a new number each time an entry is deleted
 undo_clear_all();
 autosave_timer = 0;
 

@@ -2178,6 +2178,7 @@ function music_song_loop_for_lib(_song, _lib)
 /// (a rule that played it plays the first song). Returns how many rules played it.
 function music_song_delete(_i)
 {
+    undo_list_break("songs", _i);
     array_delete(proj.songs, _i, 1);
     for (var l = 0; l < array_length(proj.level_song); l++)
     {

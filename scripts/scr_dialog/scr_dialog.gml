@@ -116,10 +116,11 @@ function dialog_ink(_p)
     return 0xffffff;
 }
 
-/// Character code _o as the game's font has it: anything it lacks is a ?
+/// Character code _o (of a capital) as the game's font has it: anything it lacks is a ?. The font
+/// stops at 95 (_); the engine would show ` { | } ~ as other signs
 function dialog_code(_o)
 {
-    if (_o < 32 || _o > 126) { return 63; }
+    if (_o < 32 || _o > 95) { return 63; }
     return _o;
 }
 
@@ -316,7 +317,6 @@ function dialog_preview_text(_x, _y, _k, _font, _s, _col, _ln, _ink)
     for (var i = 1; i <= string_length(_u); i++)
     {
         var _c = dialog_code(ord(string_char_at(_u, i)));
-        if (_c >= 96) { _c -= 32; }
         for (var r = 0; r < 8; r++)
         {
             var _bits = _font[(_c - 32) * 8 + r];
@@ -352,12 +352,14 @@ function dialog_edit_draw(_gw, _gh)
     var _w = min(720, _gw - 60);
     var _tw = _w - 48;
     var _k = max(1, floor(_tw / 320));
-    var _fields = 1;
-    if (_ask) { _fields = 2; }
+    var _rows = 3;                          // lines of the message's box: all of its letters
+    var _th = 18 + _rows * 18 + 14 + 8;
+    var _fields = _th;
+    if (_ask) { _fields += 58; }
     // room for the biggest box, so the panel keeps its size while you type
     var _ph = 64 * _k;
     if (_ask) { _ph = 98 * _k; }
-    var _h = 20 + 34 + 10 + _fields * 58 + 24 + _ph + 10 + 40 + 36 + 20;
+    var _h = 20 + 34 + 10 + _fields + 24 + _ph + 10 + 40 + 36 + 20;
     var _x1 = floor((_gw - _w) / 2);
     var _y1 = max(8, floor((_gh - _h) / 2)) + round((1 - _a) * 16);
     var _x2 = _x1 + _w;
@@ -374,14 +376,14 @@ function dialog_edit_draw(_gw, _gh)
     var _lab = "Message (" + string(string_length(_d.text)) + " of " + string(DLG_TEXT_MAX) + " letters)";
     if (_ask) { _lab = "Question (" + string(string_length(_d.text)) + " of " + string(DLG_TEXT_MAX) + " letters, or none)"; }
     ui_label(_x1 + 24, _cy, _lab);
-    var _nt = ui_textfield("dlg_text", _x1 + 24, _cy + 18, _tw, 32, _d.text, DLG_TEXT_MAX, "What it says|Up to " + string(DLG_COLS) + " letters a line and " + string(DLG_ROWS) + " lines a page. ADAM cuts it between words, and what does not fit goes on the next page.");
-    set_val(_d, "text", string_replace_all(_nt, chr(9), ""), "dlgtext");
-    _cy += 58;
+    var _nt = ui_textarea("dlg_text", _x1 + 24, _cy + 18, _tw, _rows, _d.text, DLG_TEXT_MAX, "What it says|Up to " + string(DLG_COLS) + " letters a line and " + string(DLG_ROWS) + " lines a page. ADAM cuts it between words, and what does not fit goes on the next page. Click anywhere in it to change it there; the arrow keys, Home, End and Delete work too.");
+    set_val(_d, "text", _nt, "dlgtext");
+    _cy += _th;
     if (_ask)
     {
         ui_label(_x1 + 24, _cy, "Answers, with a / between them (up to " + string(DLG_ANS) + ")");
-        var _nc = ui_textfield("dlg_choices", _x1 + 24, _cy + 18, _tw, 32, _d.choices, DLG_CHOICES_MAX, "Answers|For example: Yes / No, or Sword / Shield / Potion / Nothing. The player picks one with up and down, then fire. The variable picked on the rule card (or the counter) becomes 1 for the first, 2 for the second and so on, for IF lines on the rules below it.");
-        set_val(_d, "choices", string_replace_all(_nc, chr(9), ""), "dlgchoices");
+        var _nc = ui_textfield("dlg_choices", _x1 + 24, _cy + 18, _tw, 32, _d.choices, DLG_CHOICES_MAX, "Answers|For example: Yes / No, or Sword / Shield / Potion / Nothing. The player picks one with up and down, then fire. The variable picked on the rule card (or the counter) becomes 1 for the first, 2 for the second and so on, for IF lines on the rules below it. A shop: put the rule for 'not enough gold' above the one that pays, and end both with 'Set a variable' choice to 0 (the quick recipe 'A shop' has all of it).");
+        set_val(_d, "choices", _nc, "dlgchoices");
         _cy += 58;
         if (_foc >= 0 && keyboard_check_pressed(vk_tab))
         {
@@ -405,6 +407,7 @@ function dialog_edit_draw(_gw, _gh)
     {
         dlg_seen = _d.text;
         dlg_page = _np - 1;
+        if (ui_focus == "dlg_text") { dlg_page = min(dlg_page, array_length(dialog_pages(keyboard_string)) - 1); }     // where the caret is
     }
     dlg_page = clamp(dlg_page, 0, _np - 1);
     ui_label(_x1 + 24, _cy + 2, "On the Amiga: page " + string(dlg_page + 1) + " of " + string(_np));

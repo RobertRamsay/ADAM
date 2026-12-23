@@ -442,7 +442,7 @@ function actors_bob_flags()
 }
 
 /// The line columns stand on (actor setting 'Reaches the floor'): 256, or the top of a HUD
-/// in the bottom half of the screen (engine v_colbot)
+/// in the bottom half of the screen, or of the boss row above the standard one (engine v_colbot)
 function col_floor()
 {
     if (proj.ui.on && pro_on())
@@ -450,7 +450,11 @@ function col_floor()
         if (proj.ui.bottom) { return 256 - proj.ui.rows * 8; }
         return 256;
     }
-    if (proj.hud_row >= 16) { return proj.hud_row * 8; }
+    if (proj.hud_row >= 16)
+    {
+        if (boss_count(proj.actors, array_length(proj.actors)) > 0) { return proj.hud_row * 8 - 8; }
+        return proj.hud_row * 8;
+    }
     return 256;
 }
 

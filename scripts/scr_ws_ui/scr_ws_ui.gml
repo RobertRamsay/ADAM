@@ -945,7 +945,24 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
             _nfd.number_colour = pal_nearest(proj, 0xe03030, max(2, pal_count()));
             _nfd.bar_w = 16;
         }
-        _nfd.row = min(_u.rows - 1, 0);
+        // where there is room (for a health or variable bar too, when there is), else on a new row
+        var _nfw = ui_field_cols(_nfd);
+        var _at = undefined;
+        if (ui_field_can_bar(_add)) { _at = ui_place_find(_u, max(_nfw, string_length(_nfd.label) + _nfd.bar_w)); }
+        if (is_undefined(_at)) { _at = ui_place_find(_u, _nfw); }
+        if (is_undefined(_at) && _u.rows < UI_ROWS_MAX)
+        {
+            _u.rows += 1;
+            _at = { col : 1, row : _u.rows - 1 };
+            toast("The HUD was full: it is one row higher now", 0);
+        }
+        if (is_undefined(_at))
+        {
+            _at = { col : 1, row : 0 };
+            toast("The HUD is full - drag the new field to where you want it", 1);
+        }
+        _nfd.col = _at.col;
+        _nfd.row = _at.row;
         array_push(_u.fields, _nfd);
         ui_sel_field = array_length(_u.fields) - 1;
     }
@@ -1673,6 +1690,34 @@ function boss_std_ui(_p, _ncol)
     if (!_p.tiles_on && !scroll_on_disk(_p) && _p.hud_row >= 16) { _f.row = -1; }
     array_push(_u.fields, _f);
     return _u;
+}
+
+/// Is column _c, row _r of HUD _u with _need columns after it free of fields?
+function ui_place_free(_u, _c, _r, _need)
+{
+    if (_c + _need > 40) { return false; }
+    for (var i = 0; i < array_length(_u.fields); i++)
+    {
+        var _f = _u.fields[i];
+        var _tall = 1;
+        if (ui_field_icon_disk(_f).big) { _tall = 2; }
+        if (_r < _f.row || _r >= _f.row + _tall) { continue; }
+        if (_c <= _f.col + ui_field_cols(_f) && _f.col <= _c + _need) { return false; }     // (a column between them)
+    }
+    return true;
+}
+
+/// The first free place for _need columns on HUD _u, top row first: { col, row }, or undefined
+function ui_place_find(_u, _need)
+{
+    for (var r = 0; r < _u.rows; r++)
+    {
+        for (var c = 1; c + _need <= 40; c++)
+        {
+            if (ui_place_free(_u, c, r, _need)) { return { col : c, row : r }; }
+        }
+    }
+    return undefined;
 }
 
 /// Puts a Boss bar field on the custom HUD (Actors page button): on the first row with room, a

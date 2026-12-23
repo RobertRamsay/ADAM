@@ -17,12 +17,19 @@ function logic_find_role(_roles, _fallback)
 /// Adds Quick recipe _t (global.TEMPLATE_NAMES index 0..5) as new rule cards in a
 /// new group named after it, with the actors picked by logic_find_role: 0 enemy hit,
 /// 1 pickup, 2 win at 100 points, 3 game over when lives run out, 4 enemy speeds up
-/// every 10 s, 5 fire plays sound 2 (value 1). One undo step.
+/// every 10 s, 5 fire plays sound 2 (value 1), 6 a shop (logic_add_shop). One undo step.
 function logic_add_template(_t)
 {
-    if (array_length(proj.rules) >= RULES_DISK_MAX)    // each recipe adds one rule card
+    var _cards = 1;                                    // rule cards the recipe adds
+    if (_t == 6) { _cards = 3; }
+    if (array_length(proj.rules) + _cards > RULES_DISK_MAX)
     {
         toast("That is a lot of rules! The limit is " + string(RULES_DISK_MAX) + ".", 1);
+        return;
+    }
+    if (_t == 6 && array_length(proj.vars) + (var_find("gold") < 0) + (var_find("choice") < 0) > VAR_MAX)
+    {
+        toast("A shop needs the variables 'gold' and 'choice', and there is no room for them", 1);
         return;
     }
     undo_mark("tpl" + string(current_time));
@@ -59,13 +66,83 @@ function logic_add_template(_t)
         case 5:
             _r = rule_new(); _r.when = 1; _r.act = 2; _r.value = 1; array_push(proj.rules, _r);
             break;
+        case 6:
+            logic_add_shop(_pl);
+            break;
     }
     // the new rules get a group named after the recipe
     array_push(proj.groups, group_new(global.TEMPLATE_NAMES[_t]));
     var _g = array_length(proj.groups) - 1;
+    var _shopb = proj.rules[_first].b;
     for (var i = _first; i < array_length(proj.rules); i++) { proj.rules[i].group = _g; }
     logic_sort_rules();
-    toast("Rules added in a new group - check the actors are the ones you meant", 0);
+    if (_t == 6) { toast("A shop added for " + actor_names()[_shopb] + " (check that is the one) - give the player gold in your pickup rule, with 'Add to a variable'", 0); }
+    else { toast("Rules added in a new group - check the actors are the ones you meant", 0); }
+}
+
+/// Quick recipe 6's cards: touching the shop (the last Still actor that is shown) asks, then one card for each
+/// way the answer can go. The order matters: 'not enough' stands above the card that pays, and
+/// both set 'choice' back to 0, so that after paying 'not enough' does not answer it again
+function logic_add_shop(_pl)
+{
+    var _shop = min(1, max(0, array_length(proj.actors) - 1));
+    for (var i = 0; i < array_length(proj.actors); i++)
+    {
+        if (proj.actors[i].role == 5 && (proj.actors[i].visible || proj.actors[_shop].role != 5)) { _shop = i; }
+    }
+    var _gold = var_find("gold");
+    if (_gold < 0) { _gold = var_add("gold"); }
+    var _ch = var_choice();
+    var _price = 50;
+    var _ask = rule_new();
+    _ask.a = _pl;
+    _ask.b = _shop;
+    _ask.act = 46;
+    _ask.value = 0;
+    _ask.text = "A new life for " + string(_price) + " gold?";
+    _ask.choices = "Yes please / No thanks";
+    _ask.vr = _ch;
+    array_push(proj.rules, _ask);
+    for (var k = 0; k < 2; k++)
+    {
+        var _r = rule_new();
+        _r.a = _pl;
+        _r.b = _shop;
+        var _f1 = if_new();
+        _f1.kind = 3;
+        _f1.vr = _ch;
+        _f1.n = 1;
+        array_push(_r.ifs, _f1);
+        var _f2 = if_new();
+        _f2.kind = 3;
+        _f2.vr = _gold;
+        _f2.n = _price;
+        _f2.cond = 2;                       // is below
+        if (k == 1) { _f2.cond = 1; }       // is at least
+        array_push(_r.ifs, _f2);
+        _r.act = 45;
+        _r.value = 0;
+        _r.text = "Sorry, you need " + string(_price) + " gold for that.";
+        if (k == 1)
+        {
+            _r.act = 48;
+            _r.vr = _gold;
+            _r.value = _price;
+            _r.text = "";
+            var _life = do_new();
+            _life.act = 13;
+            array_push(_r.more, _life);
+            var _say = do_new();
+            _say.act = 45;
+            _say.text = "One new life. Look after it!";
+            array_push(_r.more, _say);
+        }
+        var _done = do_new();
+        _done.act = 49;
+        _done.vr = _ch;
+        array_push(_r.more, _done);
+        array_push(proj.rules, _r);
+    }
 }
 
 /// The sound picker list ({ ids, names }, Sound page order with folders)
@@ -450,6 +527,7 @@ function group_names()
 /// Removes group _g: its rules and the groups inside it move up into its parent
 function group_delete(_g)
 {
+    undo_list_break("groups", _g);
     var _up = group_parent_of(proj.groups, _g);
     for (var i = 0; i < array_length(proj.rules); i++)
     {
@@ -475,6 +553,7 @@ function group_delete(_g)
 /// Swaps groups _a and _b (two groups with the same parent: their order flips)
 function group_swap(_a, _b)
 {
+    undo_list_break("groups", -1);
     var _tmp = proj.groups[_a];
     proj.groups[_a] = proj.groups[_b];
     proj.groups[_b] = _tmp;
@@ -700,7 +779,7 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
         {
             if (string_trim(_mt) != "") { _mt += "  "; }
             _mt += "[" + _d.choices + "]";
-            _mhelp = "The question|Click to type it and its answers (up to 4). Up and down pick, fire takes it. The answer goes in the variable on the right - 1 for the first, 2 for the second... - so give another rule with the same WHEN, below this one, an IF line such as 'choice is 1'. It is 0 while the question is up.";
+            _mhelp = "The question|Click to type it and its answers (up to 4). Up and down pick, fire takes it. The answer goes in the variable on the right - 1 for the first, 2 for the second... - so give another rule with the same WHEN, below this one, an IF line such as 'choice is 1'. It is 0 while the question is up. A shop: put the 'not enough gold' rule above the one that pays (after paying there is not enough either), and end both with 'Set a variable' choice to 0, so an answer is used once. The quick recipe 'A shop' has it ready.";
         }
         if (ui_button(_rid + "_msg", _dx, _dy, _mw, 30, ui_text_fit(_mt, global.f_bold, _mw - 24), _mhelp, BTN_NORMAL)) { dialog_edit_open(_d); }
         if (_bad) { ui_text(_dx + _mw + 10, _dy + 15, "!", global.TH.warn, fa_center, fa_middle, global.f_bold, 1); }
@@ -1344,7 +1423,8 @@ function ws_logic_draw(_x1, _y1, _x2, _y2)
         "Win condition|Adds a rule: when the score reaches 100, you win.",
         "Lose condition|Adds a rule: when lives run out, it's game over.",
         "Getting harder|Adds a rule: every 10 seconds the enemy speeds up.",
-        "Fire sound|Adds a rule: pressing fire plays sound 2."
+        "Fire sound|Adds a rule: pressing fire plays sound 2.",
+        "A shop|Adds three rules: touching the shop (the last Still actor that is shown) asks a question, 'not enough gold' says sorry, and the last one takes 50 gold and gives a life. 'Not enough' comes above paying - below it, it would see the gold just spent - and both set the answer back to 0, so it is used once. Give the player gold with 'Add to a variable' in your pickup rule."
     ];
     for (var t = 0; t < array_length(global.TEMPLATE_NAMES); t++)
     {
@@ -1484,6 +1564,7 @@ function item_ref_after_remove(_v, _k, _gone)
 /// first item instead, the others are renumbered
 function item_delete(_k)
 {
+    undo_list_break("items", _k);
     array_delete(proj.items, _k, 1);
     for (var r = array_length(proj.recipes) - 1; r >= 0; r--)
     {
@@ -1524,6 +1605,7 @@ function item_delete(_k)
 /// Removes recipe _r: DO 'Make a recipe' lines that made it make the first recipe instead
 function recipe_delete(_r)
 {
+    undo_list_break("recipes", _r);
     array_delete(proj.recipes, _r, 1);
     for (var i = 0; i < array_length(proj.rules); i++)
     {

@@ -2629,7 +2629,7 @@ function dev_cli_build()
 
 /// Dev tool (ADAM_DEV_TOOLS): a PNG of every page, then quit.
 ///     Runner.exe -game data.win -adam_shots in.adam outdir [-adam_shots_w 1920 -adam_shots_h 1080] [-adam_shots_tut]
-///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_vartest 1 (scr_vars var_test_steps -> outdir/vartest.txt)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
+///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_vartest 1 (scr_vars var_test_steps; 2: hud_test_steps, 3: find_test_steps -> outdir/vartest.txt)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
 /// -adam_shots_tut shoots shot_tut_pages instead: pages with one tutorial step showing.
 /// The window is set to that size at 100% scale, the mouse is ignored and nothing is
 /// saved (no autosave, settings or window place), so the session is unchanged.
@@ -2703,6 +2703,7 @@ function dev_cli_shots()
                     var_test_hud = true;
                     shot_pages = [{ ws : WS_UI, panel : 0, name : "ui_hud" }, { ws : WS_ACTORS, panel : 0, name : "actors_boss" }];
                 }
+                if (real(parameter_string(q2 + 1)) == 3) { var_test_find = true; }     // the finder and undo one
             }
             if (parameter_string(q2) == "-adam_shots_msg") { dialog_edit_open(proj.rules[clamp(real(parameter_string(q2 + 1)) - 1, 0, array_length(proj.rules) - 1)]); }
             if (parameter_string(q2) == "-adam_shots_actor") { sel_actor = clamp(real(parameter_string(q2 + 1)) - 1, 0, max(0, array_length(proj.actors) - 1)); }

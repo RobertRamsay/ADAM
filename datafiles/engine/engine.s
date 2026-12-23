@@ -712,7 +712,8 @@ v_tbs       rs.w 1         ; touch_tiles: the tile size in pixels
 v_tanim     rs.l 1         ; animated tiles (TA_*), 0 = none
 v_tpic      rs.l 1         ; their TA_PICS: tile type -> picture, 0 = none
 v_tarow     rs.w 1         ; animated tiles: next row of the view to redraw, -1 = none
-v_csplit    rs.l 1         ; copper moves at the HUD split (bitplane pointers, modulos, scroll)
+v_csplit    rs.l 1         ; copper moves at the HUD split: the bitplane pointers
+v_ccon      rs.l 1         ;   and the value word of its BPLCON1 (fine scroll)
 v_hudrow    rs.w 1         ; text row of the HUD
 v_sel       rs.w 1         ; tile the player places (the last one dug)
 v_digt      rs.w 1         ; frames spent digging v_digc
@@ -778,7 +779,8 @@ v_platm     rs.l 1         ;   ... of those, the ones shown this frame (plat_sav
 v_colall    rs.l 1         ; bit per column actor (A_CARRY CARRY_COL; col_walls)
 v_solall    rs.l 1         ; bit per solid actor (A_CARRY CARRY_SOLID; solid_walls)
 v_swb       rs.w 4         ; solid_walls: the wall being tested - left, right, top, bottom
-v_colbot    rs.w 1         ; the line columns stand on: 256, or the top of a HUD in the bottom half
+v_colbot    rs.w 1         ; the line columns stand on: 256, or the top of a HUD in the bottom half (and of
+                           ;   the boss row above the standard one)
 v_bext      rs.w 1         ; bob_blit: rows of column under the frame
 v_bnh       rs.w 1         ;           rows of the frame drawn
 v_bline     rs.w 1         ;           bytes per image line
@@ -830,7 +832,8 @@ v_scrddk    rs.l 1
 v_scrdep    rs.w 1
 v_scrcol    rs.w 1
 v_var       rs.w VAR_MAX   ; the variables
-v_vlat      rs.b RULES_MAX/8 ; bit per rule: a WHEN 25 that has fired this game and has not been false since
+v_vlat      rs.b RULES_MAX/8 ; bit per rule: a WHEN 25 that has had its chance (fired, or an IF line said no)
+                           ;   this game and has not been false since
 v_dlpre     rs.w 1         ; 1 while the 'game starts' rules run (no level on the screen yet)
 v_dlpix     rs.l 1         ; a message box: its text plane (act_dialog)
 v_dlprev    rs.w 1         ;   v_joy at the last dl_input
@@ -1032,7 +1035,7 @@ level_start:
             bsr     trail_reset
             bsr     tiles_start
             bsr     scroll_on
-            bsr     draw_hud
+            bsr     draw_hud_l              ; (draw_hud itself is past bsr range)
             bsr     place_sprites
             bsr     level_music             ; this level's song, before its rules
             moveq   #7,d0                   ; 'a level starts' rules
@@ -1140,7 +1143,13 @@ init_display:
             move.w  v_hudrow0(a5),d1
             cmp.w   #16,d1
             blo.s   .cbt
-            lsl.w   #3,d1
+            move.l  v_ui(a5),d2             ; (with the standard HUD low on the screen a boss's bar
+            beq.s   .cb8                    ; has the row above it: they end above that)
+            move.l  d2,a0
+            btst    #2,UI_FLAGS+1(a0)
+            beq.s   .cb8
+            subq.w  #1,d1
+.cb8        lsl.w   #3,d1
             move.w  d1,v_colbot(a5)
 .cbt        move.l  H_TILES(a4),d1
             beq     .notile
@@ -1332,6 +1341,10 @@ init_display:
             move.w  #$0224,$104(a6)         ; BPLCON2 - KILLEHB: 6 planes are 64 real colours, not half-brite
             move.w  #$0c00,$106(a6)         ; BPLCON3
             move.w  #$00ff,$10c(a6)         ; BPLCON4 - sprite colours 240-255
+            lea     cop_ddf-V-128(a5),a0    ; the same fetch from the top of every frame: under a HUD
+            move.l  #$00920038,(a0)+        ; strip the copper changes it (build_grad .asplit)
+            move.l  #$009400b8,(a0)+
+            move.l  #$01fc0003,(a0)
             bra.s   .cop
 .ocs        move.w  d1,v_bcon0(a5)
             move.w  d1,$100(a6)
@@ -3406,29 +3419,27 @@ scroll_on:  tst.l   v_sblk(a5)
             bsr     copy_planes
             btst    #0,v_scr+1(a5)
             bne.s   .vert
-            move.w  #$0030,$92(a6)          ; across: one word early for the fine scroll,
-            move.w  #$00d0,$94(a6)          ; 16-bit fetch on AGA (as a tile world)
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .ocs
-            move.w  #$0000,$1fc(a6)
-.ocs        lea     cop_mods-V-128(a5),a0
+            move.w  #96-42,v_smod(a5)
+            btst    #0,H_FLAGS+1(a4)        ; AGA: the HUD strip stays as the normal display and the
+            bne.s   .vfull                  ; copper changes the fetch under it (build_grad .asplit)
+            move.w  #$0030,$92(a6)          ; across: one word early for the fine scroll
+            move.w  #$00d0,$94(a6)          ; (as a tile world)
+            lea     cop_mods-V-128(a5),a0
             move.w  #-2,2(a0)
             move.w  #-2,6(a0)
             move.w  #0,10(a0)
             move.l  v_disp(a5),d0
             subq.l  #2,d0
             bsr     set_bpl
-            move.w  #96-42,v_smod(a5)
             bra.s   .bobs
 .vert       move.w  #0,v_smod(a5)
             tst.w   v_ddfs(a5)              ; a narrow map: the HUD fetches the whole width,
-            beq.s   .vfull                  ; the play area (from the split) only its middle;
-            move.w  #$0038,$92(a6)          ; 16-bit fetch on AGA
-            move.w  #$00d0,$94(a6)
+            beq.s   .vfull                  ; the play area (from the split) only its middle
             btst    #0,H_FLAGS+1(a4)
-            beq.s   .vocs
-            move.w  #$0000,$1fc(a6)
-.vocs       lea     cop_ddf-V-128(a5),a0    ; the copper puts the HUD's back each frame
+            bne.s   .vfull
+            move.w  #$0038,$92(a6)
+            move.w  #$00d0,$94(a6)
+            lea     cop_ddf-V-128(a5),a0    ; the copper puts the HUD's back each frame
             move.l  #$00920038,(a0)
             move.l  #$009400d0,4(a0)
 .vfull      move.l  v_disp(a5),d0
@@ -3461,6 +3472,9 @@ scroll_on:  tst.l   v_sblk(a5)
             movem.l (sp)+,d0-d7/a0-a3
 .r          rts
 
+; a stepping stone for level_start, which draw_hud is more than 32 KB away from
+draw_hud_l: bra     draw_hud
+
 ; back to the normal display (title, level cards, messages)
 scroll_off: tst.w   v_scr(a5)
             beq     .r
@@ -3471,16 +3485,19 @@ scroll_off: tst.w   v_scr(a5)
             move.w  #320,v_pw(a5)
             move.w  #0,v_xoff(a5)
             move.w  #0,v_ddfs(a5)
-            lea     cop_ddf-V-128(a5),a0    ; (copper no-ops again)
+            move.w  v_hudrow0(a5),v_hudrow(a5)
+            btst    #0,H_FLAGS+1(a4)
+            beq.s   .ocsd
+            bsr     wait_vbl                ; AGA: after this frame's split, or it would change the fetch
+            move.w  #$0003,$1fc(a6)         ; again (a title / end screen's list does not set it)
+            move.w  #$0038,$92(a6)
+            move.w  #$00b8,$94(a6)
+            bra.s   .ocs
+.ocsd       lea     cop_ddf-V-128(a5),a0    ; (copper no-ops again)
             move.l  #$01fe0000,(a0)
             move.l  #$01fe0000,4(a0)
-            move.w  v_hudrow0(a5),v_hudrow(a5)
             move.w  #$0038,$92(a6)
             move.w  #$00d0,$94(a6)
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .ocs
-            move.w  #$0003,$1fc(a6)
-            move.w  #$00b8,$94(a6)
 .ocs        lea     cop_mods-V-128(a5),a0
             move.w  #0,2(a0)
             move.w  #0,6(a0)
@@ -3857,7 +3874,8 @@ scroll_show:
             move.w  d2,d1                   ; BPLCON1: both playfields
             lsl.w   #4,d1
             or.w    d2,d1
-            move.w  d1,10(a0)
+            move.l  v_ccon(a5),a0
+            move.w  d1,(a0)
             movem.l (sp)+,d0-d4/a0
             rts
 
@@ -4682,19 +4700,18 @@ tiles_on:   tst.l   v_tiles(a5)
             move.w  v_tline(a5),d0          ; modulo under the split: the picture's line less the 42 bytes fetched
             sub.w   #42,d0
             move.w  d0,v_smod(a5)
+            btst    #0,H_FLAGS+1(a4)        ; AGA: the HUD strip stays as the normal display and the
+            bne.s   .aga                    ; copper changes the fetch under it (build_grad .asplit)
             move.w  #$0030,$92(a6)          ; DDFSTRT one word early: room for the fine scroll
             move.w  #$00d0,$94(a6)          ; DDFSTOP: 21 words a line
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .ocs
-            move.w  #$0000,$1fc(a6)         ; AGA: FMODE 16-bit fetch while scrolling
-.ocs        lea     cop_mods-V-128(a5),a0
+            lea     cop_mods-V-128(a5),a0
             move.w  #-2,2(a0)               ; HUD lines: 21 words fetched, 20 shown
             move.w  #-2,6(a0)
             move.w  #0,10(a0)
             move.l  v_disp(a5),d0
             subq.l  #2,d0
             bsr     set_bpl
-            move.w  v_gradfix(a5),d1
+.aga        move.w  v_gradfix(a5),d1
             bsr     build_grad
             bsr     cop_scroll
             bsr     tile_blank_end
@@ -5023,7 +5040,8 @@ cop_scroll: tst.w   v_tmode(a5)
             move.w  d2,d1                   ; BPLCON1: both playfields
             lsl.w   #4,d1
             or.w    d2,d1
-            move.w  d1,10(a0)
+            move.l  v_ccon(a5),a0
+            move.w  d1,(a0)
             movem.l (sp)+,d0-d4/a0
 .r          rts
 .sc         tst.w   v_scr(a5)               ; a scrolling backdrop without BOBs: show it now
@@ -6703,15 +6721,15 @@ run_rules:
             dc.w    .aend-.jt,.iget-.jt,.iuse-.jt,.atedge-.jt,.scen-.jt,.count-.jt,.tout-.jt,.firedir-.jt
             dc.w    .gdone-.jt,.varis-.jt
 
-.varis      bsr     var_true                ; a variable has become ... n: once, and again only after
-            beq.s   .vno                    ; it has not been so (var_set clears the bit as soon as a
-            lea     v_vlat(a5),a0           ; DO makes it false, also between two looks here)
+.varis      bsr     var_true                ; a variable has become ... n: one chance, as it turns true,
+            beq.s   .vno                    ; and again only after it has not been so (var_set clears the
+            lea     v_vlat(a5),a0           ; bit as soon as a DO makes it false, also between two looks)
             move.w  d7,d1
             lsr.w   #3,d1
             bset    d7,0(a0,d1.w)           ; (set first: the rule's own DO may make it false again)
             bne     .next
-            bsr     fire_action
-            bne     .next                   ; an IF line said no: try again next frame
+            bsr     fire_action             ; an IF line that says no now has used the chance up too
+            bra     .next
 .vno        lea     v_vlat(a5),a0
             move.w  d7,d1
             lsr.w   #3,d1
@@ -10345,9 +10363,8 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
             bne.s   .bs
             move.w  v_sbpr(a5),d2
 .bs         move.w  v_smod(a5),d4
-            move.w  H_DEPTH(a4),d5
-            lsl.w   #3,d5
-            move.w  10(a0,d5.w),d5
+            move.l  v_ccon(a5),a3           ; (.wait / .upto load a3 afresh)
+            move.w  (a3),d5
 .bf         mulu    d2,d3
             move.w  H_DEPTH(a4),d2
             subq.w  #1,d2
@@ -11035,7 +11052,17 @@ build_grad:
             cmp.w   v_hudlines(a5),d3
             bne.s   .nosp
             bsr     .split
-.nosp       tst.w   d5
+.nosp       btst    #0,H_FLAGS+1(a4)        ; AGA: the HUD's last line has the sky of the line under it
+            beq.s   .own                    ; already, as the split leaves no time for it there
+            tst.w   v_split(a5)
+            beq.s   .own
+            move.w  v_hudlines(a5),d2
+            subq.w  #1,d2
+            cmp.w   d2,d3
+            bne.s   .own
+            addq.l  #2,a1
+            addq.l  #2,a2
+.own        tst.w   d5
             beq.s   .hi
             move.l  #$01060c00,(a0)+        ; BPLCON3: bank 0, high nibbles
 .hi         move.w  #$0180,(a0)+
@@ -11047,8 +11074,16 @@ build_grad:
             move.w  #$0180,(a0)+
             move.w  (a2)+,(a0)+
 .nx         addq.w  #1,d3
-            cmp.w   #256,d3
-            blt.s   .line
+            btst    #0,H_FLAGS+1(a4)        ; AGA: the split begins at the end of the HUD's last line
+            beq.s   .nxo
+            tst.w   v_split(a5)
+            beq.s   .nxo
+            cmp.w   v_hudlines(a5),d3
+            bne.s   .nxo
+            bsr     .asplit                 ; (d3's WAIT and sky are not needed: see .hi)
+            addq.w  #1,d3
+.nxo        cmp.w   #256,d3
+            blt     .line
             tst.w   d5
             beq.s   .off
             move.l  #$01060c00,(a0)+        ; leave BPLCON3 as the CPU set it
@@ -11057,7 +11092,12 @@ build_grad:
             rts
 .nosky      tst.w   v_split(a5)             ; no sky: just the split
             beq.s   .off
-            move.w  v_hudlines(a5),d0       ; wait for the end of the HUD strip
+            btst    #0,H_FLAGS+1(a4)
+            beq.s   .nsocs
+            move.w  v_hudlines(a5),d3
+            bsr.s   .asplit
+            bra.s   .off
+.nsocs      move.w  v_hudlines(a5),d0       ; wait for the end of the HUD strip
             add.w   #$2c,d0
             lsl.w   #8,d0
             or.w    #$07,d0
@@ -11065,8 +11105,55 @@ build_grad:
             move.w  #$fffe,(a0)+
             bsr     .split
             bra.s   .off
-; bitplane pointers (filled in by cop_scroll), modulos and fine scroll
-.split      move.l  a0,v_csplit(a5)
+
+; The split on AGA, for d3 = the first line under the HUD strip. A MOVE takes 4 colour clocks
+; and up to 7 planes need 14 for their pointers: from the start of the line (.split) they end
+; after the data fetch has begun ($30), so the last planes, the fetch window or the fine scroll
+; came too late. Here the strip is fetched 64 bits at a time ($38..$b8, FMODE 3, as the normal
+; display), so its last word is in at $c0 and the pointers go in from there, on its last line:
+;   $c0  WAIT, then the pointers: with 7 planes until $1a of the next line
+;   $d8  or later, when the strip's last fetch unit is over: FMODE, DDFSTRT, DDFSTOP (with 7
+;        planes by $26, before a fetch at $30)
+;        BPLCON1 (by $2a, before the first word goes into the shifters at $38)
+;        the modulos, any time before that line's end
+; A game that scrolls up or down over the full width keeps the 64-bit fetch.
+.asplit     move.w  d3,d4
+            add.w   #$2b,d4
+            lsl.w   #8,d4                   ; d4 = the WAIT for its last line
+            move.w  d4,(a0)
+            add.w   #$c1,(a0)+
+            move.w  #$fffe,(a0)+
+            move.w  d4,-(sp)
+            bsr     .ptrs
+            move.w  (sp)+,d4
+            move.w  v_ddfs(a5),d2           ; a narrow map: fetch only the play area
+            move.w  v_ddfe(a5),d0
+            tst.w   d2
+            bne.s   .add
+            tst.w   v_tmode(a5)
+            bne.s   .awide
+            btst    #0,v_scr+1(a5)
+            bne.s   .acon                   ; up / down, full width: no change
+.awide      move.w  #$0030,d2               ; a word early for the fine scroll: 21 words a line
+            move.w  #$00d0,d0
+.add        cmp.w   #3,H_DEPTH(a4)          ; few planes: wait for the last fetch unit's end
+            bhi.s   .adf
+            move.w  d4,(a0)
+            add.w   #$d9,(a0)+
+            move.w  #$fffe,(a0)+
+.adf        move.l  #$01fc0000,(a0)+        ; FMODE: 16 bits
+            move.w  #$0092,(a0)+
+            move.w  d2,(a0)+
+            move.w  #$0094,(a0)+
+            move.w  d0,(a0)+
+.acon       move.l  #$01020000,(a0)+
+            move.l  a0,v_ccon(a5)
+            subq.l  #2,v_ccon(a5)
+            bsr.s   .mods
+            bra.s   .spw
+
+; room for the bitplane pointers at a0 (cop_scroll / scroll_show fill them in). Changes d2, d4
+.ptrs       move.l  a0,v_csplit(a5)
             move.w  H_DEPTH(a4),d4
             subq.w  #1,d4
             move.w  #$00e0,d2
@@ -11077,12 +11164,21 @@ build_grad:
             move.w  #0,(a0)+
             addq.w  #2,d2
             dbf     d4,.sp
-            move.w  v_smod(a5),d2           ; modulo below the split
+            rts
+.mods       move.w  v_smod(a5),d2           ; modulo below the split
             move.w  #$0108,(a0)+
             move.w  d2,(a0)+
             move.w  #$010a,(a0)+
             move.w  d2,(a0)+
+            rts
+
+; The split on OCS / ECS, after the WAIT for the first line under the strip: bitplane pointers,
+; modulos and fine scroll (at most 4 planes: the last one is in by $36, before its first fetch)
+.split      bsr.s   .ptrs
+            bsr.s   .mods
             move.l  #$01020000,(a0)+
+            move.l  a0,v_ccon(a5)
+            subq.l  #2,v_ccon(a5)
             move.w  v_ddfs(a5),d2           ; a narrow map: fetch only the play area
             beq.s   .spw
             move.w  #$0092,(a0)+
@@ -12841,7 +12937,8 @@ cop_spr:    dc.w    $0120,0,$0122,0
             dc.w    $0134,0,$0136,0
             dc.w    $0138,0,$013a,0
             dc.w    $013c,0,$013e,0
-cop_ddf:    dc.w    $01fe,0,$01fe,0         ; a narrow map: the HUD's DDFSTRT / DDFSTOP (else no-ops)
+cop_ddf:    dc.w    $01fe,0,$01fe,0,$01fe,0 ; the HUD's DDFSTRT / DDFSTOP / FMODE: AGA always, OCS the
+                                            ; first two for a narrow map (else no-ops)
 cop_mods:   dc.w    $0108,0,$010a,0,$0102,0 ; modulos and fine scroll from the top (tile world: HUD strip)
 cop_grad:   dc.w    $ffff,$fffe             ; sky lines are built here at run time
             ds.b    256*20+32+128           ; AGA: wait + 4 moves per line; + the tile world split

@@ -747,7 +747,7 @@ def rule_uses_vars(r):
 
 # message boxes (scr_dialog.gml has the same three): 36 letters a line, 4 lines a page, up to 4 answers
 DLG_COLS=36; DLG_ROWS=4; DLG_ANS=4; DLG_ANS_LEN=34
-def dialog_bytes(t): return t.upper().encode('ascii','replace')
+def dialog_bytes(t): return bytes(c if 32<=c<=95 else 63 for c in t.upper().encode('ascii','replace'))   # (the font stops at _)
 def dialog_layout(text,choices):
     """-> (pages, answers): pages = lists of lines (at least one page; a page may have no line)"""
     lines=[]; cur=''

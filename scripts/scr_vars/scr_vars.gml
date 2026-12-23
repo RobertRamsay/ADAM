@@ -155,6 +155,7 @@ function vars_each_ref(_rules, _func)
 function var_delete(_k)
 {
     undo_mark("vardel" + string(current_time));
+    undo_list_break("vars", _k);
     array_delete(proj.vars, _k, 1);
     var_del_k = _k;
     vars_each_ref(proj.rules, function(_s, _key) { _s[$ _key] = item_ref_after_remove(_s[$ _key], var_del_k, VAR_GONE); });
@@ -329,8 +330,8 @@ function var_cond_text(_cond, _n)
 /// "at least 10", for 'becomes ...'
 function var_becomes_text(_cond, _n)
 {
-    var _t = var_cond_text(_cond, _n);
-    return string_delete(_t, 1, 3);
+    if (_cond == 0) { return string(_n); }
+    return global.VAR_BECOMES_NAMES[clamp(_cond, 0, 5)] + " " + string(_n);
 }
 
 /// Why comparing with _n the way _cond says is always the same, or ""
@@ -455,7 +456,7 @@ function var_do_row(_d, _rid, _dx, _dy, _xr)
     if (_d.act == 48)
     {
         _word = "take";
-        _help = "How many|Taken from the variable. It stops at 0. Hold Shift for steps of 10.";
+        _help = "How many|Taken from the variable. It stops at 0. Rules below this one see what is left, so a 'not enough' rule belongs above it. Hold Shift for steps of 10.";
     }
     if (_d.act == 49)
     {
@@ -470,9 +471,9 @@ function var_do_row(_d, _rid, _dx, _dy, _xr)
 function var_when_row(_r, _rid, _wx, _wy)
 {
     var _x = _wx;
-    var_pick(_r, "wvr", _rid + "_wvr", _x, _wy, 128, "Which variable|Fires once when it becomes true, whatever changed the variable, and again only after it has been false. A start value that is true already fires it once when a new game starts, but a new level does not fire it again. While an IF line says no it waits, as long as it is still true.", false);
+    var_pick(_r, "wvr", _rid + "_wvr", _x, _wy, 128, "Which variable|Fires once, at the moment this turns true, whatever changed the variable, and again only after it has been false. The IF lines are looked at in that moment only: if one says no, the chance is gone until this has been false again. A start value that is true already counts once when a new game starts, but a new level does not start it again.", false);
     _x = logic_word(_x + 136, _wy, "becomes");
-    set_val(_r, "wcond", ui_dropdown(_rid + "_wcond", _x, _wy, 138, 30, global.VAR_CMP_NAMES, _r.wcond, "How|Is: exactly this. Is at least: this or more. Is below: less than this. Is not: anything else. Is at most: this or less. Is more than: more than this."), _rid + "wcond");
+    set_val(_r, "wcond", ui_dropdown(_rid + "_wcond", _x, _wy, 138, 30, global.VAR_BECOMES_NAMES, _r.wcond, "How|Exactly: this number. At least: this or more. Below: less than this. Not: anything else. At most: this or less. More than: more than this."), _rid + "wcond");
     set_val(_r, "n", ui_stepper(_rid + "_wn", _x + 146, _wy, 98, clamp(_r.n, 0, VAR_TOP), 0, VAR_TOP, "Number|0 to " + string(VAR_TOP) + ". Hold Shift for steps of 10."), _rid + "n");
 }
 
@@ -484,7 +485,7 @@ function var_if_row(_f, _rid, _dx, _y)
     _x += 148;
     set_val(_f, "cond", ui_dropdown(_rid + "_vc", _x, _y, 130, 30, global.VAR_CMP_NAMES, clamp(_f.cond, 0, 5), "How|Is: exactly this. Is at least: this or more. Is below: less than this. Is not: anything else. Is at most: this or less. Is more than: more than this."), _rid + "vc");
     _x += 138;
-    set_val(_f, "n", ui_stepper(_rid + "_vn", _x, _y, 120, clamp(_f.n, 0, VAR_TOP), 0, VAR_TOP, "Number|0 to " + string(VAR_TOP) + ". After a question it is the answer picked: 1, 2, 3 or 4. Hold Shift for steps of 10."), _rid + "vn");
+    set_val(_f, "n", ui_stepper(_rid + "_vn", _x, _y, 120, clamp(_f.n, 0, VAR_TOP), 0, VAR_TOP, "Number|0 to " + string(VAR_TOP) + ". After a question it is the answer picked: 1, 2, 3 or 4. 'Not enough' rules (IF gold is below 50) go above the rule that takes the gold: below it they would see what is left. Hold Shift for steps of 10."), _rid + "vn");
 }
 
 /// What a DO 47..50 line does, as words
@@ -512,6 +513,7 @@ function vars_init()
     var_fix_n = 0;
     var_test_on = false;        // dev: -adam_vartest
     var_test_hud = false;       // -adam_vartest 2: hud_test_steps
+    var_test_find = false;      // -adam_vartest 3: find_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -581,8 +583,8 @@ function logic_vars_help_draw(_px, _y1, _x2, _y2)
         "A variable keeps its number for the whole game: from level to level, and when a life is lost. A new game sets every one back to its start value.",
         "The counter ('Add one to the counter') is different: it starts again at 0 on each level.",
         "Change one: DO 'Add to a variable', 'Take from a variable', 'Set a variable', 'Set a variable to a random number'. They stay between 0 and " + string(VAR_TOP) + ".",
-        "Look at one: an IF line ('IF gold is at least 10'), or WHEN 'A variable becomes' - once, when it turns true (also when a new game starts with it true).",
-        "Rules run from the top down, and one lower down sees what one above it has just changed: roll a dice in one rule, then branch on it in the next ones. To make each press of fire do the next thing in a list, use the counter."
+        "Look at one: an IF line ('IF gold is at least 10'), or WHEN 'A variable becomes' - once, when it turns true (also when a new game starts with it true). Its IF lines must be true at that moment: if one is not, the chance is gone until the variable has been something else again. A question sets its variable back to 0 first, so each answer is a new chance.",
+        "Rules run from the top down, and one lower down sees what one above it has just changed: roll a dice in one rule, then branch on it in the next ones. In a shop, the 'not enough gold' rule goes above the rule that takes the gold, and both set the answer back to 0 (quick recipe 'A shop'). To make each press of fire do the next thing in a list, use the counter."
     ];
     var _y = _y1 + 56;
     for (var i = 0; i < array_length(_parts); i++)
@@ -622,7 +624,7 @@ function var_test_steps()
         ["check", "DO add: variable2, 2", function() { return proj.rules[0].vr == 1 && proj.rules[0].value == 2; }],
         ["check", "sentence", function() { return string_pos("add 2 to variable2", logic_sentence(proj.rules[0])) > 0; }],
         ["pick", "rule_0_when", "A variable becomes"],
-        ["pick", "rule_0_wcond", "is more than"],
+        ["pick", "rule_0_wcond", "more than"],
         ["check", "WHEN gold becomes more than", function() { return proj.rules[0].when == 25 && proj.rules[0].wvr == 0 && proj.rules[0].wcond == 5; }],
         ["click", "rule_0_addif"],
         ["pick", "rule_0_if0_kind", "A variable"],
@@ -734,6 +736,56 @@ function hud_test_steps()
     ];
 }
 
+/// The steps of -adam_vartest 3: the Feature Finder, undo on one page after a deletion on another,
+/// the caret of a text box and the shop recipe (the same project; it starts on the Logic page)
+function find_test_steps()
+{
+    return [
+        ["click", "top_find"],
+        ["check", "Find opens", function() { return find_open && array_length(find_res) == ADAM_FIND_MAX; }],
+        ["type", "boss"],
+        ["check", "boss: the boss settings come first", function() { return find_res[0].ws == WS_ACTORS && find_test_has("This is a boss") && find_test_has("Boss bar on the HUD"); }],
+        ["do", function() { find_q = "ask"; find_refresh(); }],
+        ["check", "ask: Ask a question", function() { return find_res[0].name == "Ask a question"; }],
+        ["do", function() { find_q = "dice"; find_refresh(); }],
+        ["check", "dice: a random number", function() { return find_test_has("Set a variable to a random number"); }],
+        ["do", function() { var_add("Question"); find_q = "question"; find_refresh(); }],
+        ["check", "an exact name of your own before 'Ask a question'", function() { return find_res[0].title == "Variable: Question" && find_res[1].name == "Ask a question"; }],
+        ["do", function() { find_q = "gmhntr"; find_refresh(); }],
+        ["check", "scattered letters only when nothing else answers", function() { return find_test_has("Gem Hunter"); }],
+        ["do", function() { var_delete(0); sel_actor = 0; find_q = "this is a boss"; find_refresh(); shot_pages[0].ws = WS_ACTORS; find_jump(find_res[0]); }],
+        ["check", "the boss setting: an actor that can be one", function() { return !find_open && ws == WS_ACTORS && sel_actor > 0 && find_hl_id == "act_boss"; }],
+        ["do", function() { undo_clear_all(); proj.vars = [var_new("gold"), var_new("keys")]; proj.rules[0].act = 47; proj.rules[0].vr = 1; proj.ui.on = true; shot_pages[0].ws = WS_UI; }],
+        ["pick", "ui_add", "Variable"],
+        ["do", function() { ws = WS_LOGIC; var_delete(0); ws = WS_UI; undo_do(); }],
+        ["check", "UI page undo after a deletion on the Logic page: the rule keeps its variable", function() { return array_length(proj.vars) == 2 && var_name(proj.rules[0].vr) == "keys"; }],
+        ["do", function() { redo_do(); }],
+        ["check", "Redo", function() { return array_length(proj.vars) == 1 && var_name(proj.rules[0].vr) == "keys" && hud_test_last().vr == VAR_GONE; }],
+        ["do", function() { undo_do(); ws = WS_LOGIC; undo_mark("t"); proj.rules[0].value = 7; ws = WS_UI; undo_mark("t2"); proj.ui.rows = 3; undo_do(); }],
+        ["check", "undo on one page leaves what was done on another", function() { return proj.rules[0].value == 7 && proj.ui.rows != 3; }],
+        ["do", function() { undo_clear_all(); proj.songs = [song_new("one"), song_new("two")]; proj.actors[1].role = 5; ws = WS_ACTORS; undo_mark("t3"); proj.actors[1].boss = true; proj.actors[1].boss_song = 1; undo_mark("t4"); proj.actors[1].boss_name = "x"; ws = WS_MUSIC; undo_mark_full("t5"); music_song_delete(0); ws = WS_ACTORS; undo_do(); ws = WS_UI; }],
+        ["check", "Actors undo after a song was deleted: the boss keeps its music", function() { return logic_song_name(proj.actors[1].boss_song) == "two"; }],
+        ["do", function() { shot_pages[0].ws = WS_LOGIC; logic_tab = 0; undo_clear_all(); proj.rules = []; proj.vars = []; }],
+        ["click", "logic_tpl_6"],
+        ["check", "a shop: 'not enough' above paying, both set the answer back", function() { return array_length(proj.rules) == 3 && proj.rules[0].act == 46 && proj.rules[1].ifs[1].cond == 2 && proj.rules[2].act == 48 && rule_has_act(proj.rules[1], 49) && rule_has_act(proj.rules[2], 49); }],
+        ["do", function() { dialog_edit_open(proj.rules[0]); ui_focus = "dlg_text"; keyboard_string = "A new life"; ui_tf_id = "dlg_text"; ui_tf_tail = " for 50 gold?"; }],
+        ["do", function() { keyboard_string += " or two"; }],
+        ["do", function() { }],
+        ["check", "typing in the middle of a message", function() { return proj.rules[0].text == "A new life or two for 50 gold?"; }],
+        ["do", function() { dlg_active = false; dlg_line = undefined; ui_focus = ""; }]
+    ];
+}
+
+/// Is a result called _name listed?
+function find_test_has(_name)
+{
+    for (var i = 0; i < array_length(find_res); i++)
+    {
+        if (find_res[i].name == _name) { return true; }
+    }
+    return false;
+}
+
 /// The HUD's last field
 function hud_test_last()
 {
@@ -757,6 +809,7 @@ function var_test_frame()
 {
     var _steps = [];
     if (var_test_hud) { _steps = hud_test_steps(); }
+    else if (var_test_find) { _steps = find_test_steps(); }
     else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {
@@ -833,7 +886,11 @@ function var_test_frame()
             _done = (var_test_t >= 3);
             break;
         case "type":
-            if (var_test_t == 0) { keyboard_string = _s[1]; }
+            if (var_test_t == 0)                // (the whole text, wherever the click put the caret)
+            {
+                keyboard_string = _s[1];
+                ui_tf_tail = "";
+            }
             if (var_test_t == 2) { ui_focus = ""; }
             _done = (var_test_t >= 3);
             break;

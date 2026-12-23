@@ -47,6 +47,7 @@ function project_defs_init()
     global.IF_NAMES = ["has", "uses", "has no", "has at least"];  // IF line cond: check / needs it and uses it / has none / has n or more
     global.IF_POS_NAMES = ["is above", "is below", "is level with", "is left of", "is right of"];   // IF position line cond (kind 1)
     global.IF_KIND_NAMES = ["The player", "Actor", "The counter", "A variable"];  // IF line kind: 0 about an item, 1 where an actor is, 2 the counter, 3 a variable
+    global.VAR_BECOMES_NAMES = ["exactly", "at least", "below", "not", "at most", "more than"];    // the same after WHEN 25's 'becomes'
     global.VAR_CMP_NAMES = ["is", "is at least", "is below", "is not", "is at most", "is more than"];   // IF variable line cond (kind 3), WHEN 25 wcond: engine.s VC_*
     global.IF_CNT_NAMES = ["is", "is at least", "is below"];       // IF counter line cond (kind 2)
     global.SIDE_NAMES = ["Left", "Right", "Top", "Bottom"];         // WHEN 19 n: the edge
@@ -62,7 +63,7 @@ function project_defs_init()
     global.SFX_PRESET_NAMES = ["Coin", "Laser", "Explosion", "Jump", "Hit", "Power up", "Lose", "Blip"];
     global.TEMPLATE_NAMES = ["Player touches enemy: lose a life", "Player gets pickup: score",
                              "Score target: you win", "Out of lives: game over", "Every 10 s: enemy speeds up",
-                             "Fire button: play a sound"];
+                             "Fire button: play a sound", "A shop: pay with gold"];
     global.DEPTH_NAMES = ["2 colours", "4 colours", "8 colours", "16 colours", "32 colours", "64 colours", "128 colours"];
 }
 
@@ -1979,6 +1980,7 @@ function palette_colour(_k, _i)
 /// Removes named palette _k (1..): levels and rules that used it go back to the main one
 function palette_delete(_k)
 {
+    undo_list_break("palettes", _k - 1);
     array_delete(proj.palettes, _k - 1, 1);
     for (var l = 0; l < array_length(proj.level_pal); l++)
     {
@@ -2039,6 +2041,16 @@ function palette_look(_k, _look)
 // lays its fields over a shallow copy of proj and runs the result through
 // project_from_loaded, so restored data gets the same checks as a loaded file.
 // A field a page changes must be in its list here, or undo will not bring it back.
+//
+// Lists other pages point into (variables, actors, songs ...: undo_lists). Rules, HUD fields,
+// bosses and so on hold a place in such a list, so a page's undo must never put back the list
+// without them, or them without the list. The entries of these lists have an identity (undo_ids),
+// and undo_era tells a list something was deleted from. Before an entry goes (undo_list_break, or
+// an undo that takes back adding it), every snapshot is given a 'base': the lists and all that
+// points into them, as they are then. A snapshot from before a deletion puts the list and all that
+// points into it back together, from its own fields and its base. Otherwise it puts back the
+// page's own fields only, so undo on one page does not take away what was done on another;
+// entries added since stay as long as something uses them.
 
 /// Project fields each editor owns (the page's partial undo snapshot); _ws = a WS_* page
 function undo_keys(_ws)
@@ -2049,8 +2061,8 @@ function undo_keys(_ws)
         case WS_BACKDROP: return ["pixels", "pal", "depth", "solid", "sky_on", "sky_top", "sky_mid", "sky_bot", "sky_mid_y", "hud_colour", "msg_colour", "terrain_cols", "palettes", "level_pal", "ui"];
         case WS_LEVELS:   return ["levels_on", "levels", "level_maps", "terrain_cols", "goal_on", "goal", "goal_label", "title_on", "title1", "title2", "lev_text", "level_song", "scroll_dir", "scroll_speed", "hills_on", "level_pal"];
         case WS_SPRITES:  return ["sprites"];
-        case WS_ACTORS:   return ["actors", "rules", "spawners", "items", "vars"];
-        case WS_LOGIC:    return ["rules", "groups", "items", "recipes", "ui", "vars"];
+        case WS_ACTORS:   return ["actors"];
+        case WS_LOGIC:    return ["rules", "groups", "items", "recipes", "vars"];
         case WS_SOUND:    return ["sfx", "sound_groups"];
         case WS_MUSIC:    return ["songs", "level_song"];
         case WS_ANIMATE:  return ["actors"];
@@ -2060,23 +2072,231 @@ function undo_keys(_ws)
     return [];
 }
 
-/// Snapshot of the current editor's part of the project (or all of it)
+/// The lists other pages point into by place: adds = the pages that add to it (the first is where
+/// it is edited), keys = the list and every field with places in it
+function undo_lists()
+{
+    return [
+        { list : "vars",     adds : [WS_LOGIC, WS_UI], keys : ["vars", "rules", "ui"] },
+        { list : "actors",   adds : [WS_ACTORS],       keys : ["actors", "rules", "spawners", "items"] },
+        { list : "items",    adds : [WS_LOGIC],        keys : ["items", "recipes", "rules", "ui"] },
+        { list : "recipes",  adds : [WS_LOGIC],        keys : ["recipes", "rules"] },
+        { list : "groups",   adds : [WS_LOGIC],        keys : ["groups", "rules"] },
+        { list : "songs",    adds : [WS_MUSIC],        keys : ["songs", "level_song", "rules", "actors", "screens"] },
+        { list : "sfx",      adds : [WS_SOUND],        keys : ["sfx", "sound_groups", "rules", "tiles", "songs"] },
+        { list : "palettes", adds : [WS_BACKDROP],     keys : ["palettes", "level_pal", "rules"] },
+        { list : "levels",   adds : [WS_LEVELS],       keys : ["levels", "level_maps", "map", "level_song", "level_pal", "actors"] }
+    ];
+}
+
+/// Gives every entry added to those lists since the last call its identity
+function undo_lists_sync()
+{
+    var _ls = undo_lists();
+    for (var i = 0; i < array_length(_ls); i++)
+    {
+        var _l = _ls[i].list;
+        var _ids = undo_ids[$ _l];
+        var _n = array_length(proj[$ _l]);
+        while (array_length(_ids) < _n)
+        {
+            undo_seq += 1;
+            array_push(_ids, undo_seq);
+        }
+        if (array_length(_ids) > _n) { array_resize(_ids, _n); }
+        undo_ids[$ _l] = _ids;
+    }
+}
+
+/// A copy of array _a
+function undo_ids_copy(_a)
+{
+    var _out = [];
+    for (var i = 0; i < array_length(_a); i++) { array_push(_out, _a[i]); }
+    return _out;
+}
+
+/// True when the lists _a and _b (undo_ids) only differ by entries at the end of one of them
+function undo_ids_match(_a, _b)
+{
+    for (var i = 0; i < min(array_length(_a), array_length(_b)); i++)
+    {
+        if (_a[i] != _b[i]) { return false; }
+    }
+    return true;
+}
+
+/// Every snapshot that has none yet is given its base: the lists and all that points into them, as
+/// they are now. Call before an entry goes
+function undo_base_keep()
+{
+    var _base = undefined;          // (one, shared by them all)
+    for (var w = 0; w < WS_COUNT; w++)
+    {
+        for (var r = 0; r < 2; r++)
+        {
+            var _st = undo_stacks[w];
+            if (r == 1) { _st = redo_stacks[w]; }
+            for (var s = 0; s < array_length(_st); s++)
+            {
+                if (_st[s].full || !is_undefined(_st[s].base)) { continue; }
+                if (is_undefined(_base))
+                {
+                    var _ls = undo_lists();
+                    var _part = {};
+                    for (var i = 0; i < array_length(_ls); i++)
+                    {
+                        for (var k = 0; k < array_length(_ls[i].keys); k++) { _part[$ _ls[i].keys[k]] = proj[$ _ls[i].keys[k]]; }
+                    }
+                    _base = { data : project_to_json(_part), ids : undo_ids_all() };
+                }
+                _st[s].base = _base;
+            }
+        }
+    }
+}
+
+/// A copy of undo_ids
+function undo_ids_all()
+{
+    var _ls = undo_lists();
+    var _out = {};
+    for (var i = 0; i < array_length(_ls); i++) { _out[$ _ls[i].list] = undo_ids_copy(undo_ids[$ _ls[i].list]); }
+    return _out;
+}
+
+/// Call before entry _k of list _l (undo_lists) is deleted and the places after it move down
+/// (after the undo_mark). _k -1: two entries change places
+function undo_list_break(_l, _k)
+{
+    undo_lists_sync();
+    undo_base_keep();
+    undo_seq += 1;
+    undo_era[$ _l] = undo_seq;
+    if (_k >= 0 && _k < array_length(undo_ids[$ _l])) { array_delete(undo_ids[$ _l], _k, 1); }
+}
+
+/// Does anything in project _p use entry _k of list _l? (Only what the page that adds to the list
+/// does not have in its own undo_keys needs a look here)
+function undo_entry_used(_p, _l, _k)
+{
+    if (_l == "vars" || _l == "items")
+    {
+        for (var u = 0; u < array_length(_p.ui.fields); u++)
+        {
+            var _f = _p.ui.fields[u];
+            if (_l == "vars" && _f.type == UI_F_VAR && _f.vr == _k) { return true; }
+            if (_l == "items" && _f.type == 7 && _f.item == _k) { return true; }
+        }
+    }
+    if (_l == "songs")
+    {
+        for (var a = 0; a < array_length(_p.actors); a++)
+        {
+            if (_p.actors[a].boss && _p.actors[a].boss_song == _k) { return true; }
+        }
+        for (var c = 0; c < array_length(_p.screens.list); c++)
+        {
+            if (_p.screens.list[c].song == _k) { return true; }
+        }
+        for (var v = 0; v < array_length(_p.level_song); v++)
+        {
+            if (_p.level_song[v] == _k) { return true; }
+        }
+    }
+    if (_l == "sfx")
+    {
+        for (var t = 0; t < array_length(_p.tiles); t++)
+        {
+            if (_p.tiles[t].sound == _k) { return true; }
+        }
+        if (sfx_music_uses(_p, _k) > 0) { return true; }
+    }
+    if (_l == "palettes")
+    {
+        for (var v2 = 0; v2 < array_length(_p.level_pal); v2++)
+        {
+            if (_p.level_pal[v2] == _k + 1) { return true; }
+        }
+    }
+    if (_l == "actors")
+    {
+        for (var a2 = 0; a2 < array_length(_p.actors); a2++)
+        {
+            if (_p.actors[a2].fire == _k) { return true; }
+        }
+        for (var s = 0; s < array_length(_p.spawners); s++)
+        {
+            if (_p.spawners[s].act == _k) { return true; }
+        }
+        for (var it = 0; it < array_length(_p.items); it++)
+        {
+            if (_p.items[it].actor == _k) { return true; }
+        }
+    }
+    for (var r = 0; r < array_length(_p.rules); r++)
+    {
+        var _ru = _p.rules[r];
+        if (_l == "vars" && rule_uses_var(_ru, _k)) { return true; }
+        if (_l == "groups" && _ru.group == _k) { return true; }
+        if (_l == "items" && (_ru.when == 17 || _ru.when == 18) && _ru.n == _k) { return true; }
+        if (_l == "actors" && ((when_uses_a(_ru.when) && _ru.a == _k) || (when_uses_b(_ru.when) && _ru.b == _k))) { return true; }
+        for (var f = 0; f < array_length(_ru.ifs); f++)
+        {
+            var _fl = _ru.ifs[f];
+            if (_l == "items" && _fl.kind == 0 && _fl.item == _k) { return true; }
+            if (_l == "actors" && _fl.kind == 1 && (_fl.a == _k || _fl.b == _k)) { return true; }
+        }
+        for (var m = -1; m < array_length(_ru.more); m++)
+        {
+            var _d = _ru;
+            if (m >= 0) { _d = _ru.more[m]; }
+            if (_l == "songs" && _d.act == 18 && _d.value == _k) { return true; }
+            if (_l == "sfx" && _d.act == 2 && _d.value == _k) { return true; }
+            if (_l == "palettes" && _d.act == 27 && _d.value == _k + 1) { return true; }
+            if (_l == "recipes" && _d.act == 30 && _d.value == _k) { return true; }
+            if (_l == "items" && do_value_is_item(_d.act) && _d.value == _k) { return true; }
+            if (_l == "actors" && ((do_target_is_actor(_d.act) && _d.target == _k) || (do_value_is_actor(_d.act) && _d.value == _k))) { return true; }
+        }
+    }
+    return false;
+}
+
+/// Snapshot of the current editor's part of the project (or all of it), with the state of the
+/// lists it was made in
 function undo_snapshot(_ws, _full)
 {
-    if (_full) { return { full : true, data : project_to_json(proj) }; }
+    undo_lists_sync();
+    var _ls = undo_lists();
+    var _snap = { full : _full, data : "", era : {}, ids : undo_ids_all(), base : undefined };
+    for (var k = 0; k < array_length(_ls); k++) { _snap.era[$ _ls[k].list] = undo_era[$ _ls[k].list]; }
+    if (_full)
+    {
+        _snap.data = project_to_json(proj);
+        return _snap;
+    }
     var _keys = undo_keys(_ws);
     var _part = {};
     for (var i = 0; i < array_length(_keys); i++) { _part[$ _keys[i]] = proj[$ _keys[i]]; }
-    return { full : false, data : project_to_json(_part) };
+    _snap.data = project_to_json(_part);
+    return _snap;
 }
 
-/// Puts a snapshot back
+/// Puts a snapshot of the current page back
 function undo_restore(_snap)
 {
     var _t0 = get_timer();
     var _raw = project_unpack(json_parse(_snap.data));
+    var _ls = undo_lists();
+    undo_lists_sync();
     if (_snap.full)
     {
+        undo_base_keep();
+        for (var k = 0; k < array_length(_ls); k++)
+        {
+            undo_era[$ _ls[k].list] = _snap.era[$ _ls[k].list];
+            undo_ids[$ _ls[k].list] = undo_ids_copy(_snap.ids[$ _ls[k].list]);
+        }
         proj = project_from_loaded(_raw);
     }
     else
@@ -2084,13 +2304,121 @@ function undo_restore(_snap)
         // run the fields through the loader so they get the same checks as a saved file.
         // A shallow copy is enough: the old proj is replaced, so sharing its arrays is safe.
         var _tmp = struct_overlay({}, proj);
+        var _old = undefined;                       // its base
+        if (!is_undefined(_snap.base)) { _old = project_unpack(json_parse(_snap.base.data)); }
+        // a list something was deleted from (or is back in) since: all that points into it too
+        var _back = array_create(array_length(_ls), false);
+        for (var c = 0; c < array_length(_ls) && !is_undefined(_old); c++)
+        {
+            var _l = _ls[c].list;
+            if (_snap.era[$ _l] != undo_era[$ _l] || !undo_ids_match(_snap.base.ids[$ _l], undo_ids[$ _l])) { undo_list_back(_snap, _old, _tmp, _back, c); }
+        }
         var _names = variable_struct_get_names(_raw);
         for (var i = 0; i < array_length(_names); i++) { _tmp[$ _names[i]] = _raw[$ _names[i]]; }
+        // the lists themselves, with the entries at the end that something still uses
+        var _ids = {};
+        var _gone = false;
+        var _new = {};
+        for (var e = 0; e < array_length(_ls); e++)
+        {
+            var _r = undo_list_put(_snap, _raw, _old, _tmp, _ls[e], _back[e]);
+            _new[$ _ls[e].list] = _r.list;
+            _ids[$ _ls[e].list] = _r.ids;
+            if (_back[e] || array_length(_r.ids) < array_length(undo_ids[$ _ls[e].list]) || !undo_ids_match(_r.ids, undo_ids[$ _ls[e].list])) { _gone = true; }
+        }
+        if (_gone) { undo_base_keep(); }
+        for (var n = 0; n < array_length(_ls); n++)
+        {
+            var _ln = _ls[n].list;
+            _tmp[$ _ln] = _new[$ _ln];
+            undo_ids[$ _ln] = _ids[$ _ln];
+            if (_back[n]) { undo_era[$ _ln] = _snap.era[$ _ln]; }
+        }
         proj = project_from_loaded(_tmp);
     }
     proj_dirty = true;
     project_after_change();
     if (ADAM_DEV_TOOLS) { show_debug_message("ADAM undo restore: " + string((get_timer() - _t0) / 1000) + " ms, snapshot " + string(string_byte_length(_snap.data)) + " bytes"); }
+}
+
+/// List _c of undo_lists goes back to how it is in _snap's base (_old), into _tmp, with all that
+/// points into it. When that is itself a list that has other entries now, so does that one
+function undo_list_back(_snap, _old, _tmp, _back, _c)
+{
+    if (_back[_c]) { return; }
+    _back[@ _c] = true;
+    var _ls = undo_lists();
+    var _keys = _ls[_c].keys;
+    for (var b = 0; b < array_length(_keys); b++)
+    {
+        _tmp[$ _keys[b]] = _old[$ _keys[b]];
+        for (var i = 0; i < array_length(_ls); i++)
+        {
+            if (_ls[i].list != _keys[b]) { continue; }
+            var _was = _snap.base.ids[$ _keys[b]];
+            var _cur = undo_ids[$ _keys[b]];
+            if (array_length(_was) != array_length(_cur) || !undo_ids_match(_was, _cur)) { undo_list_back(_snap, _old, _tmp, _back, i); }
+        }
+    }
+}
+
+/// undo_restore's part for one list, _it of undo_lists: { list, ids } as it is to be. _raw = the
+/// snapshot's fields, _old = its base's (or undefined), _tmp = the project with those in it,
+/// _back = something was deleted from the list since. Three states of the list can differ, only by
+/// entries at the end: the snapshot's, the base's and today's
+function undo_list_put(_snap, _raw, _old, _tmp, _it, _back)
+{
+    var _l = _it.list;
+    var _now = proj[$ _l];
+    var _more = _now;                   // the longest of them: where entries at the end come from
+    var _mids = undo_ids[$ _l];
+    if (!is_undefined(_old))
+    {
+        if (_back || array_length(_snap.base.ids[$ _l]) > array_length(_mids))
+        {
+            _more = _old[$ _l];
+            _mids = _snap.base.ids[$ _l];
+        }
+    }
+    var _out = [];
+    var _from = _raw[$ _l];
+    var _own = !is_undefined(_from);
+    var _nc = array_length(undo_ids[$ _l]);
+    var _n = 0;
+    if (_own)
+    {
+        _n = array_length(_from);
+        for (var j = 0; j < _n; j++)
+        {
+            // (the UI page only adds variables: a name or start value changed since stays)
+            if (ws == WS_UI && !_back && j < _nc) { array_push(_out, _now[j]); }
+            else { array_push(_out, _from[j]); }
+        }
+    }
+    else
+    {
+        if (_back) { _nc = array_length(_mids); }
+        _n = min(_nc, array_length(_more));
+        for (var c = 0; c < _n; c++) { array_push(_out, _tmp[$ _l][c]); }
+    }
+    // after those: up to the last one in use; all of them on a page that does not add to the list
+    var _to = _n;
+    if (_own && array_get_index(_it.adds, ws) < 0) { _to = max(_n, min(_nc, array_length(_more))); }
+    for (var k = array_length(_more) - 1; k >= _to; k--)
+    {
+        if (undo_entry_used(_tmp, _l, k))
+        {
+            _to = k + 1;
+            var _nm = _more[k][$ "name"];
+            if (!is_string(_nm) || _nm == "") { _nm = "What was added"; }
+            if (_own) { toast("'" + _nm + "' stays: it is in use on another page", 0); }
+        }
+    }
+    for (var a = _n; a < _to; a++) { array_push(_out, _more[a]); }
+    var _ids = undo_ids_copy(_mids);
+    if (_own && _n > array_length(_ids)) { _ids = undo_ids_copy(_snap.ids[$ _l]); }
+    array_resize(_ids, min(array_length(_ids), _to));
+    return { list : _out, ids : _ids };
 }
 
 /// Empties the undo and redo history of every page (a new project, a load, an example)
@@ -2104,6 +2432,12 @@ function undo_clear_all()
         redo_stacks[i] = [];
     }
     undo_last_tag = "";
+    var _ls = undo_lists();
+    for (var k = 0; k < array_length(_ls); k++)
+    {
+        undo_era[$ _ls[k].list] = 0;
+        undo_ids[$ _ls[k].list] = [];
+    }
 }
 
 /// Call BEFORE changing proj. Coalesces rapid edits with the same tag.
@@ -2211,6 +2545,7 @@ function actor_ref_after_remove(_v, _idx, _gone)
 /// values that name an actor), the shots actors fire, spawners (theirs are removed)
 function actor_remove(_idx)
 {
+    undo_list_break("actors", _idx);
     array_delete(proj.actors, _idx, 1);
     for (var i = 0; i < array_length(proj.rules); i++)
     {
