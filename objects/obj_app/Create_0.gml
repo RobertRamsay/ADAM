@@ -78,9 +78,15 @@ ui_anim_k = 0.22;           // ui_anim_to's step this frame (0.22 at 60 fps; mor
 ui_scroll = ds_map_create();
 ui_focus = "";
 ui_tf_id = "";              // the text field being typed in, as ui_text_type knows it
-ui_tf_tail = "";            // its text after the caret (keyboard_string = the text before it)
+ui_tf_head = "";            // its text before the caret
+ui_tf_tail = "";            // its text after the caret
+ui_tf_seen = 0;             // ui_frame_no when it was last typed in or clicked
+ui_frame_no = 0;            // counts the frames drawn (ui_frame_begin)
+ui_key_add = "";            // ui_keys_read: the letters typed since the last frame
+ui_key_del = 0;             // and how many letters Backspace took away before them
+ui_key_last = "";           // keyboard_string as it was then
+ui_key_still = 0;           // when it last changed (current_time)
 ui_tf_from = 0;             // the first letter (ui_textarea: line) it shows
-ui_tf_typed = "";           // Mac: keyboard_string as ui_text_type left it (letters pressed with Cmd are dropped)
 ui_key_held = -1;           // ui_key_repeat: the key held, and when it counts again
 ui_key_next = 0;
 ui_focus_claimed = false;

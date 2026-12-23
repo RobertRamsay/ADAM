@@ -38,7 +38,6 @@ function find_toggle()
     find_age = 0;
     find_mx = ui_mx;
     find_my = ui_my;
-    keyboard_string = "";
     ui_focus = "";
     ui_popup_open = false;
 }
@@ -606,22 +605,19 @@ function find_draw(_gw, _gh)
         find_open = false;
         return;
     }
-    if (ui_key_repeat(vk_backspace))
+    if (ui_key_del > 0)
     {
-        if (string_length(find_q) > 0) { find_q = string_delete(find_q, string_length(find_q), 1); }
+        find_q = string_copy(find_q, 1, max(0, string_length(find_q) - ui_key_del));
         find_sel = 0;
-        keyboard_string = "";
     }
-    else if (ctrl_held()) { keyboard_string = ""; }      // (Mac: Cmd+F types an f as well)
-    else if (keyboard_string != "")
+    if (ui_key_add != "" && find_age > 1)       // (not the F of the Ctrl+F that opened it)
     {
         var _add = "";
-        for (var c = 1; c <= string_length(keyboard_string); c++)
+        for (var c = 1; c <= string_length(ui_key_add); c++)
         {
-            var _o = ord(string_char_at(keyboard_string, c));
-            if (_o >= 32 && _o <= 126) { _add += string_char_at(keyboard_string, c); }
+            var _o = ord(string_char_at(ui_key_add, c));
+            if (_o >= 32 && _o <= 126) { _add += string_char_at(ui_key_add, c); }
         }
-        keyboard_string = "";
         if (_add != "")
         {
             find_q = string_copy(find_q + _add, 1, ADAM_FIND_QMAX);

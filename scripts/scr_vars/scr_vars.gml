@@ -768,8 +768,8 @@ function find_test_steps()
         ["do", function() { shot_pages[0].ws = WS_LOGIC; logic_tab = 0; undo_clear_all(); proj.rules = []; proj.vars = []; }],
         ["click", "logic_tpl_6"],
         ["check", "a shop: 'not enough' above paying, both set the answer back", function() { return array_length(proj.rules) == 3 && proj.rules[0].act == 46 && proj.rules[1].ifs[1].cond == 2 && proj.rules[2].act == 48 && rule_has_act(proj.rules[1], 49) && rule_has_act(proj.rules[2], 49); }],
-        ["do", function() { dialog_edit_open(proj.rules[0]); ui_focus = "dlg_text"; keyboard_string = "A new life"; ui_tf_id = "dlg_text"; ui_tf_tail = " for 50 gold?"; }],
-        ["do", function() { keyboard_string += " or two"; }],
+        ["do", function() { dialog_edit_open(proj.rules[0]); ui_focus = "dlg_text"; ui_tf_id = "dlg_text"; ui_tf_seen = ui_frame_no; ui_text_caret("A new life for 50 gold?", 10); }],
+        ["do", function() { ui_text_put(" or two", DLG_TEXT_MAX); }],
         ["do", function() { }],
         ["check", "typing in the middle of a message", function() { return proj.rules[0].text == "A new life or two for 50 gold?"; }],
         ["do", function() { dlg_active = false; dlg_line = undefined; ui_focus = ""; }]
@@ -888,8 +888,7 @@ function var_test_frame()
         case "type":
             if (var_test_t == 0)                // (the whole text, wherever the click put the caret)
             {
-                keyboard_string = _s[1];
-                ui_tf_tail = "";
+                ui_text_caret(_s[1], string_length(_s[1]));
             }
             if (var_test_t == 2) { ui_focus = ""; }
             _done = (var_test_t >= 3);

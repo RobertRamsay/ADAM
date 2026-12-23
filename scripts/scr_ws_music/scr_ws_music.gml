@@ -235,7 +235,6 @@ function music_group_add()
     mus_group_selected = _gi;
     ds_map_replace(ui_scroll, "mus_lib", 100000);
     ui_focus = "mus_group_name_" + string(_gi);
-    keyboard_string = _name;
 }
 
 /// After a song was added: select it, and let the first song play in the game
