@@ -9,6 +9,19 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.5.0",
+            items : [
+                "Logic page: show a message. DO 'Show a message' types your text out in a box, a page at a time. The game stands still while it is up and the music plays on. The typing panel shows how it will look on the Amiga.",
+                "Logic page: ask a question. DO 'Ask a question' gives up to 4 answers to pick from, and your rules can act on the pick. Shops, talking characters and choices are now possible; the quick recipe 'A shop: pay with gold' builds one for you.",
+                "Logic page: variables. The new Variables tab holds up to 8 numbers of your own, such as gold or keys. Rules can add, take, set or roll them, WHEN a variable becomes a number, and IF lines can check them. They last the whole game.",
+                "UI page, HUD: show a variable as a number, a bar or a row of icons. Health can be a bar too.",
+                "Actors page: bosses. Switch on 'This is a boss' for a name and a health bar on the screen, with its own music if you like. The level's song comes back when the boss is gone.",
+                "Find: press Ctrl+F, or the Find button at the top, and type what you are looking for. It finds pages, settings, rules and your own actors, sprites and songs, and takes you there.",
+                "A1200: scrolling games with 64 colours, such as Nebula Strike and Jade Serpent, are now drawn correctly. Build your game again to get the fix.",
+                "Undo keeps your rules, HUD and bosses on the right variables, songs and actors, whichever page you undo on."
+            ]
+        },
+        {
             ver : "1.4.2",
             items : [
                 "UI page, HUD: icons. Any HUD field can show a small picture (8 x 8 or 16 x 16, drawn on the new 'Field icon' tab) before its label, such as a star before SCORE. Switch on 'Repeat' and lives, health, items, the goal, the level or the counter show as a row of icons instead of a number: three hearts for three lives, with an 'Empty' picture for the ones you've lost.",

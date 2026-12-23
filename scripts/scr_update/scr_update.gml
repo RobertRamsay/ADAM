@@ -163,7 +163,7 @@ function update_bar_draw(_x, _y, _h)
 /// Waits while a bigger panel or the tour offer is up.
 function update_card_draw(_gw, _gh)
 {
-    if (!update_card_on || tut_offer_on || tut_active || les_active || machine_pick_active || about_active || whatsnew_active || confirm_active || submit_active || crash_active)
+    if (!update_card_on || tut_offer_on || tut_active || les_active || machine_pick_active || about_active || whatsnew_active || confirm_active || submit_active || crash_active || dlg_active)
     {
         update_card_rect = [0, 0, 0, 0];
         return;

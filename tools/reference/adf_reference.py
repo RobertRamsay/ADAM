@@ -22,7 +22,8 @@ BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 #   + sfx table, copper sky, painted ground, game block (G_*), tile world (T_*, TP_*, TL_*,
 #   TA_*), custom HUD (UI_*), music (M_*) and disk 2 songs / maps, work and display planes,
 #   BOB second display + background, scroll block (SC_*, MP_*, SP_*), named palettes (PS_*),
-#   items (IT_* / RC_*), logic (LG_*: health, time limits), title / end screens (SS_*), disk 2 block (D2_*). Cleared
+#   items (IT_* / RC_*), logic (LG_*: health, time limits), title / end screens (SS_*), disk 2 block (D2_*),
+#   message boxes (DB_* / DR_*, only with a DO 45 / 46). Cleared
 #   memory (BSS) follows the data.
 def build(proj, aga):
     depth=proj['depth']; ncol=1<<depth
@@ -215,17 +216,37 @@ def build(proj, aga):
     # rules (H_RULES 44, engine.s R_*): 16 bytes each, R_NAND = how many 8-byte lines follow it
     # (AND DO lines, then IF lines); scr_adf '// rules', adf_do_line / adf_if_lines
     off_rules=len(blob)
+    dlg=[]                                 # DO 45 / 46 lines: (where their target word is, the line)
+    # variables (version 29, scr_vars): only when a rule on the disk uses one
+    nvar=min(8,len(proj.get('vars',[])))
+    uses_vars=nvar>0 and any(rule_uses_vars(r) for r in rules)
+    num=lambda v: max(0,min(9999,int(v)))
+    # a DO line's target and value words
+    def do_words(d,val):
+        if 47<=d['act']<=49: return d['vr'],num(d['value'])
+        if d['act']==50:                    # a random number: variable << 28 | from << 14 | to, one long
+            a,b=sorted((num(d['value']),num(d.get('to',0))))
+            w=d['vr']<<28|a<<14|b
+            return w>>16,w&0xffff
+        return d['target'],val
     for r in rules:
         more=r.get('more',[])[:4]          # AND DO lines: R_NAND, then 8 bytes each (engine.s AND_SIZE)
         ifs=r.get('ifs',[])[:3]            # IF lines (version 13) after them: IF_LINE + cond, n, item, 0
         sv=lambda d: max(0,min(len(proj['sfx'])-1,d['value'])) if d['act']==2 else d['value']   # sound: below the count
-        blob+=struct.pack('>HHHHHHHH',r['when'],r['a'],r['b'],r['n'],r['act'],r['target'],sv(r),len(more)+len(ifs))
-        for m in more: blob+=struct.pack('>HHHH',m['act'],m['target'],sv(m),0)
+        if r['act'] in (45,46): dlg.append((len(blob)+10,r))
+        wa,wb,wn=r['a'],r['b'],r['n']
+        if r['when']==25: wa,wb,wn=r['wvr'],r['wcond'],num(r['n'])      # variable, VC_*, n
+        blob+=struct.pack('>HHHHHHHH',r['when'],wa,wb,wn,r['act'],*do_words(r,sv(r)),len(more)+len(ifs))
+        for m in more:
+            if m['act'] in (45,46): dlg.append((len(blob)+2,m))
+            blob+=struct.pack('>HHHH',m['act'],*do_words(m,sv(m)),0)
         for f in ifs:
             if f.get('kind',0)==1:         # version 18: a position line - IF_LINE + IF_POS + cond, margin, a | b << 8
                 blob+=struct.pack('>HHHH',0x8040|f['cond'],f.get('n',0),f['a']|(f['b']<<8),0)
             elif f.get('kind',0)==2:       # version 19: a counter line - IF_LINE + IF_CNT + cond (0 is / 1 at least / 2 below), n
                 blob+=struct.pack('>HHHH',0x8020|f['cond'],f.get('n',0),0,0)
+            elif f.get('kind',0)==3:       # version 29: a variable line - IF_LINE + IF_VAR + VC_*, n, the variable
+                blob+=struct.pack('>HHHH',0x8010|f['cond'],num(f.get('n',0)),f['vr'],0)
             else:
                 blob+=struct.pack('>HHHH',0x8000|f['cond'],f.get('n',1),f['item'],0)
     align(8)
@@ -387,21 +408,37 @@ def build(proj, aga):
     # panel (320 x rows*8 colour indexes or None), fields = [ui_ref field dicts])
     off_ui=0
     u=proj.get('ui')
+    # version 30 (hud30): a Variable or Boss bar field, a bar, or a boss (scr_ws_ui boss_*)
+    bosses=[(i,a) for i,a in enumerate(actors) if a.get('boss') and a['role'] not in (0,6,9,11,12)]
+    hud30=bool(bosses); std=0
+    if not u and bosses:                        # the standard HUD: the bar in a row next to it
+        import ui_ref
+        near=lambda rgb: ui_ref.pal_nearest(proj['pal'],rgb,1<<depth)
+        low=not proj.get('tiles') and not proj.get('scroll') and proj['hud_row']>=16
+        u=dict(rows=2,fields=[dict(type=12,col=1,row=-1 if low else 1,colour=max(1,min((1<<depth)-1,proj['hud_col'])),
+                                   number_colour=near(0xe03030),bar_back=near(0x303030),bar_w=16)]); std=4
     if u:
         import ui_ref
+        hud30=hud30 or any(f['type']>=11 or ui_ref.is_bar(f) for f in u['fields'])
+        namew=max([len(boss_name(a)) for i,a in bosses] or [4])+1
         align(8)
         off_ui=len(blob)
-        blob.extend(struct.pack('>HHHH',1|(2 if u.get('bottom') else 0),u['rows'],len(u['fields']),0))
+        blob.extend(struct.pack('>HHHH',std|1|(2 if u.get('bottom') else 0),u['rows'],len(u['fields']),0))
         ufix=len(blob)
         blob.extend(b'\0'*8)
         ffix=len(blob)
-        for f in u['fields']: blob.extend(ui_ref.field_bytes(f, 1 << depth))
+        for f in u['fields']: blob.extend(ui_ref.field_bytes(f, 1 << depth, nvar, namew))
         align(8)
         for k,f in enumerate(u['fields']):         # icons (version 28): F_ICON -> their cells
             ib=ui_ref.icon_bytes(f, depth)
             if ib:
                 struct.pack_into('>L',blob,ffix+k*40+34,len(blob))
                 blob.extend(ib); align(2)
+        for k,f in enumerate(u['fields']):         # bars (version 30): F_BAR -> from the UI block
+            bb=ui_ref.bar_bytes(f, depth, proj.get('health',0))
+            if bb:
+                struct.pack_into('>H',blob,ffix+k*40+32,len(blob)-off_ui)
+                blob.extend(bb)
         align(8)
         off_font=0
         if u.get('font'):
@@ -570,11 +607,21 @@ def build(proj, aga):
     blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys])+struct.pack('>10H',*lg))
     # version 24: LG_POS = offset of the level places table (engine.s LP_SIZE: per actor 10 x (x, y)),
     # 0 = every actor starts at A_X / A_Y on every level
-    blob.extend(struct.pack('>L',len(blob)+8 if lvown else 0))
+    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or hud30)+4*hud30) if lvown else 0))
     lgspd=len(blob); blob.extend(struct.pack('>L',0))
+    # version 29: LG_VARS = each variable's start value (8 words), only with a rule that uses one
+    # (version 30 always has them), then LG_BOSS = offset of the boss table (engine.s BO_*), 0 = none
+    if uses_vars or hud30: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj.get('vars',[]))+[0]*8)[:8]]))
+    lgboss=len(blob)
+    if hud30: blob.extend(struct.pack('>L',0))
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
     # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
     # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level
+    if bosses:
+        blob[lgboss:lgboss+4]=struct.pack('>L',len(blob))
+        blob.extend(struct.pack('>H',len(bosses)))
+        for i,a in bosses:
+            blob.extend(struct.pack('>Hh18s',i,a.get('boss_song',-1),boss_name(a).encode('ascii','replace')))
     if any(lvspd):
         blob[lgspd:lgspd+4]=struct.pack('>L',len(blob))
         blob.extend(bytes(lvspd))
@@ -621,6 +668,25 @@ def build(proj, aga):
         blob.extend(struct.pack('>LLLL',d2id,0,0,0))    # D2_ID, D2_RAW, D2_BUF, D2_MAP (version 17)
         align(8)
     proj['_disk2']=bytes(disk2) if disk2 is not None else None
+    # message boxes (DO 45 / 46, engine.s DB_* / DR_*; scr_dialog dialog_block): the DB_* block, then
+    # a record per DO line, whose target and value words become the long offset of its record
+    off_dlg=0
+    if dlg:
+        align(8)
+        off_dlg=len(blob)
+        fill,ink=dialog_colours(proj['pal'],proj['msg_col'])
+        blob.extend(struct.pack('>LLLL',fill,ink,0,0))      # DB_COP / DB_PIX: filled in below
+        dlgh=0
+        for pos,d in dlg:
+            align(8)
+            struct.pack_into('>L',blob,pos,len(blob))
+            pages,ans=dialog_layout(d.get('text',''),d.get('choices','') if d['act']==46 else None)
+            h,ansy=dialog_size(pages,ans)
+            dlgh=max(dlgh,h)
+            blob.extend(struct.pack('>LHBBH',off_dlg,h,d.get('vr',-1)+1 if d['act']==46 else 0,len(ans),ansy))
+            blob.extend(b'\x0c'.join(b'\n'.join(dialog_bytes(l) for l in pg) for pg in pages)+b'\0')
+            for a in ans: blob.extend(dialog_bytes(a)+b'\0')
+        align(8)
     # tile world: the map as played and the scrolling picture go in cleared memory after the data
     bss=0
     if t:
@@ -648,7 +714,13 @@ def build(proj, aga):
         base=(size_now+bss+7)//8*8
         struct.pack_into('>L',blob,off_scr+16,base)
         bss=base+scr_bufb-size_now
-    proj['_need']=((len(blob)+7)//8*8)+bss if (t or sc or off_d2 or off_scr) else 0     # bytes needed from the data start
+    if off_dlg:                                 # message boxes: the copper list with the box in it, then its picture
+        size_now=(len(blob)+7)//8*8
+        base=(size_now+bss+7)//8*8
+        cop=(6144 if aga else 3072) if off_grad else 1024
+        struct.pack_into('>LL',blob,off_dlg+8,base,base+cop)
+        bss=base+cop+64+dlgh*40-size_now
+    proj['_need']=((len(blob)+7)//8*8)+bss if (t or sc or off_d2 or off_scr or off_dlg) else 0     # bytes needed from the data start
     # the header (engine.s H_*, 124 bytes; scr_adf '// header'): 'ADAM', version 19, flags, depth,
     # counts, HUD settings, the player actor, then the offset of every block above (0 = absent)
     player=-1
@@ -657,12 +729,53 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',28,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)
     blob[0:124]=hdr
     return bytes(blob)
+
+# the name on a boss's bar: its own, or the actor's (scr_ws_ui boss_bar_name)
+def boss_name(a): return (a.get('boss_name','').strip() or a.get('name','').strip() or 'BOSS')[:16].upper()
+
+# does rule r use a variable: WHEN 25, an IF line of kind 3, DO 47..50 or a question answered
+# into one (scr_vars rule_uses_vars)
+def rule_uses_vars(r):
+    return (r['when']==25 or any(f.get('kind',0)==3 for f in r.get('ifs',[]))
+            or any(47<=d['act']<=50 or (d['act']==46 and d.get('vr',-1)>=0) for d in [r]+r.get('more',[])))
+
+# message boxes (scr_dialog.gml has the same three): 36 letters a line, 4 lines a page, up to 4 answers
+DLG_COLS=36; DLG_ROWS=4; DLG_ANS=4; DLG_ANS_LEN=34
+def dialog_bytes(t): return bytes(c if 32<=c<=95 else 63 for c in t.upper().encode('ascii','replace'))   # (the font stops at _)
+def dialog_layout(text,choices):
+    """-> (pages, answers): pages = lists of lines (at least one page; a page may have no line)"""
+    lines=[]; cur=''
+    for w in text.split(' '):
+        if not w: continue
+        while len(w)>DLG_COLS:                  # a word longer than a line is cut
+            if cur: lines.append(cur); cur=''
+            lines.append(w[:DLG_COLS]); w=w[DLG_COLS:]
+        if not w: continue
+        if cur and len(cur)+1+len(w)>DLG_COLS: lines.append(cur); cur=w
+        else: cur=cur+' '+w if cur else w
+    if cur: lines.append(cur)
+    pages=[lines[k:k+DLG_ROWS] for k in range(0,len(lines),DLG_ROWS)] or [[]]
+    if choices is None: return pages,[]
+    ans=[c.strip()[:DLG_ANS_LEN] for c in choices.split('/') if c.strip()][:DLG_ANS]
+    return pages,ans or ['YES','NO']
+def dialog_size(pages,ans):
+    """-> (DR_H the box's height in lines, DR_ANSY the first answer's line in it)"""
+    n=len(pages[-1])
+    ansy=8+n*10+(4 if n else 0)
+    end=max(8+len(p)*10 for p in pages)
+    if ans: end=max(end,ansy+len(ans)*10)
+    return max(end,18)+6,ansy
+def dialog_colours(pal,msg):
+    """-> (box, text): the message colour on near black, or white when that would be hard to read"""
+    c=pal[msg] if msg<len(pal) else 0xffffff
+    lum=((c>>16)&255)*30+((c>>8)&255)*59+(c&255)*11
+    return 0x101020,(c if lum>=11000 else 0xffffff)
 
 # title / end screens (scr_screens screen_fit / screens_any): proj['screens'] cleaned up, or None
 # when no screen shows a picture (then H_SCREENS is 0). Parts kept in the sheet and on the screen,

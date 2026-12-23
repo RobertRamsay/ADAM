@@ -77,6 +77,7 @@ function ui_frame_begin()
     ui_help_body = "";
     ui_force_input = false;
     ui_clip_on = false;
+    if (var_test_on) { ds_map_copy(var_test_rects, ui_rects); }     // dev: -adam_vartest
     ds_map_clear(ui_rects);
 
     ui_input_ok = true;
@@ -100,7 +101,15 @@ function ui_frame_begin()
     {
         ui_input_ok = false;
     }
+    if (find_open)
+    {
+        ui_input_ok = false;
+    }
     if (submit_active || crash_active)
+    {
+        ui_input_ok = false;
+    }
+    if (dlg_active)
     {
         ui_input_ok = false;
     }
@@ -151,6 +160,7 @@ function ui_frame_end()
     {
         ui_focus = "";
     }
+    if (ui_focus != ui_tf_id) { ui_tf_id = ""; }        // (typing ended: the next field starts afresh)
     if (ui_hot != "" && ui_hot == ui_hot_prev)
     {
         ui_hot_time += delta_time / 1000000;
@@ -483,42 +493,87 @@ function ui_slider(_id, _x, _y, _w, _value, _min, _max, _help)
     return _v;
 }
 
-/// One-line text box. Click gives it ui_focus and copies _value into
-/// keyboard_string; while focused, typing edits keyboard_string (cut to
-/// _maxlen characters), Ctrl+V pastes, Enter / Esc end editing. Returns the
-/// current text, so the caller stores it back every frame.
-function ui_textfield(_id, _x, _y, _w, _h, _value, _maxlen, _help)
+// Typing: GameMaker keeps keyboard_string up to date (letters, Backspace, their repeat). While a
+// field has ui_focus, keyboard_string is the text BEFORE its caret and ui_tf_tail the text after
+// it, so typing and Backspace work at the caret by themselves; moving the caret moves letters from
+// one to the other. Code that focuses a field itself sets ui_focus and keyboard_string (the whole
+// text): the caret is then at the end.
+
+/// True when key _key is pressed, and again and again while it is held (first after 400 ms, then
+/// every 35 ms), for the keys keyboard_string does not follow
+function ui_key_repeat(_key)
 {
-    var _hot = ui_register(_id, _x, _y, _x + _w, _y + _h, _help);
-    var _v = _value;
-    if (_hot && ui_pressed)
+    if (keyboard_check_pressed(_key))
     {
-        ui_focus = _id;
-        keyboard_string = _v;
-        ui_take_click();
+        ui_key_held = _key;
+        ui_key_next = current_time + 400;
+        return true;
     }
-    if (_hot && ui_pressed_raw)
+    if (ui_key_held == _key && keyboard_check(_key) && current_time >= ui_key_next)
     {
-        ui_focus_claimed = true;
+        ui_key_next = current_time + 35;
+        return true;
     }
-    if (ui_focus == _id)
+    return false;
+}
+
+/// Puts the caret of the field being typed in after letter _c of _v
+function ui_text_caret(_v, _c)
+{
+    var _k = clamp(_c, 0, string_length(_v));
+    keyboard_string = string_copy(_v, 1, _k);
+    ui_tf_tail = string_delete(_v, 1, _k);
+}
+
+/// The letter of _s nearest to _px pixels from its start (0 = before the first)
+function ui_text_letter_at(_s, _px)
+{
+    var _n = string_length(_s);
+    var _was = 0;
+    for (var i = 1; i <= _n; i++)
     {
-        // Ctrl+V pastes (one line - a licence key copied from a web page, say)
-        if (keyboard_check(vk_control) && keyboard_check_pressed(ord("V")) && clipboard_has_text())
-        {
-            var _clip = string_replace_all(string_replace_all(clipboard_get_text(), "\r", ""), "\n", " ");
-            keyboard_string = string_replace_all(keyboard_string, chr(22), "") + string_trim(_clip);
-        }
-        if (string_length(keyboard_string) > _maxlen)
-        {
-            keyboard_string = string_copy(keyboard_string, 1, _maxlen);
-        }
-        _v = keyboard_string;
-        if (keyboard_check_pressed(vk_enter) || keyboard_check_pressed(vk_escape))
-        {
-            ui_focus = "";
-        }
+        var _w = ui_sw(string_copy(_s, 1, i));
+        if (_px < (_was + _w) * 0.5) { return i - 1; }
+        _was = _w;
     }
+    return _n;
+}
+
+/// The typing of the focused field _id: what was typed, Ctrl+V, Delete, Left / Right, Home / End.
+/// Returns the text; the caret is string_length(keyboard_string). _maxlen letters at most
+function ui_text_type(_id, _maxlen)
+{
+    if (ui_tf_id != _id)            // (focused by other code: the caret is at the end)
+    {
+        ui_tf_id = _id;
+        ui_tf_tail = "";
+        ui_tf_from = 0;
+    }
+    // Ctrl+V pastes (one line - a licence key copied from a web page, say)
+    if (keyboard_check(vk_control) && keyboard_check_pressed(ord("V")) && clipboard_has_text())
+    {
+        var _clip = string_replace_all(string_replace_all(clipboard_get_text(), "\r", ""), "\n", " ");
+        keyboard_string = string_replace_all(keyboard_string, chr(22), "") + string_trim(_clip);
+    }
+    keyboard_string = string_replace_all(string_replace_all(keyboard_string, chr(127), ""), chr(9), "");
+    if (string_length(keyboard_string) + string_length(ui_tf_tail) > _maxlen)
+    {
+        keyboard_string = string_copy(keyboard_string, 1, max(0, _maxlen - string_length(ui_tf_tail)));
+    }
+    var _n = string_length(keyboard_string);
+    if (ui_key_repeat(vk_delete)) { ui_tf_tail = string_delete(ui_tf_tail, 1, 1); }
+    if (ui_key_repeat(vk_left)) { ui_text_caret(keyboard_string + ui_tf_tail, _n - 1); }
+    if (ui_key_repeat(vk_right)) { ui_text_caret(keyboard_string + ui_tf_tail, _n + 1); }
+    if (keyboard_check_pressed(vk_home)) { ui_text_caret(keyboard_string + ui_tf_tail, 0); }
+    if (keyboard_check_pressed(vk_end)) { ui_text_caret(keyboard_string + ui_tf_tail, _n + string_length(ui_tf_tail)); }
+    var _v = keyboard_string + ui_tf_tail;
+    if (keyboard_check_pressed(vk_enter) || keyboard_check_pressed(vk_escape)) { ui_focus = ""; }
+    return _v;
+}
+
+/// The box of a text field, with its outline while it has the focus or the mouse is over it
+function ui_text_box(_id, _x, _y, _w, _h, _hot)
+{
     ui_inset(_x, _y, _x + _w, _y + _h, 8);
     var _f = 0;
     if (ui_focus == _id) { _f = 1; }
@@ -534,29 +589,175 @@ function ui_textfield(_id, _x, _y, _w, _h, _value, _maxlen, _help)
             ui_rrect_line(_x, _y, _x + _w, _y + _h, 8, global.TH.accent, 0.4, 1);
         }
     }
-    // while typing, show the end of the text (where the caret is) rather than cutting it off
-    var _shown = "";
-    if (ui_focus == _id)
+}
+
+/// One-line text box. A click gives it ui_focus and puts the caret where it was clicked; while
+/// focused, typing, Backspace, Delete, the arrow keys, Home, End and Ctrl+V edit it at the caret
+/// (_maxlen characters at most), Enter / Esc end editing. A text longer than the box scrolls with
+/// the caret. Returns the current text, so the caller stores it back every frame.
+function ui_textfield(_id, _x, _y, _w, _h, _value, _maxlen, _help)
+{
+    var _hot = ui_register(_id, _x, _y, _x + _w, _y + _h, _help);
+    var _v = _value;
+    draw_set_font(global.f_body);
+    if (_hot && ui_pressed)
     {
-        draw_set_font(global.f_body);
-        _shown = _v;
-        while (string_length(_shown) > 1 && ui_sw(_shown) > _w - 20)
-        {
-            _shown = string_delete(_shown, 1, 1);
-        }
+        if (ui_focus != _id || ui_tf_id != _id) { ui_tf_from = 0; }
+        ui_focus = _id;
+        ui_tf_id = _id;
+        ui_text_caret(_v, ui_tf_from + ui_text_letter_at(string_delete(_v, 1, ui_tf_from), ui_mx - _x - 10));
+        ui_take_click();
     }
-    else
+    if (_hot && ui_pressed_raw)
     {
-        _shown = ui_text_fit(_v, global.f_body, _w - 20);
+        ui_focus_claimed = true;
     }
+    if (ui_focus == _id) { _v = ui_text_type(_id, _maxlen); }
+    ui_text_box(_id, _x, _y, _w, _h, _hot);
+    if (ui_focus != _id)
+    {
+        ui_text(_x + 10, _y + _h * 0.5, ui_text_fit(_v, global.f_body, _w - 20), global.TH.text, fa_left, fa_middle, global.f_body, 1);
+        return _v;
+    }
+    // while typing, show the part of the text with the caret in it (from letter ui_tf_from)
+    draw_set_font(global.f_body);
+    var _c = string_length(keyboard_string);
+    ui_tf_from = clamp(ui_tf_from, 0, _c);
+    while (ui_tf_from < _c && ui_sw(string_copy(_v, ui_tf_from + 1, _c - ui_tf_from)) > _w - 20) { ui_tf_from += 1; }
+    while (ui_tf_from > 0 && ui_sw(string_delete(_v, 1, ui_tf_from - 1)) <= _w - 20) { ui_tf_from -= 1; }
+    var _shown = string_delete(_v, 1, ui_tf_from);
+    while (string_length(_shown) > 1 && ui_sw(_shown) > _w - 20) { _shown = string_delete(_shown, string_length(_shown), 1); }
     ui_text(_x + 10, _y + _h * 0.5, _shown, global.TH.text, fa_left, fa_middle, global.f_body, 1);
-    if (ui_focus == _id && (current_time div 500) mod 2 == 0)
+    if ((current_time div 500) mod 2 == 0)
     {
         draw_set_font(global.f_body);
-        var _cx = _x + 11 + ui_sw(_shown);
+        var _cx = _x + 11 + ui_sw(string_copy(_v, ui_tf_from + 1, _c - ui_tf_from));
         draw_line_width_colour(_cx, _y + 7, _cx, _y + _h - 7, 2, global.TH.accent, global.TH.accent);
     }
     return _v;
+}
+
+/// Where the lines of _s start (letters before each) when it is cut between words to _w pixels in
+/// the current font. The space at a cut stays at the end of its line
+function ui_text_lines(_s, _w)
+{
+    var _out = [0];
+    var _n = string_length(_s);
+    var _from = 0;
+    var _gap = 0;                   // letters up to and with the last space
+    for (var i = 1; i <= _n; i++)
+    {
+        if (string_char_at(_s, i) == " ")
+        {
+            _gap = i;
+            continue;
+        }
+        if (i - _from > 1 && ui_sw(string_copy(_s, _from + 1, i - _from)) > _w)
+        {
+            _from = i - 1;
+            if (_gap > _out[array_length(_out) - 1]) { _from = _gap; }
+            array_push(_out, _from);
+        }
+    }
+    return _out;
+}
+
+/// A text box of _rows lines for a longer text, cut between words: as ui_textfield, and Up / Down
+/// go a line up or down, Home / End to the ends of the line
+function ui_textarea(_id, _x, _y, _w, _rows, _value, _maxlen, _help)
+{
+    var _rh = 18;
+    var _h = _rows * _rh + 14;
+    var _hot = ui_register(_id, _x, _y, _x + _w, _y + _h, _help);
+    var _v = _value;
+    var _tw = _w - 22;
+    draw_set_font(global.f_body);
+    if (_hot && ui_pressed)
+    {
+        if (ui_focus != _id || ui_tf_id != _id) { ui_tf_from = 0; }     // (here: the first line shown)
+        ui_focus = _id;
+        ui_tf_id = _id;
+        var _cl = ui_text_lines(_v, _tw);
+        ui_text_caret(_v, ui_text_line_letter(_v, _cl, clamp(ui_tf_from + floor((ui_my - _y - 7) / _rh), 0, array_length(_cl) - 1), ui_mx - _x - 10));
+        ui_take_click();
+    }
+    if (_hot && ui_pressed_raw) { ui_focus_claimed = true; }
+    var _typing = (ui_focus == _id);
+    if (_typing)
+    {
+        var _k0 = keyboard_check_pressed(vk_home);
+        var _k1 = keyboard_check_pressed(vk_end);
+        var _at = string_length(keyboard_string);
+        _v = ui_text_type(_id, _maxlen);
+        draw_set_font(global.f_body);
+        var _mv = 0;
+        if (ui_key_repeat(vk_up)) { _mv = -1; }
+        if (ui_key_repeat(vk_down)) { _mv = 1; }
+        if (_mv != 0 || _k0 || _k1)
+        {
+            if (_mv != 0) { _at = string_length(keyboard_string); }
+            var _ml = ui_text_lines(_v, _tw);
+            var _mk = ui_text_line_of(_ml, _at);
+            var _mx = ui_sw(string_copy(_v, _ml[_mk] + 1, _at - _ml[_mk]));
+            if (_k0) { _mx = 0; }
+            if (_k1) { _mx = 100000; }
+            var _to = _mk + _mv;
+            if (_to < 0) { ui_text_caret(_v, 0); }
+            else if (_to >= array_length(_ml)) { ui_text_caret(_v, string_length(_v)); }
+            else { ui_text_caret(_v, ui_text_line_letter(_v, _ml, _to, _mx)); }
+        }
+    }
+    ui_text_box(_id, _x, _y, _w, _h, _hot);
+    draw_set_font(global.f_body);
+    var _ls = ui_text_lines(_v, _tw);
+    var _nl = array_length(_ls);
+    var _first = 0;
+    var _c = string_length(keyboard_string);
+    var _ck = 0;
+    _typing = (ui_focus == _id);
+    if (_typing)
+    {
+        _ck = ui_text_line_of(_ls, _c);
+        ui_tf_from = clamp(ui_tf_from, max(0, _ck - _rows + 1), _ck);
+        _first = ui_tf_from;
+    }
+    for (var i = _first; i < min(_nl, _first + _rows); i++)
+    {
+        var _e = string_length(_v);
+        if (i + 1 < _nl) { _e = _ls[i + 1]; }
+        ui_text(_x + 10, _y + 7 + (i - _first + 0.5) * _rh, string_copy(_v, _ls[i] + 1, _e - _ls[i]), global.TH.text, fa_left, fa_middle, global.f_body, 1);
+    }
+    if (_typing && (current_time div 500) mod 2 == 0)
+    {
+        draw_set_font(global.f_body);
+        var _cx = _x + 11 + ui_sw(string_copy(_v, _ls[_ck] + 1, _c - _ls[_ck]));
+        var _cy = _y + 7 + (_ck - _first) * _rh;
+        draw_line_width_colour(_cx, _cy + 1, _cx, _cy + _rh - 1, 2, global.TH.accent, global.TH.accent);
+    }
+    return _v;
+}
+
+/// The line (of ui_text_lines) the caret is on when it is after letter _c
+function ui_text_line_of(_ls, _c)
+{
+    var _k = 0;
+    for (var i = 1; i < array_length(_ls); i++)
+    {
+        if (_ls[i] <= _c) { _k = i; }
+    }
+    return _k;
+}
+
+/// The caret place in _s nearest to _px pixels from the start of line _k (of ui_text_lines _ls)
+function ui_text_line_letter(_s, _ls, _k, _px)
+{
+    var _e = string_length(_s);
+    if (_k + 1 < array_length(_ls))
+    {
+        _e = _ls[_k + 1];
+        if (string_char_at(_s, _e) == " ") { _e -= 1; }             // (before the space at the cut)
+    }
+    return _ls[_k] + ui_text_letter_at(string_copy(_s, _ls[_k] + 1, max(0, _e - _ls[_k])), _px);
 }
 
 /// Pill that opens a popup list. Returns selected index.
@@ -885,6 +1086,9 @@ function ui_scroll_begin(_id, _x1, _y1, _x2, _y2, _content_h)
     var _max = max(0, _content_h - (_y2 - _y1));
     _off = clamp(_off, 0, _max);
     ds_map_replace(ui_scroll, _id, _off);
+    ds_map_replace(ui_scroll, _id + "_y1", _y1);        // where it is, for find_reveal
+    ds_map_replace(ui_scroll, _id + "_y2", _y2);
+    ds_map_replace(ui_scroll, _id + "_ch", _content_h);
     ui_scissor(_x1, _y1, _x2 - _x1, _y2 - _y1);
     ui_clip = [_x1, _y1, _x2, _y2];
     if (_max > 0) { ui_clip = [_x1, _y1, _x2 - 14, _y2]; }   // keep the scroll bar free to drag

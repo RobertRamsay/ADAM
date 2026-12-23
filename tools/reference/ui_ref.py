@@ -116,28 +116,51 @@ def panel_pixels(ui, pixels, screens=None, pal=None, ncol=16):
     return out
 
 # field types that can show their number as a row of icons (lives, goal, level, item
-# count, health, counter); twin: scr_ws_ui ui_field_can_repeat
-REPEAT_TYPES = (2, 3, 5, 7, 8, 10)
+# count, health, counter, variable); twin: scr_ws_ui ui_field_can_repeat
+REPEAT_TYPES = (2, 3, 5, 7, 8, 10, 11)
+F_HEALTH, F_VAR, F_BOSS = 8, 11, 12
 ICON_MAX = 40
+
+# is field f a bar (version 30)? twin: scr_ws_ui ui_field_is_bar
+def is_bar(f): return f['type'] == F_BOSS or (bool(f.get('bar_on')) and f['type'] in (F_HEALTH, F_VAR))
+
+# a field's bar as the engine reads it (engine.s F_BAR): the full value (0 = the boss's own hits),
+# then a column with 0 to 8 pixels filled; twin: scr_ws_ui ui_bar_disk
+def bar_bytes(f, depth, health):
+    if not is_bar(f): return b''
+    full = {F_BOSS: 0, F_HEALTH: max(1, min(99, health))}.get(f['type'], max(1, min(9999, f.get('bar_full', 100))))
+    fc = f.get('number_colour', -1)
+    if fc < 0: fc = f['colour']
+    out = struct.pack('>H', full)
+    for k in range(9):
+        pix = [0] * 256
+        for y in range(1, 7):
+            for x in range(8): pix[y * 16 + x] = fc if x < k else f.get('bar_back', 0)
+        out += icon_cells(pix, False, depth)
+    return out
 
 # a field's icon settings as the disk has them: (on, big, repeat, places)
 def field_icon(f):
-    if not f.get('icon_on'): return (False, False, False, 0)
-    rep = bool(f.get('icon_repeat')) and f['type'] in REPEAT_TYPES
+    if not f.get('icon_on') or f['type'] == F_BOSS: return (False, False, False, 0)
+    rep = bool(f.get('icon_repeat')) and f['type'] in REPEAT_TYPES and not is_bar(f)
     n = max(1, min(ICON_MAX, f.get('icon_max', 3))) if rep else 0
     return (True, f.get('icon_size', 16) == 16, rep, n)
 
 # a HUD field as the engine reads it (engine.s F_*, 40 bytes); F_ICON is 0 here, the
 # writer fills it in after the icons (icon_bytes)
-def field_bytes(f, ncol):
-    lab = f.get('label', '').upper().encode('ascii', 'replace')[:19]
+# (F_BAR too); nvar = how many variables there are, namew = the columns of the bosses' names
+def field_bytes(f, ncol, nvar=0, namew=0):
+    lab = ('' if f['type'] == F_BOSS else f.get('label', '')).upper().encode('ascii', 'replace')[:19]
     sh = f.get('shadow', -1)
     dig = f.get('digits', 5)
     if f['type'] == 7: dig |= f.get('item', 0) << 8      # item count: the item in the high byte
+    if f['type'] == F_VAR: dig |= (f['vr'] if 0 <= f.get('vr', -1) < nvar else 255) << 8
+    if f['type'] == F_BOSS: dig = namew
     number_colour = max(-1, min(ncol - 1, f.get('number_colour', -1)))
     on, big, rep, n = field_icon(f)
     mode = (1 if rep else 0) | (2 if big else 0)
-    return struct.pack('>hhhhhh20shLBB', f['type'], f['col'], f['row'], f['colour'], sh if sh >= 0 else -1, dig, lab, number_colour, 0, mode, n)
+    if is_bar(f): mode |= 8; n = max(1, min(ICON_MAX, f.get('bar_w', 10)))
+    return struct.pack('>hhhhhH20shLBB', f['type'], f['col'], f['row'], f['colour'], sh if sh >= 0 else -1, dig, lab, number_colour, 0, mode, n)
 
 # one icon picture as the engine's cells (engine.s F_ICON): pix = 256 colour numbers
 # (16 x 16, 0 = see-through; an 8 x 8 icon is the top-left corner); each 8 x 8 cell

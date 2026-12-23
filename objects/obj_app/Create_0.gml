@@ -47,6 +47,9 @@ pixel_sprite_init();
 boing_init();
 examples_init();
 community_init();      // community games (only in builds made with release_build.ps1 -Community)
+find_init();
+vars_init();                // the Variables tab (scr_vars)
+dialog_edit_init();         // the panel message boxes are typed in (scr_dialog)
 
 // ---------- UI state ----------
 ui_mx = 0;
@@ -74,6 +77,11 @@ ui_anim = ds_map_create();
 ui_anim_k = 0.22;           // ui_anim_to's step this frame (0.22 at 60 fps; more when frames are slower)
 ui_scroll = ds_map_create();
 ui_focus = "";
+ui_tf_id = "";              // the text field being typed in, as ui_text_type knows it
+ui_tf_tail = "";            // its text after the caret (keyboard_string = the text before it)
+ui_tf_from = 0;             // the first letter (ui_textarea: line) it shows
+ui_key_held = -1;           // ui_key_repeat: the key held, and when it counts again
+ui_key_next = 0;
 ui_focus_claimed = false;
 ui_drag_id = "";
 ui_clip = [0, 0, 0, 0];
@@ -366,7 +374,7 @@ grid_drag_my = 0;
 grid_drag_moved = false;     // the mouse has moved since: the actor follows it (grid_drag_live)
 logic_resort = false;
 logic_reveal = -1;          // rule struct to scroll into view next frame (-1 = none)
-logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes
+logic_tab = 0;              // Logic page: 0 = rules, 1 = items and recipes, 2 = variables
 logic_drag_item = -1;       // Items tab: the item being dragged onto a recipe slot (-1 = none)
 ground_cache = array_create(BD_W, 256);
 ground_cache_time = -10000;
@@ -581,6 +589,9 @@ undo_stacks = [];
 redo_stacks = [];
 undo_last_tag = "";
 undo_last_time = 0;
+undo_seq = 0;                // identities handed out to entries of the lists other pages point into (undo_lists)
+undo_ids = {};               //   list name -> the identity of each entry
+undo_era = {};               //   list name -> a new number each time an entry is deleted
 undo_clear_all();
 autosave_timer = 0;
 

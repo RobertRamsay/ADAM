@@ -76,6 +76,7 @@ function tut_init()
         tut_step(WS_ACTORS, "act_lvl_0", "On levels", "Click the level numbers to choose exactly which levels this actor is on - only levels 3, 4 and 6, say. 'Joins on level' and 'Leaves after level' set a run of levels in one go. (Switch levels on to see this.)"),
         tut_step(WS_ACTORS, "act_bob", "BOBs", "Draw an actor with the blitter instead of a hardware sprite. BOBs can be big, use the backdrop's colours and don't take one of the 8 sprites - but each one is work for the Amiga, so keep them for where you need them."),
         tut_step(WS_ACTORS, "act_role", "Shots, flyers and more", "More behaviours for action games: a Shot is fired by the rule DO 'Shoot'; a Flyer comes in from an edge in a pattern (wave, zigzag, homing, a boss that stays); an Option follows the player and fires with it; an Effect plays once - an explosion. Enemies can fire by themselves, and Copies make one actor into a whole wave."),
+        tut_step(WS_ACTORS, "act_boss", "A boss", "Switch this on and the HUD shows the actor's name and a bar of the hits it has left while it is about. Give it more Toughness, and music of its own if you like. (Pick an actor that is not the player or a shot to see it.)"),
         tut_step(WS_ACTORS, "act_carry", "Pick up and throw", "Switch on 'Can be carried' and the player picks this actor up with fire and throws it with fire again - a rock, a barrel, a bomb. Rules: WHEN 'Thrown or shot actor hits' and 'Player picks up actor'. (Pick an actor that is not the player or a shot to see it.)"),
         tut_step(WS_ACTORS, "act_standon", "Moving platforms", "Switch on 'Can be stood on' and a platform player lands on this actor and rides it. Make it Patrol left-right for a ferry or Patrol up-down for a lift, and set how far it patrols. (Pick an actor that is not the player or a shot to see it.)"),
         tut_step(WS_ACTORS, "act_patrol", "How far it patrols", "A patroller or bouncer goes this many 8-pixel steps from where it starts before turning back - guard a ledge, or make a lift that stops at the next floor. 0 = right across the screen. (Pick a patroller to see it.)"),
@@ -103,7 +104,7 @@ function tut_init()
         tut_step(WS_UI, "scr_import", "Import the sheet", "Import an IFF, PNG, BMP or GIF. A 640 x 512 sheet becomes four 320 x 256 screens, one in each corner; a smaller picture is centred. An IFF with up to 32 colours (256 on the A1200) keeps its own colours and pixels."),
         tut_step(WS_UI, "scr_which", "One screen at a time", "Pick a screen, switch on 'Show a picture', and choose its text colour and music. 'Text over it' draws the title, the game over message or the level card on top of the picture."),
         tut_step(WS_UI, "scr_sheet", "Pick the part", "Each screen shows a part of the sheet, outlined here with its number. Drag the bright one to change what it shows, or use the steppers, Fill screen and Centre. (Import a sheet to see it.)"),
-        tut_step(WS_UI, "ui_preview", "Fields", "Drag the fields round the preview. Pick one to change what it shows, its label, colour and shadow on the right."),
+        tut_step(WS_UI, "ui_preview", "Fields", "Drag the fields round the preview. Pick one to change what it shows, its label, colour and shadow on the right. A Variable field shows one of your named numbers, as digits, icons or a bar that fills up; health can be a bar too."),
         // ---------- LOGIC ----------
         tut_step(WS_LOGIC, "", "Rules make it a game", "Each rule is a sentence: WHEN something happens, DO something. For example: WHEN Hero touches Gem, DO add 10 to the score."),
         tut_step(WS_LOGIC, "logic_add", "Add a rule", "Press this to add a new rule, then change its parts with the drop-down menus."),
@@ -114,6 +115,7 @@ function tut_init()
         tut_step(WS_LOGIC, "logic_tab_items", "Items", "Keys, potions, coins, torches: things the player picks up and carries. Each item is an actor touched to pick it up (or one only rules give), used up, kept or good for a few uses. The space bar menu in the game uses them."),
         tut_step(WS_LOGIC, "item_add", "Add an item", "Name it, pick the actor that is picked up as it, and say how it is used and how many the player can carry. IF lines on rule cards check for it, and DOs give it, take it or drop it."),
         tut_step(WS_LOGIC, "recipe_add", "Recipes", "Two items make another: a STICK and a CLOTH make a TORCH. The player makes it with the space bar menu when it has both."),
+        tut_step(WS_LOGIC, "logic_tab_vars", "Variables", "Numbers with names that rules change and look at: gold, a door that is open, the answer to a question. They keep their value from level to level until a new game starts, while the counter starts again on each level."),
         tut_step(WS_LOGIC, "logic_addgroup", "Groups", "Keep related rules together in named groups, like 'Hoppers hit the hero'. Groups can sit inside other groups. Collapse a group to tidy the list, or switch it off to test your game without those rules."),
         tut_step(WS_LOGIC, "logic_tpl_0", "Quick recipes", "Not sure where to start? These buttons add complete, ready-made rules for the most common game ideas."),
         // ---------- SOUND ----------
@@ -380,7 +382,7 @@ function tut_offer(_tab)
 /// usable; only clicks on the card itself are taken (see ui_frame_begin).
 function tut_offer_draw(_gw, _gh)
 {
-    if (!tut_offer_on || tut_active || les_active || machine_pick_active || about_active || whatsnew_active || submit_active || crash_active)
+    if (!tut_offer_on || tut_active || les_active || machine_pick_active || about_active || whatsnew_active || submit_active || crash_active || dlg_active)
     {
         tut_offer_rect = [0, 0, 0, 0];
         return;
