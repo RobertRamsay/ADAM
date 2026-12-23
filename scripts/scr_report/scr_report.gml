@@ -152,7 +152,6 @@ function submit_open()
     ui_popup_open = false;
     tut_offer_on = false;
     ui_focus = "submit_f0";
-    keyboard_string = submit_vals[0];
 }
 
 /// "" when the form can be sent, else what is missing (_vals: the SUBMIT_FIELDS strings)
@@ -305,7 +304,6 @@ function submit_draw(_gw, _gh)
         {
             submit_vals[_foc] = string_replace_all(submit_vals[_foc], chr(9), "");
             ui_focus = "submit_f" + string(_to);
-            keyboard_string = submit_vals[_to];
         }
     }
     _cy += SUBMIT_FIELDS * _row + 4;

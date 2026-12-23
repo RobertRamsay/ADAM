@@ -71,6 +71,9 @@ function ui_frame_begin()
     if (mouse_wheel_up())   { ui_wheel = 1; }
     if (mouse_wheel_down()) { ui_wheel = -1; }
 
+    ui_frame_no += 1;
+    ui_keys_read();
+
     ui_hot_prev = ui_hot;
     ui_hot = "";
     ui_help_title = "";
@@ -497,11 +500,63 @@ function ui_slider(_id, _x, _y, _w, _value, _min, _max, _help)
     return _v;
 }
 
-// Typing: GameMaker keeps keyboard_string up to date (letters, Backspace, their repeat). While a
-// field has ui_focus, keyboard_string is the text BEFORE its caret and ui_tf_tail the text after
-// it, so typing and Backspace work at the caret by themselves; moving the caret moves letters from
-// one to the other. Code that focuses a field itself sets ui_focus and keyboard_string (the whole
-// text): the caret is then at the end.
+// Typing: GameMaker adds the letters typed (and their repeat) to keyboard_string and Backspace takes
+// the last one away. A letter that arrives between the start of a frame and a write to
+// keyboard_string in it is lost, so nothing but ui_keys_read writes it, and only when nobody types.
+// ui_keys_read compares it once a frame with what it was: ui_key_add / ui_key_del are what was typed
+// since the last frame, for the text box with ui_focus, the finder and the backdrop's text tool.
+// The text box being typed in is ui_tf_head (before the caret) + ui_tf_tail (after it). Code that
+// focuses a field itself only sets ui_focus: the caret is then at the end of its value.
+
+#macro UI_KEYS_PAD 400
+
+/// The letters of _s that can be typed in a text: no control codes (Tab, Enter, Ctrl + a letter,
+/// Ctrl + Backspace), nor the codes macOS sends for the arrow and function keys
+function ui_text_clean(_s)
+{
+    var _out = "";
+    for (var i = 1; i <= string_length(_s); i++)
+    {
+        var _o = ord(string_char_at(_s, i));
+        if (_o >= 32 && _o != 127 && (_o < 0xF700 || _o > 0xF8FF)) { _out += string_char_at(_s, i); }
+    }
+    return _out;
+}
+
+/// Once a frame (ui_frame_begin): what was typed since the last one, in ui_key_add / ui_key_del.
+/// keyboard_string starts as UI_KEYS_PAD spaces, so there is always something for Backspace to
+/// take away; it is filled up again when nobody is typing.
+function ui_keys_read()
+{
+    var _cur = keyboard_string;
+    ui_key_add = "";
+    ui_key_del = 0;
+    if (_cur != ui_key_last)
+    {
+        var _n = string_length(ui_key_last);
+        var _same = min(_n, string_length(_cur));
+        while (_same > 0 && string_copy(_cur, 1, _same) != string_copy(ui_key_last, 1, _same)) { _same -= 1; }
+        ui_key_del = _n - _same;
+        ui_key_add = ui_text_clean(string_delete(_cur, 1, _same));
+        // Mac: a letter pressed with Cmd is a shortcut
+        if (os_type == os_macosx && (keyboard_check(91) || keyboard_check(92))) { ui_key_add = ""; }
+        ui_key_last = _cur;
+        ui_key_still = current_time;
+    }
+    var _len = string_length(_cur);
+    var _rest = current_time - ui_key_still;
+    var _fill = (_len < 4 || _len > 1000);          // (GameMaker keeps 1024 letters at most)
+    if (ui_focus == "" && !find_open)
+    {
+        if (_len != UI_KEYS_PAD && _rest > 300) { _fill = true; }
+    }
+    else if ((_len < 100 || _len > 700) && _rest > 1000) { _fill = true; }
+    if (_fill)
+    {
+        ui_key_last = string_repeat(" ", UI_KEYS_PAD);
+        keyboard_string = ui_key_last;
+    }
+}
 
 /// True when key _key is pressed, and again and again while it is held (first after 400 ms, then
 /// every 35 ms), for the keys keyboard_string does not follow
@@ -525,7 +580,7 @@ function ui_key_repeat(_key)
 function ui_text_caret(_v, _c)
 {
     var _k = clamp(_c, 0, string_length(_v));
-    keyboard_string = string_copy(_v, 1, _k);
+    ui_tf_head = string_copy(_v, 1, _k);
     ui_tf_tail = string_delete(_v, 1, _k);
 }
 
@@ -543,34 +598,41 @@ function ui_text_letter_at(_s, _px)
     return _n;
 }
 
-/// The typing of the focused field _id: what was typed, Ctrl+V, Delete, Left / Right, Home / End.
-/// Returns the text; the caret is string_length(keyboard_string). _maxlen letters at most
-function ui_text_type(_id, _maxlen)
+/// Puts _s in at the caret, as much of it as fits in a text of _maxlen letters
+function ui_text_put(_s, _maxlen)
 {
-    if (ui_tf_id != _id)            // (focused by other code: the caret is at the end)
+    var _room = max(0, _maxlen - string_length(ui_tf_head) - string_length(ui_tf_tail));
+    ui_tf_head += string_copy(_s, 1, _room);
+}
+
+/// The typing of the focused field _id: what was typed, Ctrl+V, Delete, Left / Right, Home / End.
+/// _value is its text when the typing starts. Returns the text; the caret is after ui_tf_head.
+/// _maxlen letters at most
+function ui_text_type(_id, _value, _maxlen)
+{
+    // (focused by other code, or not drawn for a while: the caret is at the end)
+    if (ui_tf_id != _id || ui_tf_seen < ui_frame_no - 1)
     {
         ui_tf_id = _id;
-        ui_tf_tail = "";
+        ui_text_caret(_value, string_length(_value));
         ui_tf_from = 0;
     }
+    ui_tf_seen = ui_frame_no;
+    if (ui_key_del > 0) { ui_tf_head = string_copy(ui_tf_head, 1, max(0, string_length(ui_tf_head) - ui_key_del)); }
+    if (ui_key_add != "") { ui_text_put(ui_key_add, _maxlen); }
     // Ctrl+V pastes (one line - a licence key copied from a web page, say)
     if (keyboard_check(vk_control) && keyboard_check_pressed(ord("V")) && clipboard_has_text())
     {
         var _clip = string_replace_all(string_replace_all(clipboard_get_text(), "\r", ""), "\n", " ");
-        keyboard_string = string_replace_all(keyboard_string, chr(22), "") + string_trim(_clip);
+        ui_text_put(ui_text_clean(string_trim(_clip)), _maxlen);
     }
-    keyboard_string = string_replace_all(string_replace_all(keyboard_string, chr(127), ""), chr(9), "");
-    if (string_length(keyboard_string) + string_length(ui_tf_tail) > _maxlen)
-    {
-        keyboard_string = string_copy(keyboard_string, 1, max(0, _maxlen - string_length(ui_tf_tail)));
-    }
-    var _n = string_length(keyboard_string);
+    var _n = string_length(ui_tf_head);
     if (ui_key_repeat(vk_delete)) { ui_tf_tail = string_delete(ui_tf_tail, 1, 1); }
-    if (ui_key_repeat(vk_left)) { ui_text_caret(keyboard_string + ui_tf_tail, _n - 1); }
-    if (ui_key_repeat(vk_right)) { ui_text_caret(keyboard_string + ui_tf_tail, _n + 1); }
-    if (keyboard_check_pressed(vk_home)) { ui_text_caret(keyboard_string + ui_tf_tail, 0); }
-    if (keyboard_check_pressed(vk_end)) { ui_text_caret(keyboard_string + ui_tf_tail, _n + string_length(ui_tf_tail)); }
-    var _v = keyboard_string + ui_tf_tail;
+    if (ui_key_repeat(vk_left)) { ui_text_caret(ui_tf_head + ui_tf_tail, _n - 1); }
+    if (ui_key_repeat(vk_right)) { ui_text_caret(ui_tf_head + ui_tf_tail, _n + 1); }
+    if (keyboard_check_pressed(vk_home)) { ui_text_caret(ui_tf_head + ui_tf_tail, 0); }
+    if (keyboard_check_pressed(vk_end)) { ui_text_caret(ui_tf_head + ui_tf_tail, _n + string_length(ui_tf_tail)); }
+    var _v = ui_tf_head + ui_tf_tail;
     if (keyboard_check_pressed(vk_enter) || keyboard_check_pressed(vk_escape)) { ui_focus = ""; }
     return _v;
 }
@@ -609,6 +671,7 @@ function ui_textfield(_id, _x, _y, _w, _h, _value, _maxlen, _help)
         if (ui_focus != _id || ui_tf_id != _id) { ui_tf_from = 0; }
         ui_focus = _id;
         ui_tf_id = _id;
+        ui_tf_seen = ui_frame_no;
         ui_text_caret(_v, ui_tf_from + ui_text_letter_at(string_delete(_v, 1, ui_tf_from), ui_mx - _x - 10));
         ui_take_click();
     }
@@ -616,7 +679,7 @@ function ui_textfield(_id, _x, _y, _w, _h, _value, _maxlen, _help)
     {
         ui_focus_claimed = true;
     }
-    if (ui_focus == _id) { _v = ui_text_type(_id, _maxlen); }
+    if (ui_focus == _id) { _v = ui_text_type(_id, _v, _maxlen); }
     ui_text_box(_id, _x, _y, _w, _h, _hot);
     if (ui_focus != _id)
     {
@@ -625,7 +688,7 @@ function ui_textfield(_id, _x, _y, _w, _h, _value, _maxlen, _help)
     }
     // while typing, show the part of the text with the caret in it (from letter ui_tf_from)
     draw_set_font(global.f_body);
-    var _c = string_length(keyboard_string);
+    var _c = string_length(ui_tf_head);
     ui_tf_from = clamp(ui_tf_from, 0, _c);
     while (ui_tf_from < _c && ui_sw(string_copy(_v, ui_tf_from + 1, _c - ui_tf_from)) > _w - 20) { ui_tf_from += 1; }
     while (ui_tf_from > 0 && ui_sw(string_delete(_v, 1, ui_tf_from - 1)) <= _w - 20) { ui_tf_from -= 1; }
@@ -681,6 +744,7 @@ function ui_textarea(_id, _x, _y, _w, _rows, _value, _maxlen, _help)
         if (ui_focus != _id || ui_tf_id != _id) { ui_tf_from = 0; }     // (here: the first line shown)
         ui_focus = _id;
         ui_tf_id = _id;
+        ui_tf_seen = ui_frame_no;
         var _cl = ui_text_lines(_v, _tw);
         ui_text_caret(_v, ui_text_line_letter(_v, _cl, clamp(ui_tf_from + floor((ui_my - _y - 7) / _rh), 0, array_length(_cl) - 1), ui_mx - _x - 10));
         ui_take_click();
@@ -691,15 +755,15 @@ function ui_textarea(_id, _x, _y, _w, _rows, _value, _maxlen, _help)
     {
         var _k0 = keyboard_check_pressed(vk_home);
         var _k1 = keyboard_check_pressed(vk_end);
-        var _at = string_length(keyboard_string);
-        _v = ui_text_type(_id, _maxlen);
+        var _at = string_length(ui_tf_head);
+        _v = ui_text_type(_id, _v, _maxlen);
         draw_set_font(global.f_body);
         var _mv = 0;
         if (ui_key_repeat(vk_up)) { _mv = -1; }
         if (ui_key_repeat(vk_down)) { _mv = 1; }
         if (_mv != 0 || _k0 || _k1)
         {
-            if (_mv != 0) { _at = string_length(keyboard_string); }
+            if (_mv != 0) { _at = string_length(ui_tf_head); }
             var _ml = ui_text_lines(_v, _tw);
             var _mk = ui_text_line_of(_ml, _at);
             var _mx = ui_sw(string_copy(_v, _ml[_mk] + 1, _at - _ml[_mk]));
@@ -716,7 +780,7 @@ function ui_textarea(_id, _x, _y, _w, _rows, _value, _maxlen, _help)
     var _ls = ui_text_lines(_v, _tw);
     var _nl = array_length(_ls);
     var _first = 0;
-    var _c = string_length(keyboard_string);
+    var _c = string_length(ui_tf_head);
     var _ck = 0;
     _typing = (ui_focus == _id);
     if (_typing)

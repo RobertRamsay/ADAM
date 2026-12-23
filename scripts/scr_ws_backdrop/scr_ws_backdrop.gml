@@ -324,7 +324,6 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
                         bd_text_x = _mpx;
                         bd_text_y = _mpy;
                         bd_text_start_x = _mpx;
-                        keyboard_string = "";
                         ui_focus = "bd_text";
                         break;
                 }
@@ -395,8 +394,7 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
             // keeps ui_focus on "bd_text" this frame (so other keys / shortcuts leave it alone);
             // letters are 8 pixels apart, lines 9, Backspace only moves back (it does not rub out)
             ui_focus_claimed = true;
-            var _typed = keyboard_string;
-            keyboard_string = "";
+            var _typed = ui_key_add;
             for (var t = 1; t <= string_length(_typed); t++)
             {
                 undo_mark("bdtext");
