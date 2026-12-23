@@ -396,6 +396,7 @@ function sound_delete(_k)
         return;
     }
     undo_mark_full("snddelete" + string(current_time));
+    undo_list_break("sfx", _k);
     sfx_preview_stop();
     var _name = proj.sfx[_k].name;
     array_delete(proj.sfx, _k, 1);

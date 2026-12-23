@@ -1031,7 +1031,7 @@ def disk_project(p):
     def rl(d):
         d=dict(d)
         # (scr_project do_target_is_actor / do_value_is_actor) DO 27 Switch palette: fade frames;
-        # 28 / 29 items: how many; 30..34, 38..40, 43: no actor; 35 bounce, 36 stick, 37 let go,
+        # 28 / 29 items: how many; 30..34, 38..40, 43..50: no actor; 35 bounce, 36 stick, 37 let go,
         # 41 stop, 42 move again: an actor
         if d['act']<27 or 35<=d['act']<=37 or d['act'] in (41,42): d['target']=m(d['target'])
         if d['act'] in (14,22,24,25,36): d['value']=m(d['value'])
@@ -1050,11 +1050,18 @@ def disk_project(p):
     for r in p['rules']:
         if (r['when'] in WA and not on(r['a'])) or (r['when'] in WB and not on(r['b'])): continue
         if any(f.get('kind',0)==1 and not (on(f['a']) and on(f['b'])) for f in r.get('ifs',[])): continue
+        # (scr_adf disk_expand) a variable that was deleted: the rule, or just the DO line, stays off the disk
+        nv=min(8,len(p.get('vars',[]))); isv=lambda v: 0<=v<nv
+        if r['when']==25 and not isv(r.get('wvr',-1)): continue
+        if any(f.get('kind',0)==3 and not isv(f.get('vr',-1)) for f in r.get('ifs',[])): continue
         lines=[d for d in [r]+r.get('more',[])
-               if not ((d['act'] in TU and not on(d['target'])) or (d['act'] in VA and not on(d['value'])))]
+               if not ((47<=d['act']<=50 and not isv(d.get('vr',-1))) or (d['act']==46 and d.get('vr',-1)!=-1 and not isv(d['vr']))) and not ((d['act'] in TU and not on(d['target'])) or (d['act'] in VA and not on(d['value'])))]
         if not lines: continue
         r2=rl(r); r2['a']=m(r['a']); r2['b']=m(r['b'])
         d0=rl(lines[0]); r2['act'],r2['target'],r2['value']=d0['act'],d0['target'],d0['value']
+        for k in ('text','choices','vr','to'):  # DO 45 / 46: the message goes with its line; 46..50: the variable
+            if k in d0: r2[k]=d0[k]
+            elif k in r2: del r2[k]
         r2['more']=[rl(x) for x in lines[1:]]
         r2['ifs']=[fl(x) for x in r.get('ifs',[])]
         rules.append(r2)
@@ -1106,18 +1113,20 @@ def to_builder(p):
                sprite=a['sprite'],chan=max(0,chan[i]),anim=a['anim_sprite'],rate=a['anim_rate'],amode=int(a['anim_moving']),anims=a.get('anims',[]),carry=a.get('carry',False),aim=a.get('aim',0),flip=a.get('anim_flip',False),dirs=a.get('anim_dirs',False),
                pattern=a.get('pattern',0),enter=a.get('enter',1),comeback=a.get('comeback',True),hits=a.get('hits',1),jump_strength=a.get('jump_strength',5),
                type=a['_type'],fire=a['_fire'],frate=a.get('fire_rate',60),fpat=a.get('fire_pat',0),stand_on=a.get('stand_on',False),patrol=a.get('patrol',0),diagonal=a.get('diagonal',False),column=a.get('column',False),ease=a.get('ease',False),solid=a.get('solid',False),box_side=a.get('box_side',0),box_top=a.get('box_top',0),last=a.get('to_level',10),lvlmask=a.get('lvl_mask',0),**{'from':a['from_level'],'fast':a['faster_every']})
+        if a.get('boss'): d.update(boss=True,boss_name=a.get('boss_name',''),name=a.get('name',''),boss_song=a['boss_song'] if 0<=a.get('boss_song',-1)<min(4,len(p.get('songs',[]))) else -1)   # version 30
         if a.get('lvl_xy'): d['lvl_xy']=a['lvl_xy']      # version 24: its place on each level (disk_project)
         if a.get('lvl_spd_d'): d['lvl_spd']=a['lvl_spd_d']   # version 26: its speed on each level (disk_project)
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
         acts.append(d)
     bp=dict(depth=p['depth'],pal=[qm(c) for c in p['pal']],pixels=p['pixels'],sprites=spr,actors=acts,rules=p['rules'],
-                sfx=[s for s in p['sfx']],lives=p['lives'],show_score=1,show_lives=1,hud_row=0,hud_col=p['hud_colour'],msg_col=p['msg_colour'],
+                sfx=[s for s in p['sfx']],lives=p['lives'],show_score=1,show_lives=1,hud_row=p.get('hud_row',0),hud_col=p['hud_colour'],msg_col=p['msg_colour'],
                 over=p['over_text'],win=p['win_text'],grad=sky_table(p,aga),ground=ground_table(p),game=game_block(p))
     # health and time limits (version 18; scr_adf writes level 1's limit only when levels are off)
     lt=list(p.get('level_time',[0]*10))[:10]
     if not p.get('levels_on'): lt=[lt[0] if lt else 0]+[0]*9
     bp['health']=p.get('health',0); bp['level_time']=lt
+    bp['vars']=[v.get('start',0) for v in p.get('vars',[])[:8]]      # version 29: the variables' start values
     if p.get('levels_on'): bp['level_goal']=list(p.get('level_goal',[0]*10))[:10]   # version 23: a goal per level (0 = level 1's)
     if p.get('steady25'): bp['steady25']=True                  # H_FLAGS bit 3: every frame takes two
     if p.get('disk2_music'):
@@ -1128,6 +1137,8 @@ def to_builder(p):
         for r in p['rules']:
             for d in [r]+list(r.get('more',[])):
                 if d['act']==18: d2.discard(d['value'])
+        for a in p['actors']:
+            if a.get('boss') and a['role'] not in (0,6,9,11,12): d2.discard(a.get('boss_song',-1))
         bp['d2songs']=sorted(d2)
     if p.get('items'):
         # items (version 13): the actor each is found as becomes a disk actor (scr_adf the same)

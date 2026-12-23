@@ -124,6 +124,7 @@ function draw_topbar(_gw)
     var _tutw = max(104, ceil(ui_sw(_tutlab)) + 24);
     var _playw = ceil(ui_sw(_playlab)) + 28;
     var _helpw = 102;
+    var _findw = 56;
     // the page tab labels: a tab needs its label + 12 (ui_tab fits text to its width - 10)
     var _lsum = 0;
     for (var tl = 0; tl < _nt; tl++) { _lsum += ceil(ui_sw(ws_name(_tabs[tl]))); }
@@ -134,9 +135,9 @@ function draw_topbar(_gw)
     // just the ball for the logo, shorter labels and no Helpers button (it is on Home too).
     // At 1280 wide only the compact bar fits the 12 tabs (labels are about 590 px together).
     // _full_avail = tab space with the full bar: the left group (logo, 54 chip,
-    // 150 machine badge, gaps) and the right group (Learn, Helpers, two 64 px
+    // 150 machine badge, gaps) and the right group (Learn, Find, Helpers, two 64 px
     // Undo / Redo, Play, gaps) taken off. Each tab wants its label + 16.
-    var _full_avail = _gw - (14 + _logo_full + 10 + 54 + 8 + 150 + 18) - (14 + _tutw + 6 + _helpw + 6 + 64 + 6 + 64 + 12 + _playw + 12);
+    var _full_avail = _gw - (14 + _logo_full + 10 + 54 + 8 + 150 + 18) - (14 + _tutw + 6 + _findw + 6 + _helpw + 6 + 64 + 6 + 64 + 12 + _playw + 12);
     var _compact = (_full_avail < _lsum + 16 * _nt);
     var _mw = 150;
     var _mlab = machine_cur().short_name;
@@ -148,6 +149,7 @@ function draw_topbar(_gw)
         _tutw = ceil(ui_sw(_tutlab)) + 24;
         _playw = ceil(ui_sw(_playlab)) + 24;
         _helpw = 0;
+        _findw = 48;
         _udw = 58;
         // the machine without its memory ("A500/600", "A1200"); the help bubble has the rest
         var _sp = string_pos(" ", _mlab);
@@ -185,7 +187,7 @@ function draw_topbar(_gw)
     }
 
     // page tabs share what is left
-    var _right = 14 + _tutw + 6 + _udw + 6 + _udw + 12 + _playw + 12;
+    var _right = 14 + _tutw + 6 + _findw + 6 + _udw + 6 + _udw + 12 + _playw + 12;
     if (_helpw > 0) { _right += _helpw + 6; }
     var _tw = 96;
     var _tx = _mx + _mw + 18;
@@ -235,6 +237,11 @@ function draw_topbar(_gw)
     if (_learn == 1) { tut_start(-1); }
     if (_learn >= 2 && _learn < 2 + array_length(les_defs)) { lesson_start(_learn - 2); }
     if (_learn == 2 + array_length(les_defs)) { whatsnew_open(true); }
+    _rx -= _findw + 6;
+    if (ui_button("top_find", _rx, 14, _findw, 32, "Find", "Find (Ctrl+F)|Search any page, feature, lesson, actor, sound or item and jump straight to it.", BTN_NORMAL))
+    {
+        find_toggle();
+    }
     if (_helpw > 0)
     {
         _rx -= _helpw + 6;
@@ -298,7 +305,10 @@ function shortcuts_step()
     if (fpick_active) { return; }
     if (whatsnew_active) { return; }
     if (submit_active || crash_active) { return; }
+    if (dlg_active) { return; }
     var _ctrl = keyboard_check(vk_control);
+    if (_ctrl && keyboard_check_pressed(ord("F"))) { find_toggle(); return; }
+    if (find_open) { return; }
     if (_ctrl && keyboard_check_pressed(ord("Z"))) { undo_do(); }
     if (_ctrl && keyboard_check_pressed(ord("Y"))) { redo_do(); }
     if (_ctrl && keyboard_check_pressed(ord("S")) && !(ws == WS_ANIMATE && anim_test)) { home_save(false); }

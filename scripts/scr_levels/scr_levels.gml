@@ -567,6 +567,7 @@ function levels_side_panel(_px, _y1, _x2, _y2)
 /// with them, and actors that join (or leave) on a later level do so one level sooner
 function level_remove(_i)
 {
+    undo_list_break("levels", _i);
     array_delete(proj.levels, _i, 1);
     // tile maps: level 1's is the main map, so removing level 1 makes level 2's map the main one
     if (_i == 0 && array_length(proj.level_maps[1]) > 0) { proj.map = proj.level_maps[1]; }

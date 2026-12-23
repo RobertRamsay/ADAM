@@ -1,6 +1,6 @@
 {
-    "version" : "1.4.1",
+    "version" : "1.4.2",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "A speed for each level (Actors page: set 'Places on level', then Speed), and a 'Sprite colour pairs' chart with a one-click fix for actors shown in borrowed colours."
+    "notes" : "Icons in the HUD: a picture before any field, or lives, health and more as a row of icons (three hearts for three lives). The HUD strip can also show a part of your Screens picture sheet. Plus title and end screens and a snap grid."
 }

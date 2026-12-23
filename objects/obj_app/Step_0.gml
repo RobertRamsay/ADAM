@@ -108,6 +108,7 @@ else { idle_time += delta_time / 1000000; }
 var _fps = 60;
 if (!_focus) { _fps = 10; }
 else if (idle_time > IDLE_AFTER) { _fps = IDLE_FPS; }
+if (var_test_on) { _fps = 60; }     // dev: -adam_vartest
 if (_fps != app_fps)
 {
     app_fps = _fps;

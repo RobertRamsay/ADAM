@@ -17,12 +17,19 @@ function logic_find_role(_roles, _fallback)
 /// Adds Quick recipe _t (global.TEMPLATE_NAMES index 0..5) as new rule cards in a
 /// new group named after it, with the actors picked by logic_find_role: 0 enemy hit,
 /// 1 pickup, 2 win at 100 points, 3 game over when lives run out, 4 enemy speeds up
-/// every 10 s, 5 fire plays sound 2 (value 1). One undo step.
+/// every 10 s, 5 fire plays sound 2 (value 1), 6 a shop (logic_add_shop). One undo step.
 function logic_add_template(_t)
 {
-    if (array_length(proj.rules) >= RULES_DISK_MAX)    // each recipe adds one rule card
+    var _cards = 1;                                    // rule cards the recipe adds
+    if (_t == 6) { _cards = 3; }
+    if (array_length(proj.rules) + _cards > RULES_DISK_MAX)
     {
         toast("That is a lot of rules! The limit is " + string(RULES_DISK_MAX) + ".", 1);
+        return;
+    }
+    if (_t == 6 && array_length(proj.vars) + (var_find("gold") < 0) + (var_find("choice") < 0) > VAR_MAX)
+    {
+        toast("A shop needs the variables 'gold' and 'choice', and there is no room for them", 1);
         return;
     }
     undo_mark("tpl" + string(current_time));
@@ -59,13 +66,83 @@ function logic_add_template(_t)
         case 5:
             _r = rule_new(); _r.when = 1; _r.act = 2; _r.value = 1; array_push(proj.rules, _r);
             break;
+        case 6:
+            logic_add_shop(_pl);
+            break;
     }
     // the new rules get a group named after the recipe
     array_push(proj.groups, group_new(global.TEMPLATE_NAMES[_t]));
     var _g = array_length(proj.groups) - 1;
+    var _shopb = proj.rules[_first].b;
     for (var i = _first; i < array_length(proj.rules); i++) { proj.rules[i].group = _g; }
     logic_sort_rules();
-    toast("Rules added in a new group - check the actors are the ones you meant", 0);
+    if (_t == 6) { toast("A shop added for " + actor_names()[_shopb] + " (check that is the one) - give the player gold in your pickup rule, with 'Add to a variable'", 0); }
+    else { toast("Rules added in a new group - check the actors are the ones you meant", 0); }
+}
+
+/// Quick recipe 6's cards: touching the shop (the last Still actor that is shown) asks, then one card for each
+/// way the answer can go. The order matters: 'not enough' stands above the card that pays, and
+/// both set 'choice' back to 0, so that after paying 'not enough' does not answer it again
+function logic_add_shop(_pl)
+{
+    var _shop = min(1, max(0, array_length(proj.actors) - 1));
+    for (var i = 0; i < array_length(proj.actors); i++)
+    {
+        if (proj.actors[i].role == 5 && (proj.actors[i].visible || proj.actors[_shop].role != 5)) { _shop = i; }
+    }
+    var _gold = var_find("gold");
+    if (_gold < 0) { _gold = var_add("gold"); }
+    var _ch = var_choice();
+    var _price = 50;
+    var _ask = rule_new();
+    _ask.a = _pl;
+    _ask.b = _shop;
+    _ask.act = 46;
+    _ask.value = 0;
+    _ask.text = "A new life for " + string(_price) + " gold?";
+    _ask.choices = "Yes please / No thanks";
+    _ask.vr = _ch;
+    array_push(proj.rules, _ask);
+    for (var k = 0; k < 2; k++)
+    {
+        var _r = rule_new();
+        _r.a = _pl;
+        _r.b = _shop;
+        var _f1 = if_new();
+        _f1.kind = 3;
+        _f1.vr = _ch;
+        _f1.n = 1;
+        array_push(_r.ifs, _f1);
+        var _f2 = if_new();
+        _f2.kind = 3;
+        _f2.vr = _gold;
+        _f2.n = _price;
+        _f2.cond = 2;                       // is below
+        if (k == 1) { _f2.cond = 1; }       // is at least
+        array_push(_r.ifs, _f2);
+        _r.act = 45;
+        _r.value = 0;
+        _r.text = "Sorry, you need " + string(_price) + " gold for that.";
+        if (k == 1)
+        {
+            _r.act = 48;
+            _r.vr = _gold;
+            _r.value = _price;
+            _r.text = "";
+            var _life = do_new();
+            _life.act = 13;
+            array_push(_r.more, _life);
+            var _say = do_new();
+            _say.act = 45;
+            _say.text = "One new life. Look after it!";
+            array_push(_r.more, _say);
+        }
+        var _done = do_new();
+        _done.act = 49;
+        _done.vr = _ch;
+        array_push(_r.more, _done);
+        array_push(proj.rules, _r);
+    }
 }
 
 /// The sound picker list ({ ids, names }, Sound page order with folders)
@@ -141,6 +218,7 @@ function logic_sentence(_r)
         case 21: _s += "the counter reaches " + string(_r.n) + " (it starts again from 0)"; break;
         case 22: _s += "the level's time runs out"; break;
         case 23: _s += "fire is pressed with the stick held " + global.STICK_NAMES[clamp(_r.n, 0, 3)]; break;
+        case 25: _s += var_name(_r.wvr) + " becomes " + var_becomes_text(_r.wcond, _r.n); break;
         case 24: _s += "the level's goal is reached (" + string_lower(proj.goal_label) + " all collected)"; break;
     }
     for (var f = 0; f < array_length(_r.ifs); f++)
@@ -244,6 +322,12 @@ function logic_do_phrase(_d, _names, _na)
         case 42: _s += _tn + " starts moving again"; break;
         case 43: _s += "the level starts again"; break;
         case 44: _s += "go on to the next level"; break;
+        case 45: _s += "show the message '" + _d.text + "'"; break;
+        case 46: _s += "ask '" + _d.text + "' (" + _d.choices + ") and put the answer in "; if (_d.vr == VAR_NONE) { _s += "the counter"; } else { _s += var_name(_d.vr); } break;
+        case 47:
+        case 48:
+        case 49:
+        case 50: _s += var_do_phrase(_d); break;
         case 39: _s += "pause the music"; break;
         case 40: _s += "the music plays on"; break;
     }
@@ -253,6 +337,7 @@ function logic_do_phrase(_d, _names, _na)
 /// What one IF line asks, as words: "the player uses a KEY (used up)", "Hero is above Slime"
 function logic_if_phrase(_f)
 {
+    if (_f.kind == 3) { return var_name(_f.vr) + " " + var_cond_text(_f.cond, _f.n); }
     if (_f.kind == 2) { return "the counter " + global.IF_CNT_NAMES[clamp(_f.cond, 0, 2)] + " " + string(_f.n); }
     if (_f.kind == 1)
     {
@@ -442,6 +527,7 @@ function group_names()
 /// Removes group _g: its rules and the groups inside it move up into its parent
 function group_delete(_g)
 {
+    undo_list_break("groups", _g);
     var _up = group_parent_of(proj.groups, _g);
     for (var i = 0; i < array_length(proj.rules); i++)
     {
@@ -467,6 +553,7 @@ function group_delete(_g)
 /// Swaps groups _a and _b (two groups with the same parent: their order flips)
 function group_swap(_a, _b)
 {
+    undo_list_break("groups", -1);
     var _tmp = proj.groups[_a];
     proj.groups[_a] = proj.groups[_b];
     proj.groups[_b] = _tmp;
@@ -513,7 +600,15 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
     ui_rrect(_dx, _dy + 4, _dx + 56, _dy + 26, 11, global.TH.accent, global.TH.accent_dark, 1);
     ui_text(_dx + 28, _dy + 15, _pill, c_white, fa_center, fa_middle, global.f_small, 1);
     _dx += 66;
+    var _wasact = _d.act;
     set_val(_d, "act", ui_dropdown(_rid + "_act", _dx, _dy, LOGIC_DO_W, 30, global.DO_NAMES, _d.act, "DO|What happens when the WHEN part is true. AND DO lines happen too, in order, every time it fires."), _rid + "act");
+    if (do_is_dialog(_d.act) && _d.act != _wasact)      // just picked: something to start from
+    {
+        if (_d.text == "" && _d.act == 45) { _d.text = "Hello!"; }
+        if (_d.text == "" && _d.act == 46) { _d.text = "Choose one:"; }
+        if (_d.choices == "" && _d.act == 46) { _d.choices = "Yes / No"; }
+    }
+    if (_d.act != _wasact) { var_do_picked(_d); }       // a variable for it (a question: 'choice')
     _dx += LOGIC_DO_W + 10;
     var _act = _d.act;
     if (_act == 4 || _act == 5 || _act == 6 || _act == 7 || _act == 11 || _act == 12 || _act == 14 || _act == 15 || _act == 16 || _act == 20)
@@ -669,6 +764,33 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
     {
         set_val(_d, "target", ui_dropdown(_rid + "_t", _dx, _dy, LOGIC_ACTOR_W, 30, _anames, _d.target, "Which actor|An actor stopped by 'Stop actor where it is' moves (or takes the joystick) again."), _rid + "t");
     }
+    if (do_is_var(_act)) { var_do_row(_d, _rid, _dx, _dy, _xr); }
+    if (do_is_dialog(_act))
+    {
+        // what it says, and a click to type it (scr_dialog); '!' when some of it will not show as typed
+        var _bad = (array_length(dialog_problems(_d)) > 0);
+        var _mx = _xr;
+        if (_act == 46) { _mx -= 190; }         // room for where the answer goes
+        if (_bad) { _mx -= 20; }
+        var _mw = max(100, min(420, _mx - _dx));
+        var _mt = _d.text;
+        var _mhelp = "The message|Click to type it and see it as the Amiga shows it. The game stands still while it is up (the music plays on), fire turns the page, and the card's next DO lines happen after it.";
+        if (_act == 46)
+        {
+            if (string_trim(_mt) != "") { _mt += "  "; }
+            _mt += "[" + _d.choices + "]";
+            _mhelp = "The question|Click to type it and its answers (up to 4). Up and down pick, fire takes it. The answer goes in the variable on the right - 1 for the first, 2 for the second... - so give another rule with the same WHEN, below this one, an IF line such as 'choice is 1'. It is 0 while the question is up. A shop: put the 'not enough gold' rule above the one that pays (after paying there is not enough either), and end both with 'Set a variable' choice to 0, so an answer is used once. The quick recipe 'A shop' has it ready.";
+        }
+        if (ui_button(_rid + "_msg", _dx, _dy, _mw, 30, ui_text_fit(_mt, global.f_bold, _mw - 24), _mhelp, BTN_NORMAL)) { dialog_edit_open(_d); }
+        if (_bad) { ui_text(_dx + _mw + 10, _dy + 15, "!", global.TH.warn, fa_center, fa_middle, global.f_bold, 1); }
+        if (_act == 46)
+        {
+            var _qx = _dx + _mw + 10;
+            if (_bad) { _qx += 20; }
+            _qx = logic_word(_qx, _dy, "into");
+            var_pick(_d, "vr", _rid + "_vr", _qx, _dy, max(100, min(140, _xr - _qx)), "Where the answer goes|1 for the first answer, 2 for the second, 3, 4. A variable keeps it until something changes it, for the whole game. The counter starts again at 0 on each level, and 'Add one to the counter' rules change it too.", true);
+        }
+    }
     if ((_act == 43 || _act == 44) && _xr - _dx >= 120)
     {
         ui_text(_dx, _dy + 15, ui_text_fit("(put it last on the card)", global.f_small, _xr - _dx), global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
@@ -698,21 +820,27 @@ function logic_if_row(_f, _rid, _x, _y, _xr)
     ui_rrect(_dx, _y + 4, _dx + 56, _y + 26, 11, global.TH.warn, merge_colour(global.TH.warn, c_black, 0.3), 1);
     ui_text(_dx + 28, _y + 15, "IF", make_colour_rgb(40, 28, 8), fa_center, fa_middle, global.f_small, 1);
     _dx += 66;
-    var _nk = ui_dropdown(_rid + "_kind", _dx, _y, 120, 30, global.IF_KIND_NAMES, clamp(_f.kind, 0, 2), "IF about|The player: an item they carry (Items tab). Actor: where one actor is from another - above, below, level with, left of or right of it. The counter: how far DO 'Add one to the counter' has got - so one button can do a different thing each time (stop the first column, then the next...).");
+    var _nk = ui_dropdown(_rid + "_kind", _dx, _y, 120, 30, global.IF_KIND_NAMES, clamp(_f.kind, 0, 3), "IF about|The player: an item they carry (Items tab). Actor: where one actor is from another - above, below, level with, left of or right of it. The counter: how far DO 'Add one to the counter' has got, or which answer DO 'Ask a question' was given - so one button can do a different thing each time (stop the first column, then the next...). A variable: a number of your own that lasts the whole game (Variables tab).");
     if (_nk != _f.kind)
     {
         undo_mark(_rid + "kind");
         _f.kind = _nk;
         _f.cond = 0;
         _f.n = 1;
-        if (_nk == 1 || _nk == 2) { _f.n = 0; }
+        if (_nk == 1 || _nk == 2 || _nk == 3) { _f.n = 0; }
+        if (_nk == 3) { _f.vr = var_default(_f.vr); }
     }
     _dx += 130;
+    if (_f.kind == 3)
+    {
+        var_if_row(_f, _rid, _dx, _y);
+        return;
+    }
     if (_f.kind == 2)
     {
         set_val(_f, "cond", ui_dropdown(_rid + "_cc", _dx, _y, 130, 30, global.IF_CNT_NAMES, clamp(_f.cond, 0, 2), "Counter|Is: exactly this. Is at least: this or more. Is below: less than this. The rule sees the counter as it was when the frame started, so a rule that adds one does not set off the next rule in the same moment (one fire press = one step)."), _rid + "cc");
         _dx += 138;
-        set_val(_f, "n", ui_stepper(_rid + "_cn", _dx, _y, 110, clamp(_f.n, 0, IF_COUNT_MAX), 0, IF_COUNT_MAX, "Number|The counter starts at 0 each level; DO 'Add one to the counter' counts up. Hold Shift for steps of 10."), _rid + "cn");
+        set_val(_f, "n", ui_stepper(_rid + "_cn", _dx, _y, 110, clamp(_f.n, 0, IF_COUNT_MAX), 0, IF_COUNT_MAX, "Number|The counter starts at 0 each level; DO 'Add one to the counter' counts up. After DO 'Ask a question' it is the answer picked: 1, 2, 3 or 4. Hold Shift for steps of 10."), _rid + "cn");
         return;
     }
     if (_f.kind == 1)
@@ -793,7 +921,9 @@ function logic_rule_card(_r, i, _cx, _cy, _cw, _anames, _snames, _gnames)
     ui_rrect(_wx, _wy + 4, _wx + 56, _wy + 26, 11, global.TH.accent2, make_colour_rgb(46, 140, 116), 1);
     ui_text(_wx + 28, _wy + 15, "WHEN", make_colour_rgb(16, 30, 28), fa_center, fa_middle, global.f_small, 1);
     _wx += 66;
+    var _waswhen = _r.when;
     set_val(_r, "when", ui_dropdown(_rid + "_when", _wx, _wy, LOGIC_WHEN_W, 30, global.WHEN_NAMES, _r.when, "WHEN|The thing that has to happen for this rule to fire."), _rid + "w");
+    if (_r.when == 25 && _waswhen != 25) { _r.wvr = var_default(_r.wvr); }
     _wx += LOGIC_WHEN_W + 10;
     var _aw = LOGIC_ACTOR_W;
     switch (_r.when)
@@ -882,6 +1012,7 @@ function logic_rule_card(_r, i, _cx, _cy, _cw, _anames, _snames, _gnames)
         case 23:
             set_val(_r, "n", ui_dropdown(_rid + "_stick", _wx, _wy, 110, 30, global.STICK_NAMES, clamp(_r.n, 0, 3), "Stick held|Fires once each time fire is pressed while the stick is held this way - down + fire to try a level again, up + fire to use a door. 'Fire button is pressed' rules fire as well."), _rid + "n");
             break;
+        case 25: var_when_row(_r, _rid, _wx, _wy); break;
         case 24:
             logic_word(_wx, _wy, "(then the level waits for a Go to the next level)");
             break;
@@ -935,7 +1066,7 @@ function logic_rule_card(_r, i, _cx, _cy, _cw, _anames, _snames, _gnames)
     {
         var _ifx = _sx2 - 64;
         _sx2 = _ifx - 10;
-        if (ui_button(_rid + "_addif", _ifx, _by, 64, 28, "+ IF", "Add an IF line|The rule only fires when the player has (or uses) an item - WHEN the hero touches the door, IF the player uses a KEY, DO hide the door. Make items on the Items tab. Up to " + string(RULE_IFS_MAX) + " IF lines; all must be true.", BTN_GHOST))
+        if (ui_button(_rid + "_addif", _ifx, _by, 64, 28, "+ IF", "Add an IF line|The rule only fires when the player has (or uses) an item - WHEN the hero touches the door, IF the player uses a KEY, DO hide the door. Make items on the Items tab. Or when an actor is in the right place, or the counter or a variable is right. Up to " + string(RULE_IFS_MAX) + " IF lines; all must be true.", BTN_GHOST))
         {
             undo_mark("ruleifadd" + string(current_time));
             array_push(_r.ifs, if_new());
@@ -965,7 +1096,8 @@ function logic_rule_card(_r, i, _cx, _cy, _cw, _anames, _snames, _gnames)
 }
 
 /// Draws the Logic page in the work area (_x1, _y1) - (_x2, _y2), UI pixels. Tab 1
-/// (Items) hands over to logic_items_draw / logic_item_ideas_draw. Tab 0: the top bar
+/// (Items) hands over to logic_items_draw / logic_item_ideas_draw, tab 2 (Variables) to
+/// logic_vars_draw / logic_vars_help_draw (scr_vars). Tab 0: the top bar
 /// (+ Add rule, + Add group, Collapse all), the scrolling list of group headers and
 /// rule cards (logic_rule_card) in run order, then Quick recipes on the right.
 /// Clicks inside the list are only noted (_del, _movei, _gact) and acted on after
@@ -983,13 +1115,19 @@ function ws_logic_draw(_x1, _y1, _x2, _y2)
         logic_item_ideas_draw(_x2 - _rw, _y1, _x2, _y2);
         return;
     }
+    if (logic_tab == 2)
+    {
+        logic_vars_draw(_x1, _y1, _lx2, _y2);
+        logic_vars_help_draw(_x2 - _rw, _y1, _x2, _y2);
+        return;
+    }
     // ---------------- top bar: count, + Add rule, + Add group, Collapse all ----------------
     logic_drag_item = -1;
     var _nr = array_length(proj.rules);
     var _ngr = array_length(proj.groups);
     var _subr = _lx2 - 306;                 // stop before '+ Add group' (or 'Collapse all' when there are groups)
     if (_ngr > 0) { _subr = _lx2 - 422; }
-    ui_text(_x1 + 200, _y1 + 15, ui_text_fit(string(_nr) + " rule(s) in " + string(_ngr) + " group(s). Checked every frame, top to bottom.", global.f_small, _subr - _x1 - 200), global.TH.text_faint, fa_left, fa_top, global.f_small, 1);
+    ui_text(_x1 + 316, _y1 + 15, ui_text_fit(string(_nr) + " rule(s) in " + string(_ngr) + " group(s). Checked every frame, top to bottom.", global.f_small, _subr - _x1 - 316), global.TH.text_faint, fa_left, fa_top, global.f_small, 1);
     if (ui_button("logic_add", _lx2 - 150, _y1 + 8, 136, 30, "+ Add rule", "Add rule|Adds a new WHEN / DO rule (outside any group). Use the + Rule button on a group to add straight into it.", BTN_ACCENT))
     {
         // the editor stops at the disk and engine limit, RULES_DISK_MAX (128)
@@ -1285,7 +1423,8 @@ function ws_logic_draw(_x1, _y1, _x2, _y2)
         "Win condition|Adds a rule: when the score reaches 100, you win.",
         "Lose condition|Adds a rule: when lives run out, it's game over.",
         "Getting harder|Adds a rule: every 10 seconds the enemy speeds up.",
-        "Fire sound|Adds a rule: pressing fire plays sound 2."
+        "Fire sound|Adds a rule: pressing fire plays sound 2.",
+        "A shop|Adds three rules: touching the shop (the last Still actor that is shown) asks a question, 'not enough gold' says sorry, and the last one takes 50 gold and gives a life. 'Not enough' comes above paying - below it, it would see the gold just spent - and both set the answer back to 0, so it is used once. Give the player gold with 'Add to a variable' in your pickup rule."
     ];
     for (var t = 0; t < array_length(global.TEMPLATE_NAMES); t++)
     {
@@ -1425,6 +1564,7 @@ function item_ref_after_remove(_v, _k, _gone)
 /// first item instead, the others are renumbered
 function item_delete(_k)
 {
+    undo_list_break("items", _k);
     array_delete(proj.items, _k, 1);
     for (var r = array_length(proj.recipes) - 1; r >= 0; r--)
     {
@@ -1465,6 +1605,7 @@ function item_delete(_k)
 /// Removes recipe _r: DO 'Make a recipe' lines that made it make the first recipe instead
 function recipe_delete(_r)
 {
+    undo_list_break("recipes", _r);
     array_delete(proj.recipes, _r, 1);
     for (var i = 0; i < array_length(proj.rules); i++)
     {
@@ -1561,6 +1702,10 @@ function logic_tabs(_x1, _y1, _x2)
     {
         logic_tab = 1;
     }
+    if (ui_tab("logic_tab_vars", _x1 + 196, _y1 + 8, 104, 30, "Variables", logic_tab == 2, "Variables|Numbers with names that your rules change and look at - gold, a door that is open, the answer to a question. They last the whole game."))
+    {
+        logic_tab = 2;
+    }
     draw_line_colour(_x1 + 14, _y1 + 44, _x2 - 14, _y1 + 44, global.TH.panel_edge, global.TH.panel_edge);
 }
 
@@ -1595,7 +1740,7 @@ function logic_items_draw(_x1, _y1, _x2, _y2)
     _sum += ", " + string(_nrc) + " recipe";
     if (_nrc != 1) { _sum += "s"; }
     _sum += ". Drag an item's picture onto a recipe slot.";
-    ui_text(_x1 + 200, _y1 + 15, ui_text_fit(_sum, global.f_small, _x2 - 170 - _x1 - 200), global.TH.text_faint, fa_left, fa_top, global.f_small, 1);
+    ui_text(_x1 + 316, _y1 + 15, ui_text_fit(_sum, global.f_small, _x2 - 170 - _x1 - 316), global.TH.text_faint, fa_left, fa_top, global.f_small, 1);
     if (ui_button("item_add", _x2 - 150, _y1 + 8, 136, 30, "+ Add item", "Add item|A new thing the player can carry. Pick the actor that is picked up as it, and what using it does: used up (a key), kept (a lantern) or a few uses (a torch). Up to " + string(ITEM_MAX) + " items.", BTN_ACCENT))
     {
         if (_ni < ITEM_MAX)

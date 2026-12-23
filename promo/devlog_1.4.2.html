@@ -1,0 +1,28 @@
+<p>ADAM 1.4.2 is out, for Windows, macOS and Linux. Most of it is about the HUD, after a question in the comments: can the HUD show icons for lives, or only numbers and words? Now it can. As always, everything is in ADAM Lite as well as Pro.</p>
+
+<img src="devlog_1.4.2_hud.png" alt="Firefly Night's HUD in 1.4.1, and a six-row HUD at the bottom with picture-sheet art, hearts, energy cells and firefly icons">
+
+<h2>Icons in the HUD</h2>
+<p>On the UI page, any HUD field can now have a small picture: 8 x 8, or 16 x 16 over two rows. Draw it on the new <strong>Field icon</strong> tab in your backdrop's colours (colour 0 lets the panel show through). It goes before the field's label, so a star before SCORE, or a clock before the time.</p>
+<p>Switch on <strong>Repeat</strong> and a field shows its number as a row of icons instead of digits: three hearts for three lives. Set how many places the row has, and draw an <strong>Empty</strong> picture for the places you've lost, or leave it blank. It works for lives, health, item counts, the goal, the level and the counter.</p>
+
+<h2>Your own picture for the HUD</h2>
+<p>The HUD strip can be 1 to 6 text rows high (up to 48 pixels), at the top or the bottom of the screen. It used to show your backdrop's rows there, with a frame on top. The new <strong>Panel picture</strong> tab lets it show a part of the picture you imported on the <strong>Screens</strong> tab instead: drag a box over your HUD art and that's what the game shows, in the nearest backdrop colours. So one picture can hold your title screen, your end screens and your HUD. Switch the frame off to see only your art.</p>
+<p>The picture above is a test copy of Firefly Night pushed to the limit: six rows at the bottom, a carved panel cut from a picture sheet, hearts for lives, a row of energy cells for health, a star before the score, a row of fireflies for the goal, and an owl badge. The shipped example is unchanged.</p>
+
+<img src="devlog_1.4.2_editor.png" alt="The UI page before, the Field icon tab, and the Panel picture tab">
+
+<h2>Also new since 1.4.1</h2>
+<ul>
+<li><strong>Title and end screens</strong> (UI page, Screens tab): import one picture (IFF, PNG, BMP or GIF) and cut a title screen, a game over screen, a level complete screen and a game complete screen from it, each with its own colours, music, and text over it if you want.</li>
+<li><strong>A snap grid</strong> on the Actors stage and the Tiles map: 4, 8, 16 or 32 pixels. Dragged actors snap to it; hold Ctrl to put one anywhere.</li>
+<li>In a shoot 'em up the HUD is always at the top of the screen. The UI page now shows it there too, even with Bottom picked.</li>
+<li>When a newer ADAM is out, a badge in the status bar says so, and About ADAM has a button to get it.</li>
+<li>The page tutorials (press F1) now cover the newer features: the snap grid, places and speeds on each level, solid actors, touch and bouncy tiles, the colour pairs chart, and title and end screens.</li>
+</ul>
+
+<h2>Getting it</h2>
+<p>Download the Windows installer or zip, the macOS <code>.dmg</code> or app zip, or the Linux build, from this page. Your projects open as they are. Build your game again to use the new settings.</p>
+
+<p>Thanks for the question that started this. Keep them coming.</p>
+<p>- Robert</p>

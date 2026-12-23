@@ -9,7 +9,11 @@
 
 #macro UI_ROWS_MAX 6
 #macro UI_LABEL_MAX 19
-#macro UI_ICON_MAX 40       // places of a repeat field (engine.s F_IMAX)
+#macro UI_ICON_MAX 40       // places of a repeat field, columns of a bar (engine.s F_IMAX)
+#macro UI_F_HEALTH 8        // field types named in more than one place (ui_field_types)
+#macro UI_F_VAR 11
+#macro UI_F_BOSS 12
+#macro BOSS_NAME_LEN 16     // letters of a boss's name on its bar (engine.s BO_NAME)
 
 /// Names of the HUD font styles, in the order of ui.font_style (0..5; 5 = Custom,
 /// the 512 bytes in ui.font). ui_font_bytes makes the others from global.FONT8;
@@ -25,11 +29,11 @@ function ui_frame_styles()
     return ["Metal", "Wood", "Stone", "Neon", "Parchment", "Window"];
 }
 
-/// Names of the HUD field types, in the order of field.type (0..7). On disk this is
+/// Names of the HUD field types, in the order of field.type. On disk this is
 /// the F_* type word the engine's HUD drawer switches on (engine.s, H_UI).
 function ui_field_types()
 {
-    return ["Text", "Score", "Lives", "Goal", "Tile carried", "Level", "Tool", "Item count", "Health", "Time left", "Counter"];
+    return ["Text", "Score", "Lives", "Goal", "Tile carried", "Level", "Tool", "Item count", "Health", "Time left", "Counter", "Variable", "Boss bar"];
 }
 
 /// The custom HUD of a new project: off (the standard HUD is used)
@@ -61,6 +65,11 @@ function ui_field_new(_type)
     return {
         type : _type, label : "", col : 1, row : 0, colour : 1, number_colour : -1, shadow : -1, digits : 5,
         item : 0,                           // type 7's item
+        vr : VAR_NONE,                      // type 11's variable (its place in proj.vars, VAR_GONE = deleted)
+        bar_on : false,                     // health or a variable as a bar (a boss's always is one)
+        bar_w : 10,                         // the bar's text columns, 1..UI_ICON_MAX
+        bar_full : 100,                     // the variable's value that fills it (health: what a life starts with)
+        bar_back : 0,                       // colour of the empty part, 0 = see-through
         icon_on : false,                    // an icon before the label, or (icon_repeat) in place of the number
         icon_size : 16,                     // 8 or 16 pixels
         icon : array_create(256, 0),
@@ -71,21 +80,75 @@ function ui_field_new(_type)
 }
 
 /// True when a field of type _type can show its number as a row of icons
-/// (lives, goal, level, item count, health, counter; ui_ref.REPEAT_TYPES)
+/// (lives, goal, level, item count, health, counter, variable; ui_ref.REPEAT_TYPES)
 function ui_field_can_repeat(_type)
 {
-    return (_type == 2 || _type == 3 || _type == 5 || _type == 7 || _type == 8 || _type == 10);
+    return (_type == 2 || _type == 3 || _type == 5 || _type == 7 || _type == 8 || _type == 10 || _type == UI_F_VAR);
+}
+
+/// True when a field of type _type can show its number as a bar that fills up
+function ui_field_can_bar(_type)
+{
+    return (_type == UI_F_HEALTH || _type == UI_F_VAR);
+}
+
+/// Is field _fd drawn as a bar (version 30)? A boss's hits always are
+function ui_field_is_bar(_fd)
+{
+    return (_fd.type == UI_F_BOSS || (_fd.bar_on && ui_field_can_bar(_fd.type)));
+}
+
+/// The number that fills field _fd's bar: health what a life starts with, a boss 0 = its own hits
+function ui_bar_full(_fd)
+{
+    if (_fd.type == UI_F_BOSS) { return 0; }
+    if (_fd.type == UI_F_HEALTH) { return clamp(proj.health, 1, HEALTH_MAX); }
+    return clamp(_fd.bar_full, 1, VAR_TOP);
+}
+
+/// One column of field _fd's bar as an icon picture, its first _fill (0..8) pixels filled
+function ui_bar_cell(_fd, _fill)
+{
+    var _pix = array_create(256, 0);
+    var _fc = _fd.colour;
+    if (_fd.number_colour >= 0) { _fc = _fd.number_colour; }
+    for (var _py = 1; _py < 7; _py++)
+    {
+        for (var _px = 0; _px < 8; _px++)
+        {
+            if (_px < _fill) { _pix[_py * 16 + _px] = _fc; }
+            else { _pix[_py * 16 + _px] = _fd.bar_back; }
+        }
+    }
+    return _pix;
+}
+
+/// Field _fd's bar for the disk (bytes; [] = it has none): engine.s F_BAR, the full value (a
+/// word), then the column with 0 to 8 pixels filled (ui_ref.bar_bytes)
+function ui_bar_disk(_fd, _ncol, _depth)
+{
+    var _out = [];
+    if (!ui_field_is_bar(_fd)) { return _out; }
+    var _full = ui_bar_full(_fd);
+    array_push(_out, _full >> 8, _full & 255);
+    for (var k = 0; k <= 8; k++) { ui_icon_cells(_out, ui_bar_cell(_fd, k), false, _ncol, _depth); }
+    return _out;
 }
 
 /// A field's icon as the disk has it: { on, big, rep, places, mode } (F_IMODE = mode,
-/// F_IMAX = places); ui_ref.field_icon
+/// F_IMAX = places, or a bar's columns); ui_ref.field_icon
 function ui_field_icon_disk(_fd)
 {
     var _r = { on : false, big : false, rep : false, places : 0, mode : 0 };
-    if (!_fd.icon_on) { return _r; }
+    if (ui_field_is_bar(_fd))
+    {
+        _r.mode = 8;
+        _r.places = clamp(_fd.bar_w, 1, UI_ICON_MAX);
+    }
+    if (!_fd.icon_on || _fd.type == UI_F_BOSS) { return _r; }
     _r.on = true;
     _r.big = (_fd.icon_size == 16);
-    _r.rep = (_fd.icon_repeat && ui_field_can_repeat(_fd.type));
+    _r.rep = (_fd.icon_repeat && ui_field_can_repeat(_fd.type) && !ui_field_is_bar(_fd));
     if (_r.rep) { _r.places = clamp(_fd.icon_max, 1, UI_ICON_MAX); }
     if (_r.rep) { _r.mode = _r.mode | 1; }
     if (_r.big) { _r.mode = _r.mode | 2; }
@@ -166,8 +229,25 @@ function ui_field_icon_sample(_fd)
             return min(proj.items[_fd.item].max, 2);
         case 8: return proj.health;
         case 10: return 2;
+        case UI_F_VAR:
+            if (!var_ok(_fd.vr)) { return 0; }
+            return proj.vars[_fd.vr].start;
+        case UI_F_BOSS: return 2;
     }
     return 0;
+}
+
+/// Pixels field _fd's bar is filled in the preview, as engine.s ui_bar works them out. A variable
+/// that starts at 0 is shown half full, a boss (its hits are 0 here) at two thirds
+function ui_bar_sample(_fd)
+{
+    var _w = clamp(_fd.bar_w, 1, UI_ICON_MAX) * 8;
+    if (_fd.type == UI_F_BOSS) { return floor(_w * 2 / 3); }
+    var _v = ui_field_icon_sample(_fd);
+    var _full = ui_bar_full(_fd);
+    if (_v == 0 && _fd.type == UI_F_VAR) { _v = _full / 2; }
+    if (_v <= 0) { return 0; }
+    return max(1, floor(min(_v, _full) * _w / _full));
 }
 
 /// The custom HUD of a loaded project, made safe
@@ -207,9 +287,17 @@ function ui_from_loaded(_raw)
             if (!is_struct(_src)) { continue; }
             var _fd = struct_overlay(ui_field_new(0), _src);
             if (!is_numeric(_fd.type)) { _fd.type = 0; }
-            _fd.type = clamp(floor(_fd.type), 0, 10);
+            _fd.type = clamp(floor(_fd.type), 0, UI_F_BOSS);
             if (!is_numeric(_fd.item)) { _fd.item = 0; }
             _fd.item = clamp(floor(_fd.item), 0, ITEM_MAX - 1);
+            if (!is_numeric(_fd.vr)) { _fd.vr = VAR_NONE; }     // (vars_fix_hud checks which one)
+            if (!is_bool(_fd.bar_on)) { _fd.bar_on = (is_numeric(_fd.bar_on) && _fd.bar_on != 0); }
+            if (!is_numeric(_fd.bar_w)) { _fd.bar_w = 10; }
+            _fd.bar_w = clamp(floor(_fd.bar_w), 1, UI_ICON_MAX);
+            if (!is_numeric(_fd.bar_full)) { _fd.bar_full = 100; }
+            _fd.bar_full = clamp(floor(_fd.bar_full), 1, VAR_TOP);
+            if (!is_numeric(_fd.bar_back)) { _fd.bar_back = 0; }
+            _fd.bar_back = clamp(floor(_fd.bar_back), 0, PAL_MAX - 1);
             if (!is_string(_fd.label)) { _fd.label = ""; }
             _fd.label = string_upper(string_copy(_fd.label, 1, UI_LABEL_MAX));
             if (!is_numeric(_fd.col)) { _fd.col = 0; }
@@ -496,6 +584,10 @@ function ui_field_parts(_f)
             if (proj.level_time[0] <= 0) { return ["", ""]; }     // only on a level with a time limit
             return [_lab, string_replace_all(string_format(proj.level_time[0] mod power(10, _f.digits), _f.digits, 0), " ", "0")];
         case 10: return [_lab, string_repeat("0", _f.digits)];
+        case UI_F_VAR:
+            if (!var_ok(_f.vr)) { return ["", ""]; }        // empty until one is picked
+            return [_lab, string_replace_all(string_format(proj.vars[_f.vr].start mod power(10, _f.digits), _f.digits, 0), " ", "0")];
+        case UI_F_BOSS: return [string_copy(boss_sample_name() + string_repeat(" ", BOSS_NAME_LEN + 1), 1, boss_name_cols(proj.actors)), ""];
     }
     return [_lab, ""];
 }
@@ -503,15 +595,20 @@ function ui_field_parts(_f)
 function ui_field_text(_f)
 {
     var _parts = ui_field_parts(_f);
+    if (_f.type == UI_F_VAR && !var_ok(_f.vr)) { return "nothing - pick a variable"; }
+    if (_f.type == UI_F_BOSS) { return "a boss's name and the hits it has left, while one is about"; }
+    if (ui_field_is_bar(_f)) { return _parts[0] + "(a bar, full at " + string(ui_bar_full(_f)) + ")"; }
     if (ui_field_icon_disk(_f).rep) { return _parts[0] + "(" + string(ui_field_icon_sample(_f)) + " of " + string(_f.icon_max) + " icons)"; }
     return _parts[0] + _parts[1];
 }
 
-/// Text columns a field takes on the HUD: its icons, label and number
+/// Text columns a field takes on the HUD: its icons, label and number or bar
 function ui_field_cols(_f)
 {
     var _parts = ui_field_parts(_f);
     var _ic = ui_field_icon_cols(_f);
+    if (_parts[0] == "" && _parts[1] == "" && _f.type != 0) { return _ic.lead; }
+    if (ui_field_is_bar(_f)) { return _ic.lead + string_length(_parts[0]) + clamp(_f.bar_w, 1, UI_ICON_MAX); }
     if (_ic.row > 0) { return _ic.lead + string_length(_parts[0]) + _ic.row; }
     return _ic.lead + string_length(_parts[0]) + string_length(_parts[1]);
 }
@@ -582,7 +679,7 @@ function ui_preview_surface()
     var _key = ui_prev_key;
     if (_input || ui_prev_key == "" || (ui_prev_tick mod 60) == 0)
     {
-        _key = json_stringify(_u) + "|" + string(proj.screens.w) + "x" + string(proj.screens.h) + json_stringify(proj.screens.pal) + json_stringify(proj.pal) + "|" + string(proj.tiles_on) + string(proj.goal_on) + string(proj.goal) + proj.goal_label + "|" + string(ui_prev_tick div 60);
+        _key = json_stringify(_u) + "|" + string(proj.screens.w) + "x" + string(proj.screens.h) + json_stringify(proj.screens.pal) + json_stringify(proj.pal) + json_stringify(proj.vars) + string(proj.health) + boss_sample_name() + "|" + string(proj.tiles_on) + string(proj.goal_on) + string(proj.goal) + proj.goal_label + "|" + string(ui_prev_tick div 60);
     }
     if (_key != ui_prev_key)
     {
@@ -617,6 +714,17 @@ function ui_preview_surface()
                 }
                 ui_text_into(ui_prev_buf, _font, _parts[0], _tc, _r0 + _fd.row, _fd.colour, _fd.shadow);
                 _tc += string_length(_parts[0]);
+                if (ui_field_is_bar(_fd))
+                {
+                    if (_parts[0] == "" && _parts[1] == "") { continue; }        // not shown in this game
+                    var _fill = ui_bar_sample(_fd);
+                    for (var bc = 0; bc < _io.places; bc++)
+                    {
+                        ui_icon_into(ui_prev_buf, ui_bar_cell(_fd, clamp(_fill - bc * 8, 0, 8)), false, _tc, _r0 + _fd.row, _rmax);
+                        _tc += 1;
+                    }
+                    continue;
+                }
                 if (_io.rep)
                 {
                     if (_parts[0] == "" && _parts[1] == "") { continue; }        // not shown in this game
@@ -793,8 +901,14 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         else if (_hot) { ui_rrect(_fx, _fy, _fx + _fw, _fy + _rowh - 4, 6, global.TH.btn_hot_top, global.TH.btn_hot_bot, 0.6); }
         ui_rrect(_fx + 6, _fy + 6, _fx + 20, _fy + _rowh - 10, 3, pal_col(_fd.colour), pal_col(_fd.colour), 1);
         var _ft = _types[_fd.type];
-        if (_fd.label != "") { _ft += ": " + _fd.label; }
-        ui_text(_fx + 28, _fy + (_rowh - 4) / 2, ui_text_fit(_ft, global.f_small, _fw - 36), global.TH.text, fa_left, fa_middle, global.f_small, 1);
+        var _ftc = global.TH.text;
+        if (_fd.type == UI_F_VAR)
+        {
+            _ft += ": " + var_name(_fd.vr);
+            if (!var_ok(_fd.vr)) { _ftc = global.TH.warn; }
+        }
+        else if (_fd.label != "" && _fd.type != UI_F_BOSS) { _ft += ": " + _fd.label; }
+        ui_text(_fx + 28, _fy + (_rowh - 4) / 2, ui_text_fit(_ft, global.f_small, _fw - 36), _ftc, fa_left, fa_middle, global.f_small, 1);
         if (_hot && ui_pressed)
         {
             ui_take_click();
@@ -802,7 +916,7 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         }
     }
     ui_scroll_end("ui_fields", _fx - 4, _y, _fx + _fw + 4, _y + _listh, _content);
-    var _add = ui_menu_button("ui_add", _fx, _y2 - 46, floor((_fw - 8) / 2), 32, "+ Field", _types, "Add a field|Score, lives, the level goal, the tile the player carries, the level number, or a line of text.", BTN_NORMAL);
+    var _add = ui_menu_button("ui_add", _fx, _y2 - 46, floor((_fw - 8) / 2), 32, "+ Field", _types, "Add a field|Score, lives, the level goal, the tile the player carries, the level number, one of your variables, a boss's bar, or a line of text.", BTN_NORMAL);
     if (_add >= 0 && _nf < 16)
     {
         undo_mark("uiadd" + string(current_time));
@@ -820,7 +934,35 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
             _nfd.label = "LEVEL ";
             _nfd.digits = 2;
         }
-        _nfd.row = min(_u.rows - 1, 0);
+        if (_add == UI_F_VAR)
+        {
+            _nfd.vr = var_default(VAR_NONE);        // (makes the first one when there is none)
+            _nfd.digits = 3;
+        }
+        _nfd.bar_back = pal_nearest(proj, 0x303030, max(2, pal_count()));
+        if (_add == UI_F_BOSS)
+        {
+            _nfd.number_colour = pal_nearest(proj, 0xe03030, max(2, pal_count()));
+            _nfd.bar_w = 16;
+        }
+        // where there is room (for a health or variable bar too, when there is), else on a new row
+        var _nfw = ui_field_cols(_nfd);
+        var _at = undefined;
+        if (ui_field_can_bar(_add)) { _at = ui_place_find(_u, max(_nfw, string_length(_nfd.label) + _nfd.bar_w)); }
+        if (is_undefined(_at)) { _at = ui_place_find(_u, _nfw); }
+        if (is_undefined(_at) && _u.rows < UI_ROWS_MAX)
+        {
+            _u.rows += 1;
+            _at = { col : 1, row : _u.rows - 1 };
+            toast("The HUD was full: it is one row higher now", 0);
+        }
+        if (is_undefined(_at))
+        {
+            _at = { col : 1, row : 0 };
+            toast("The HUD is full - drag the new field to where you want it", 1);
+        }
+        _nfd.col = _at.col;
+        _nfd.row = _at.row;
         array_push(_u.fields, _nfd);
         ui_sel_field = array_length(_u.fields) - 1;
     }
@@ -935,8 +1077,15 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     }
     // the picked field's settings; set_val calls undo_mark(tag) only when the value really changes
     var _sf = _u.fields[ui_sel_field];
+    // scrolls when the window is too short for every setting (as the Actors page: last frame's height)
+    var _sy1 = _y1 + 46;
+    var _sy2 = _y2 - 6;
+    var _sh = ds_map_find_value(ui_scroll, "ui_props_h");
+    if (is_undefined(_sh)) { _sh = 0; }
+    var _soff = ui_scroll_begin("ui_props", _rx + 4, _sy1, _x2 - 4, _sy2, _sh);
+    _gy -= _soff;
     ui_heading(_gx, _gy, "Shows");
-    set_val(_sf, "type", ui_dropdown("ui_ftype", _gx, _gy + 18, _gw, 30, ui_field_types(), _sf.type, "Shows|Text: just the label. Score, Lives, Level: the label then the number. Goal: the label (or the goal's name) and 'got / needed'. Tile carried: the tile's name and how many (tile worlds where the player digs). Tool: the label then the tool in use (8 letters; tile worlds with tools - Tiles page, Tools tab). Item count: the label (or the item's name) and how many the player carries (Logic page, Items tab). Health: the player's health (Home page). Time left: the level's time limit counting down (Levels page). Counter: the number 'Add one to the counter' rules count up."), "uiftype");
+    set_val(_sf, "type", ui_dropdown("ui_ftype", _gx, _gy + 18, _gw, 30, ui_field_types(), _sf.type, "Shows|Text: just the label. Score, Lives, Level: the label then the number. Goal: the label (or the goal's name) and 'got / needed'. Tile carried: the tile's name and how many (tile worlds where the player digs). Tool: the label then the tool in use (8 letters; tile worlds with tools - Tiles page, Tools tab). Item count: the label (or the item's name) and how many the player carries (Logic page, Items tab). Health: the player's health (Home page). Time left: the level's time limit counting down (Levels page). Counter: the number 'Add one to the counter' rules count up. Variable: one of the named numbers your rules change (Logic page, Variables tab), as digits, a bar or a row of icons. Boss bar: the name of the boss that is about and a bar of the hits it has left; empty when there is none (Actors page, 'This is a boss')."), "uiftype");
     _gy += 58;
     if (_sf.type == 7)
     {
@@ -944,6 +1093,16 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         set_val(_sf, "item", logic_item_drop("ui_fitem", _gx, _gy + 18, _gw - 38, _sf.item, "Item|Which item's count the field shows. Make items on the Logic page (Items tab)."), "uifitem");
         _gy += 58;
     }
+    if (_sf.type == UI_F_VAR)
+    {
+        ui_heading(_gx, _gy, "Variable");
+        var_pick(_sf, "vr", "ui_fvar", _gx, _gy + 18, _gw, "Variable|Which number the field shows. It keeps showing that one when you rename it. Name variables and set what they start with on the Logic page (Variables tab).", false);
+        _gy += 58;
+    }
+    var _boss = (_sf.type == UI_F_BOSS);
+    var _bar = ui_field_is_bar(_sf);
+    if (!_boss)                             // (a boss bar's label is the boss's name)
+    {
     ui_heading(_gx, _gy, "Label (up to " + string(UI_LABEL_MAX) + " letters)");
     // each field has its own label box: picking another field drops the typing in the old one
     var _lid = "ui_flabel" + string(ui_sel_field);
@@ -951,18 +1110,52 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
     var _nl = ui_textfield(_lid, _gx, _gy + 18, _gw, 32, _sf.label, UI_LABEL_MAX, "Label|Drawn before the value, e.g. 'SCORE ' (end it with a space). For Text it is the whole text.");
     set_val(_sf, "label", string_upper(_nl), "uiflabel" + string(ui_sel_field));
     _gy += 62;
+    }
     var _gh = floor((_gw - 10) / 2);
     ui_heading(_gx, _gy, "Column (0-39)");
     ui_heading(_gx + _gh + 10, _gy, "Row (0-" + string(_u.rows - 1) + ")");
     set_val(_sf, "col", ui_stepper("ui_fcol", _gx, _gy + 18, _gh, _sf.col, 0, 39, "Column|Where the field starts across the screen, in 8-pixel steps (or drag it on the preview)."), "uifcol");
     set_val(_sf, "row", ui_stepper("ui_frow", _gx + _gh + 10, _gy + 18, _gh, _sf.row, 0, _u.rows - 1, "Row|Which text row of the panel."), "uifrow");
     _gy += 58;
+    if (ui_field_can_bar(_sf.type))
+    {
+        var _nbar = ui_toggle("ui_fbar", _gx, _gy, "Show it as a bar", _sf.bar_on, "Show it as a bar|A bar that fills up in place of the digits. For a row of icons use Repeat on the Field icon tab.");
+        if (_nbar != _sf.bar_on)
+        {
+            undo_mark("uifbar" + string(current_time));
+            _sf.bar_on = _nbar;
+            proj_dirty = true;
+        }
+        _gy += 32;
+        _bar = _sf.bar_on;
+    }
+    if (_bar)
+    {
+        ui_heading(_gx, _gy, "Bar length");
+        set_val(_sf, "bar_w", ui_stepper("ui_fbarw", _gx, _gy + 18, _gh, _sf.bar_w, 1, UI_ICON_MAX, "Bar length|In 8-pixel columns, after the label."), "uifbarw");
+        if (_sf.type == UI_F_VAR)
+        {
+            ui_heading(_gx + _gh + 10, _gy, "Full at");
+            set_val(_sf, "bar_full", ui_stepper("ui_fbarfull", _gx + _gh + 10, _gy + 18, _gh, _sf.bar_full, 1, VAR_TOP, "Full at|The value that fills the bar. Anything above it shows a full bar. Hold Shift for steps of 10."), "uifbarfull");
+        }
+        else if (!_boss)
+        {
+            ui_heading(_gx + _gh + 10, _gy, "Full at");
+            ui_text(_gx + _gh + 10, _gy + 33, string(proj.health) + " (Home page)", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+        }
+        _gy += 58;
+        ui_heading(_gx, _gy, "Empty part's colour");
+        set_val(_sf, "bar_back", ui_colour_drop("ui_fbarback", _gx, _gy + 18, _gw, 30, clamp(_sf.bar_back, 0, pal_count() - 1), "Empty part's colour|The part of the bar that is not filled. Colour 0 is see-through: the panel shows. The filled part uses the number colour."), "uifbarback");
+        _gy += 58;
+    }
+    var _numhead = "Separate number colour";
+    if (_bar) { _numhead = "Separate bar colour"; }
     ui_heading(_gx, _gy, "Label colour");
     set_val(_sf, "colour", ui_colour_drop("ui_fcolour", _gx, _gy + 18, _gw, 30, clamp(_sf.colour, 0, pal_count() - 1), "Label colour|The label's colour. Numbers use it too unless they have their own colour."), "uifcolour");
     _gy += 58;
     if (_sf.type != 0 && _sf.type != 6)
     {
-        var _separate = ui_toggle("ui_fnumon", _gx, _gy, "Separate number colour", _sf.number_colour >= 0, "Number colour|Give the numbers their own backdrop colour. Switch off to use the label colour.");
+        var _separate = ui_toggle("ui_fnumon", _gx, _gy, _numhead, _sf.number_colour >= 0, "Number colour|Give the numbers (or the bar) their own backdrop colour. Switch off to use the label colour.");
         if (_separate && _sf.number_colour < 0) { set_val(_sf, "number_colour", _sf.colour, "uifnumon"); }
         if (!_separate && _sf.number_colour >= 0) { set_val(_sf, "number_colour", -1, "uifnumon"); }
         _gy += 32;
@@ -985,13 +1178,15 @@ function ws_ui_draw(_x1, _y1, _x2, _y2)
         set_val(_sf, "shadow", ui_colour_drop("ui_fshcol", _gx, _gy, _gw, 30, clamp(_sf.shadow, 0, pal_count() - 1), "Shadow colour|The shadow's colour."), "uifshcol");
         _gy += 40;
     }
-    if ((_sf.type == 1 || _sf.type == 2 || _sf.type == 5 || _sf.type >= 7) && !ui_field_icon_disk(_sf).rep)       // a repeat field shows icons, not digits
+    if ((_sf.type == 1 || _sf.type == 2 || _sf.type == 5 || _sf.type >= 7) && !_bar && !ui_field_icon_disk(_sf).rep)       // a repeat field shows icons, a bar no digits
     {
         ui_heading(_gx, _gy, "Digits");
         set_val(_sf, "digits", ui_stepper("ui_fdig", _gx, _gy + 18, _gh, _sf.digits, 1, 6, "Digits|How many digits the number has, with leading zeros (score up to 99999)."), "uifdig");
         _gy += 58;
     }
     ui_text_wrap(_gx, _gy + 8, "Shows: " + ui_field_text(_sf), global.TH.text_faint, _gw, global.f_small, 1);
+    ds_map_replace(ui_scroll, "ui_props_h", _gy + 48 + _soff - _sy1);
+    ui_scroll_end("ui_props", _rx + 4, _sy1, _x2 - 4, _sy2, _sh);
 }
 
 /// The 24 x 24 frame, magnified, with the 9-slice lines, and the colours to draw with
@@ -1071,6 +1266,11 @@ function ui_icon_editor(_x1, _y1, _x2, _y2)
         return;
     }
     var _sf = _u.fields[ui_sel_field];
+    if (_sf.type == UI_F_BOSS)
+    {
+        ui_text_wrap(_x1, _y1, "A boss bar has no icon: it shows the boss's name and its bar.", global.TH.text_dim, _x2 - _x1, global.f_body, 1);
+        return;
+    }
     var _lw = 180;
     var _y = _y1;
     set_val(_sf, "icon_on", ui_toggle("ui_icon_on", _x1, _y, "Show an icon", _sf.icon_on, "Icon|Shows a small picture with this field: before its label, or (Repeat) one for each life, point of health and so on."), "uiiconon");
@@ -1085,7 +1285,8 @@ function ui_icon_editor(_x1, _y1, _x2, _y2)
         set_val(_sf, "icon_size", _sz, "uiiconsize");
     }
     _y += 38;
-    var _can = ui_field_can_repeat(_sf.type);
+    var _isbar = ui_field_is_bar(_sf);
+    var _can = (ui_field_can_repeat(_sf.type) && !_isbar);
     if (_can)
     {
         set_val(_sf, "icon_repeat", ui_toggle("ui_icon_rep", _x1, _y, "Repeat", _sf.icon_repeat, "Repeat|Shows the number as a row of icons instead of digits: 3 lives = 3 hearts. The places after them show the Empty picture (leave it blank to show nothing)."), "uiiconrep");
@@ -1099,7 +1300,9 @@ function ui_icon_editor(_x1, _y1, _x2, _y2)
     }
     else
     {
-        ui_text_wrap(_x1, _y, "Repeat: lives, goal, level, item count, health and counter fields.", global.TH.text_faint, _lw, global.f_small, 1);
+        var _rtext = "Repeat: lives, goal, level, item count, health, counter and variable fields.";
+        if (_isbar) { _rtext = "Repeat: switch 'Show it as a bar' off first."; }
+        ui_text_wrap(_x1, _y, _rtext, global.TH.text_faint, _lw, global.f_small, 1);
         _y += 34;
     }
     var _rep = (_can && _sf.icon_repeat);
@@ -1396,4 +1599,223 @@ function ui_font_editor(_x1, _y1, _x2, _y2)
         }
     }
     if (!ui_held && !ui_rheld) { ui_drawing = false; }
+}
+
+// ---------------------------------------------------------------------------
+// Bosses (version 30): an actor marked 'This is a boss' shows its name and hits left in a
+// Boss bar field while it is about. Twin: adf_reference.py boss_*, engine.s boss_tick
+// ---------------------------------------------------------------------------
+
+/// Is _ac a boss? Only the behaviours that have a toughness can be (not the player, a shot, an
+/// option or an effect)
+function actor_is_boss(_ac)
+{
+    return (_ac.boss && _ac.role != 0 && _ac.role != 6 && _ac.role != 9 && _ac.role != 11 && _ac.role != 12);
+}
+
+/// The name on boss _ac's bar, as the disk has it: its own, or the actor's
+function boss_bar_name(_ac)
+{
+    var _n = string_trim(_ac.boss_name);
+    if (_n == "") { _n = string_trim(_ac.name); }
+    if (_n == "") { _n = "BOSS"; }
+    return string_upper(string_copy(_n, 1, BOSS_NAME_LEN));
+}
+
+/// Text columns the Boss bar field keeps for the name: the longest one in _acts and a space
+function boss_name_cols(_acts)
+{
+    var _w = 0;
+    for (var i = 0; i < array_length(_acts); i++)
+    {
+        if (actor_is_boss(_acts[i])) { _w = max(_w, string_length(boss_bar_name(_acts[i]))); }
+    }
+    if (_w == 0) { _w = 4; }
+    return _w + 1;
+}
+
+/// The first boss's name, for the preview
+function boss_sample_name()
+{
+    for (var i = 0; i < array_length(proj.actors); i++)
+    {
+        if (actor_is_boss(proj.actors[i])) { return boss_bar_name(proj.actors[i]); }
+    }
+    return "BOSS";
+}
+
+/// How many of the first _na actors in _acts are bosses
+function boss_count(_acts, _na)
+{
+    var _n = 0;
+    for (var i = 0; i < min(_na, array_length(_acts)); i++)
+    {
+        if (actor_is_boss(_acts[i])) { _n += 1; }
+    }
+    return _n;
+}
+
+/// The place in HUD _u's list of the first field of type _type that shows, or -1
+function ui_field_find(_u, _type)
+{
+    for (var i = 0; i < array_length(_u.fields); i++)
+    {
+        if (_u.fields[i].type == _type && _u.fields[i].row < _u.rows) { return i; }
+    }
+    return -1;
+}
+
+/// A new Boss bar field in the game's colours, _cols columns of bar
+function boss_field_new(_p, _ncol, _cols)
+{
+    var _f = ui_field_new(UI_F_BOSS);
+    _f.colour = clamp(_p.hud_colour, 1, max(1, _ncol - 1));
+    _f.number_colour = pal_nearest(_p, 0xe03030, max(2, _ncol));
+    _f.bar_back = pal_nearest(_p, 0x303030, max(2, _ncol));
+    _f.bar_w = _cols;
+    return _f;
+}
+
+/// The HUD block of a game with a boss and the standard HUD (UI_FLAGS bit 2): the standard HUD
+/// draws itself, and the boss's bar is in the row under it, or over it when it is low on the
+/// screen (a tile world or a scrolling game: always at the top, one row more)
+function boss_std_ui(_p, _ncol)
+{
+    var _u = ui_new();
+    _u.on = true;
+    _u.rows = 2;
+    _u.frame_on = false;
+    var _f = boss_field_new(_p, _ncol, 16);
+    _f.row = 1;
+    if (!_p.tiles_on && !scroll_on_disk(_p) && _p.hud_row >= 16) { _f.row = -1; }
+    array_push(_u.fields, _f);
+    return _u;
+}
+
+/// Is column _c, row _r of HUD _u with _need columns after it free of fields?
+function ui_place_free(_u, _c, _r, _need)
+{
+    if (_c + _need > 40) { return false; }
+    for (var i = 0; i < array_length(_u.fields); i++)
+    {
+        var _f = _u.fields[i];
+        var _tall = 1;
+        if (ui_field_icon_disk(_f).big) { _tall = 2; }
+        if (_r < _f.row || _r >= _f.row + _tall) { continue; }
+        if (_c <= _f.col + ui_field_cols(_f) && _f.col <= _c + _need) { return false; }     // (a column between them)
+    }
+    return true;
+}
+
+/// The first free place for _need columns on HUD _u, top row first: { col, row }, or undefined
+function ui_place_find(_u, _need)
+{
+    for (var r = 0; r < _u.rows; r++)
+    {
+        for (var c = 1; c + _need <= 40; c++)
+        {
+            if (ui_place_free(_u, c, r, _need)) { return { col : c, row : r }; }
+        }
+    }
+    return undefined;
+}
+
+/// Puts a Boss bar field on the custom HUD (Actors page button): on the first row with room, a
+/// new row when there is none
+function boss_field_add()
+{
+    var _u = proj.ui;
+    if (array_length(_u.fields) >= 16)
+    {
+        toast("The HUD has 16 fields already - take one off on the UI page", 1);
+        return;
+    }
+    undo_mark_full("bossfield" + string(current_time));
+    var _f = boss_field_new(proj, pal_count(), 16);
+    var _need = ui_field_cols(_f);
+    var _r = _u.rows - 1;
+    var _c = -1;
+    while (_r >= 0 && _c < 0)
+    {
+        // after the last field on the row
+        var _end = 1;
+        for (var i = 0; i < array_length(_u.fields); i++)
+        {
+            if (_u.fields[i].row == _r) { _end = max(_end, _u.fields[i].col + ui_field_cols(_u.fields[i]) + 1); }
+        }
+        if (_end + _need <= 40) { _c = _end; }
+        else { _r -= 1; }
+    }
+    if (_c < 0)
+    {
+        _c = 1;
+        _r = _u.rows - 1;
+        if (_u.rows < UI_ROWS_MAX)
+        {
+            _u.rows += 1;
+            _r += 1;
+        }
+    }
+    _f.col = _c;
+    _f.row = _r;
+    array_push(_u.fields, _f);
+    proj_dirty = true;
+    toast("A Boss bar is on the HUD - move it on the UI page", 0);
+}
+
+/// Writes the boss table (engine.s BO_*) of the disk's actors
+function boss_table(_b, _p, _acts, _na)
+{
+    var _ns = min(ADF_SONGS_MAX, array_length(_p.songs));
+    be16(_b, boss_count(_acts, _na));
+    for (var i = 0; i < _na; i++)
+    {
+        var _ac = _acts[i];
+        if (!actor_is_boss(_ac)) { continue; }
+        be16(_b, i);
+        var _s = _ac.boss_song;
+        if (_s < 0 || _s >= _ns) { _s = -1; }
+        be16(_b, _s & 0xffff);
+        buf_fixed_text(_b, boss_bar_name(_ac), 18);
+    }
+}
+
+/// Build page warnings about the HUD's variables and bars, and about bosses. _acts / _rules: the
+/// disk's, _na: how many actors
+function hud_boss_warnings(_p, _acts, _na, _rules, _warn)
+{
+    var _u = _p.ui;
+    var _nb = boss_count(_acts, _na);
+    var _types = ui_field_types();
+    for (var i = 0; i < array_length(_u.fields) && _u.on; i++)
+    {
+        var _f = _u.fields[i];
+        if (_f.type < UI_F_VAR && !ui_field_is_bar(_f)) { continue; }
+        var _what = "The " + _types[_f.type] + " field on the HUD";
+        if (_f.row >= _u.rows)
+        {
+            array_push(_warn, _what + " is on row " + string(_f.row) + ", below the panel, so it does not show (UI page).");
+            continue;
+        }
+        if (_f.type == UI_F_VAR && !var_ok(_f.vr)) { array_push(_warn, _what + " has no variable (deleted, or not picked) - it stays empty (UI page)."); }
+        if (_f.col + ui_field_cols(_f) > 40) { array_push(_warn, _what + " has no room: it goes past the right edge of the screen (UI page)."); }
+        if (_f.type == UI_F_BOSS && _nb == 0) { array_push(_warn, "The HUD has a Boss bar, but no actor is a boss - switch on 'This is a boss' on the Actors page."); }
+    }
+    if (_nb == 0) { return; }
+    if (_u.on && ui_field_find(_u, UI_F_BOSS) < 0) { array_push(_warn, "There is a boss, but the custom HUD has no Boss bar field to show it (UI page, or the button under 'This is a boss' on the Actors page)."); }
+    var _last = -1;
+    for (var a = 0; a < _na; a++)
+    {
+        var _ac = _acts[a];
+        if (!actor_is_boss(_ac) || _ac.disk_type == _last) { continue; }       // (once for all its copies)
+        _last = _ac.disk_type;
+        if (_ac.hits <= 1) { array_push(_warn, "The boss '" + _ac.name + "' goes down with one hit, so its bar is only ever full - give it more Toughness (Actors page)."); }
+        var _dies = false;
+        for (var r = 0; r < array_length(_rules); r++)
+        {
+            var _rb = _rules[r].b;
+            if (_rules[r].when == 11 && _rb >= 0 && _rb < _na && _acts[_rb].disk_type == _last) { _dies = true; }
+        }
+        if (!_dies) { array_push(_warn, "Nothing happens when the boss '" + _ac.name + "' is worn down, and its bar fills up again - make a rule WHEN 'Thrown or shot actor hits' it, DO hide it."); }
+    }
 }
