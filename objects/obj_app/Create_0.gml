@@ -80,6 +80,7 @@ ui_focus = "";
 ui_tf_id = "";              // the text field being typed in, as ui_text_type knows it
 ui_tf_tail = "";            // its text after the caret (keyboard_string = the text before it)
 ui_tf_from = 0;             // the first letter (ui_textarea: line) it shows
+ui_tf_typed = "";           // Mac: keyboard_string as ui_text_type left it (letters pressed with Cmd are dropped)
 ui_key_held = -1;           // ui_key_repeat: the key held, and when it counts again
 ui_key_next = 0;
 ui_focus_claimed = false;

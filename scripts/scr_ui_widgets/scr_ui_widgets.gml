@@ -517,12 +517,47 @@ function ui_key_repeat(_key)
     return false;
 }
 
+/// True while Ctrl is held, or Cmd on a Mac (key codes 91 and 92 there): for the shortcuts
+function ctrl_held()
+{
+    if (keyboard_check(vk_control)) { return true; }
+    return (os_type == os_macosx && (keyboard_check(91) || keyboard_check(92)));
+}
+
+/// The name of that key, for help text
+function ctrl_name()
+{
+    if (os_type == os_macosx) { return "Cmd"; }
+    return "Ctrl";
+}
+
+/// Mac: takes out of keyboard_string what macOS puts in for the keys that move the caret (code
+/// points F700 to F8FF), and letters pressed with Cmd (they are shortcuts)
+function ui_text_mac_keys()
+{
+    if (os_type != os_macosx) { return; }
+    var _held = (keyboard_check(91) || keyboard_check(92));
+    if (_held && string_length(keyboard_string) > string_length(ui_tf_typed) && string_copy(keyboard_string, 1, string_length(ui_tf_typed)) == ui_tf_typed)
+    {
+        keyboard_string = ui_tf_typed;
+    }
+    var _s = keyboard_string;
+    var _out = "";
+    for (var i = 1; i <= string_length(_s); i++)
+    {
+        var _o = ord(string_char_at(_s, i));
+        if (_o < 0xF700 || _o > 0xF8FF) { _out += string_char_at(_s, i); }
+    }
+    if (_out != _s) { keyboard_string = _out; }
+}
+
 /// Puts the caret of the field being typed in after letter _c of _v
 function ui_text_caret(_v, _c)
 {
     var _k = clamp(_c, 0, string_length(_v));
     keyboard_string = string_copy(_v, 1, _k);
     ui_tf_tail = string_delete(_v, 1, _k);
+    ui_tf_typed = keyboard_string;
 }
 
 /// The letter of _s nearest to _px pixels from its start (0 = before the first)
@@ -548,9 +583,11 @@ function ui_text_type(_id, _maxlen)
         ui_tf_id = _id;
         ui_tf_tail = "";
         ui_tf_from = 0;
+        ui_tf_typed = keyboard_string;
     }
-    // Ctrl+V pastes (one line - a licence key copied from a web page, say)
-    if (keyboard_check(vk_control) && keyboard_check_pressed(ord("V")) && clipboard_has_text())
+    ui_text_mac_keys();
+    // Ctrl+V (Cmd+V on a Mac) pastes (one line - a licence key copied from a web page, say)
+    if (ctrl_held() && keyboard_check_pressed(ord("V")) && clipboard_has_text())
     {
         var _clip = string_replace_all(string_replace_all(clipboard_get_text(), "\r", ""), "\n", " ");
         keyboard_string = string_replace_all(keyboard_string, chr(22), "") + string_trim(_clip);
@@ -566,6 +603,7 @@ function ui_text_type(_id, _maxlen)
     if (ui_key_repeat(vk_right)) { ui_text_caret(keyboard_string + ui_tf_tail, _n + 1); }
     if (keyboard_check_pressed(vk_home)) { ui_text_caret(keyboard_string + ui_tf_tail, 0); }
     if (keyboard_check_pressed(vk_end)) { ui_text_caret(keyboard_string + ui_tf_tail, _n + string_length(ui_tf_tail)); }
+    ui_tf_typed = keyboard_string;
     var _v = keyboard_string + ui_tf_tail;
     if (keyboard_check_pressed(vk_enter) || keyboard_check_pressed(vk_escape)) { ui_focus = ""; }
     return _v;

@@ -61,7 +61,7 @@ function find_build_static()
     find_put(_l, "Home page", "lives, score line, game over and win messages, example games", WS_HOME, "home", 0, "tab_0", "home project settings start studio");
     find_put(_l, "New project", "start an empty game", WS_HOME, "home", 0, "home_new", "create blank fresh game");
     find_put(_l, "Open a project", "a .adam file", WS_HOME, "home", 0, "home_open", "load file");
-    find_put(_l, "Save the project", "Ctrl+S", WS_HOME, "home", 0, "home_save", "write file save as");
+    find_put(_l, "Save the project", ctrl_name() + "+S", WS_HOME, "home", 0, "home_save", "write file save as");
     find_put(_l, "Example games", "finished games to play and take apart", WS_HOME, "home", 0, "home_example", "examples samples demo load");
     find_put(_l, "Community games", "games made by other people", WS_HOME, "home", 1, "home_comm", "shared discord");
     find_put(_l, "Submit your game", "show it to the community", WS_HOME, "home", 1, "home_submit", "share send discord");
@@ -612,6 +612,7 @@ function find_draw(_gw, _gh)
         find_sel = 0;
         keyboard_string = "";
     }
+    else if (ctrl_held()) { keyboard_string = ""; }      // (Mac: Cmd+F types an f as well)
     else if (keyboard_string != "")
     {
         var _add = "";
@@ -658,7 +659,7 @@ function find_draw(_gw, _gh)
     ui_rrect_rim(_x1, _y1, _x2, _y2, 12, global.TH.rim_top, global.TH.rim_bot, 0.9);
     ui_rrect_line(_x1, _y1, _x2, _y2, 12, global.TH.accent, 0.85, 1);
 
-    ui_text(_x1 + 18, _y1 + 22, "Find (Ctrl+F)", c_white, fa_left, fa_middle, global.f_bold, 1);
+    ui_text(_x1 + 18, _y1 + 22, "Find (" + ctrl_name() + "+F)", c_white, fa_left, fa_middle, global.f_bold, 1);
     ui_text(_x2 - 18, _y1 + 22, "Enter: jump   Esc: close", global.TH.text_dim, fa_right, fa_middle, global.f_small, 1);
 
     // Search field

@@ -16,7 +16,7 @@ function whatsnew_entries()
                 "Logic page: variables. The new Variables tab holds up to 8 numbers of your own, such as gold or keys. Rules can add, take, set or roll them, WHEN a variable becomes a number, and IF lines can check them. They last the whole game.",
                 "UI page, HUD: show a variable as a number, a bar or a row of icons. Health can be a bar too.",
                 "Actors page: bosses. Switch on 'This is a boss' for a name and a health bar on the screen, with its own music if you like. The level's song comes back when the boss is gone.",
-                "Find: press Ctrl+F, or the Find button at the top, and type what you are looking for. It finds pages, settings, rules and your own actors, sprites and songs, and takes you there.",
+                "Find: press Cmd+F, or the Find button at the top, and type what you are looking for. It finds pages, settings, rules and your own actors, sprites and songs, and takes you there.",
                 "A1200: scrolling games with 64 colours, such as Nebula Strike and Jade Serpent, are now drawn correctly. Build your game again to get the fix.",
                 "Undo keeps your rules, HUD and bosses on the right variables, songs and actors, whichever page you undo on."
             ]

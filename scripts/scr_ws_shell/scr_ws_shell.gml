@@ -238,7 +238,7 @@ function draw_topbar(_gw)
     if (_learn >= 2 && _learn < 2 + array_length(les_defs)) { lesson_start(_learn - 2); }
     if (_learn == 2 + array_length(les_defs)) { whatsnew_open(true); }
     _rx -= _findw + 6;
-    if (ui_button("top_find", _rx, 14, _findw, 32, "Find", "Find (Ctrl+F)|Search any page, feature, lesson, actor, sound or item and jump straight to it.", BTN_NORMAL))
+    if (ui_button("top_find", _rx, 14, _findw, 32, "Find", "Find (" + ctrl_name() + "+F)|Search any page, feature, lesson, actor, sound or item and jump straight to it.", BTN_NORMAL))
     {
         find_toggle();
     }
@@ -305,7 +305,7 @@ function shortcuts_step()
     if (whatsnew_active) { return; }
     if (submit_active || crash_active) { return; }
     if (dlg_active) { return; }
-    var _ctrl = keyboard_check(vk_control);
+    var _ctrl = ctrl_held();        // (Cmd too on a Mac)
     if (_ctrl && keyboard_check_pressed(ord("F"))) { find_toggle(); return; }
     if (find_open) { return; }
     if (_ctrl && keyboard_check_pressed(ord("Z"))) { undo_do(); }
