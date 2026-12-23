@@ -766,8 +766,8 @@ function music_library_panel(_x1, _y1, _x2, _y2)
         ui_text(_x1 + 20, _help_y + 11, "NOTE SHORTCUTS", global.TH.text_faint, fa_left, fa_middle, global.f_small, 1);
         ui_text(_x1 + 20, _help_y + 28, "Drag: move note   Alt: audition", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
         ui_text(_x1 + 20, _help_y + 45, "Circle: bend   Space: Listen", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
-        ui_text(_x1 + 20, _help_y + 62, "Ctrl-drag: copy note / select box", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
-        ui_text(_x1 + 20, _help_y + 79, "Ctrl+C: copy   Ctrl+V: paste", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+        ui_text(_x1 + 20, _help_y + 62, ctrl_name() + "-drag: copy note / select box", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
+        ui_text(_x1 + 20, _help_y + 79, ctrl_name() + "+C: copy   " + ctrl_name() + "+V: paste", global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
     }
     else
     {
@@ -1414,7 +1414,7 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
     if (!_drums && ui_hit(_ex1, _ey1, _ex2, _ey2))
     {
         mus_ed_keys_hover = true;
-        if (ui_focus == "" && !keyboard_check(vk_control))
+        if (ui_focus == "" && !ctrl_held())
         {
             var _key_snaps = [32, 16, 8, 4];   // 1 = shortest step ... 4 = longest
             for (var _ks = 0; _ks < 4; _ks++)
@@ -1498,8 +1498,8 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
         _off = clamp(_off, 0, max(0, _content - (_gy2 - _gy1)));
         ds_map_replace(ui_scroll, _sid, _off);
     }
-    var _grid_note = "Snap sets where new notes go and how long they last (keys 1-4; hold Alt for no snap). Shift-drag a note's right edge to resize; Ctrl+D deselects.";
-    ui_register("mus_ed_grid", _sx, _gy1, _sx2, _gy2, "Notes|" + _grid_note + " Ctrl-drag a box to select touched notes, Ctrl+C to copy them (or the note under the mouse), Ctrl-drag a note to clone it, Ctrl+V to paste at the mouse. Paste replaces occupied time slots. Drag a note to move it or its circle to connect a bend.");
+    var _grid_note = "Snap sets where new notes go and how long they last (keys 1-4; hold Alt for no snap). Shift-drag a note's right edge to resize; " + ctrl_name() + "+D deselects.";
+    ui_register("mus_ed_grid", _sx, _gy1, _sx2, _gy2, "Notes|" + _grid_note + " " + ctrl_name() + "-drag a box to select touched notes, " + ctrl_name() + "+C to copy them (or the note under the mouse), " + ctrl_name() + "-drag a note to clone it, " + ctrl_name() + "+V to paste at the mouse. Paste replaces occupied time slots. Drag a note to move it or its circle to connect a bend.");
     var _hr = -1;
     var _hs = -1;
     if (ui_hit(_sx, _gy1, _sx2, _gy2))
@@ -1530,7 +1530,7 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
         if (_drums) { _on_note = (_lp.notes[_hs] > 0 && _lp.insts[_hs] == _rows[_hr]); }
         else { _on_note = (_lp.notes[_hs] == _rows[_hr]); }
     }
-    if (ui_pressed && keyboard_check(vk_control) && _hr >= 0 && !_on_note)
+    if (ui_pressed && ctrl_held() && _hr >= 0 && !_on_note)
     {
         ui_take_click();
         ui_focus = "";
@@ -1552,7 +1552,7 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
             [mus_ed_select_start[0], mus_ed_select_start[1], mus_ed_select_end[0], mus_ed_select_end[1]]);
         if (!ui_held) { mus_ed_select_drag = false; }
     }
-    if (!_select_this_frame && ui_focus == "" && ui_can_input() && keyboard_check(vk_control))
+    if (!_select_this_frame && ui_focus == "" && ui_can_input() && ctrl_held())
     {
         if (keyboard_check_pressed(ord("D")) && !mus_ed_note_drag) { mus_ed_selected = array_create(MUS_STEPS, false); }
         if (keyboard_check_pressed(ord("C")))
@@ -1571,7 +1571,7 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
                 mus_ed_clip = _copied;
                 toast("Copied " + string(array_length(_copied.notes)) + " notes", 0);
             }
-            else { toast("Hover a note or Ctrl-drag a box over some notes first", 0); }
+            else { toast("Hover a note or " + ctrl_name() + "-drag a box over some notes first", 0); }
         }
         if (keyboard_check_pressed(ord("V")) && _hr >= 0)
         {
@@ -1844,7 +1844,7 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
 
     // The circle extends beyond its cell. Capture its whole hit area before
     // considering an empty cell, so grabbing its outer edge cannot paint a note.
-    if (ui_pressed && !mus_ed_note_drag && !keyboard_check(vk_control) && _hit_handle_step >= 0)
+    if (ui_pressed && !mus_ed_note_drag && !ctrl_held() && _hit_handle_step >= 0)
     {
         _hs = _hit_handle_step;
         _hr = _hit_handle_row;
@@ -1910,7 +1910,7 @@ function music_editor(_ex1, _ey1, _ex2, _ey2, _song)
             if (_on2)
             {
                 mus_ed_note_drag = true;
-                mus_ed_note_copy = keyboard_check(vk_control);
+                mus_ed_note_copy = ctrl_held();
                 mus_ed_note_group = (mus_ed_selected[_hs] && !mus_ed_note_copy);
                 mus_ed_note_src = [_hs, _hr];
                 mus_ed_note_pitch = _lp.notes[_hs];

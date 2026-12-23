@@ -35,7 +35,7 @@ function ws_sound_draw(_x1, _y1, _x2, _y2)
     if (ui_button("snd_kind_1", _fx + _kw + 8, _y + 18, _kw, 32, "Sample", "Sampled sound|Import a WAV - a voice, a drum hit, a real explosion - then crunch it down for Paula with the rate and bit settings.", _k1)) { set_val(_s, "kind", 1, "sndkind" + string(current_time)); }
     if (ui_button("snd_kind_2", _fx + (_kw + 8) * 2, _y + 18, _kw, 32, "Patch", "Patch synth|A big synth: three oscillators with sync, ring and FM, a resonant filter, envelopes, LFOs, modulation and effects. ADAM renders it into a sample - one-shot or with a looped sustain for music.", _k2)) { set_val(_s, "kind", 2, "sndkind" + string(current_time)); }
     _y += 62;
-    if (keyboard_check_pressed(vk_space) && ui_focus == "" && ui_can_input() && !keyboard_check(vk_control)) { sfx_preview_play(_s); }
+    if (keyboard_check_pressed(vk_space) && ui_focus == "" && ui_can_input() && !ctrl_held()) { sfx_preview_play(_s); }
     if (_s.kind == 1)
     {
         sound_sample_panel(_s, _fx, _y, _colw, _cx1, _x2, _y1, _y2);
@@ -478,7 +478,7 @@ function sound_sample_keyboard(_s, _px, _py, _width, _height)
     var _play_note = -1;
     var _play_key = -1;
     var _mouse = false;
-    if (ui_focus == "" && ui_can_input() && !keyboard_check(vk_control) && !keyboard_check(vk_alt))
+    if (ui_focus == "" && ui_can_input() && !ctrl_held() && !keyboard_check(vk_alt))
     {
         for (var _key = 0; _key < array_length(_keys); _key++)
         {
