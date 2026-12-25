@@ -57,7 +57,7 @@
 ;     end / text      end_screen, wait_fire, the engine's texts and font, message boxes
 ;                     act_dialog / dl_*, variables vars_reset .. act_vrnd, level_text, centre_text, big_text
 ;     helpers         actor_rec, rand
-;     palettes        pal_ncol, level_pal, pal_switch, pal_tick
+;     palettes        pal_ncol, level_pal, pal_switch, pal_tick; colour cycling: cyc_* (after setcol)
 ;     copper sky      build_grad, rgb12
 ;     music / disk 2  init_music, music_play, disk2_init .. decode_track (own
 ;                     floppy loader), music_stop, level_music, play_sfx
@@ -132,6 +132,8 @@ LG_VARS     equ 60         ; VAR_MAX words (version 29, only then): the value ea
 LG_SPD      equ 56         ; long (version 26): offset of the level speeds table (LSP_*), 0 = every level uses A_SPD
 LG_BOSS     equ 76         ; long (version 30): offset of the boss table (BO_*), 0 = no bosses
 LG_KEY2     equ 80         ; 2 raw key codes (version 32, only then): the second button's keys; $ff = none
+                           ;   then a word: 1 = nothing uses the second button (a version 33 block without one)
+LG_CYC      equ 84         ; long (version 33, only then): offset of the colour cycles (CY_*)
 LG_SIZE     equ 60
 ; boss table: a word (how many, up to MAX_ACT), then for each, in actor order:
 BO_ACT      equ 0          ; word: the actor
@@ -243,6 +245,14 @@ PS_N        equ 0          ; word: named palettes
 PS_LEVEL    equ 2          ; 10 bytes: the palette each level starts with
 PS_OFFS     equ 12         ; PS_N longs: offset of each palette - a word count, then
                            ; { colour index word, 0 word, $00RRGGBB long } each
+; colour cycling (version 33, LG_CYC): a word count (up to CYC_MAX), then these: a run of
+; backdrop colours whose colours move one place on every CY_RATE frames, round and round
+CYC_MAX     equ 4
+CY_LO       equ 0          ; the first colour (never 0)
+CY_N        equ 2          ; how many (2 or more)
+CY_RATE     equ 4          ; frames for a step
+CY_BACK     equ 6          ; 0 = up the palette, 1 = down it
+CY_SIZE     equ 8
 PAL_FADE    equ 128        ; colours a palette can change (the A1200 backdrop's 128)
 
 ; title and end screens (version 27, H_SCREENS): one picture sheet with its own
@@ -658,7 +668,7 @@ v_score     rs.l 1
 v_bg        rs.l 1
 v_pfade     rs.w 1         ; palette fade: frames left, 0 = none
 v_pftot     rs.w 1         ; and how many it takes
-v_cophold   rs.w 1         ; setcol: the caller holds the copper (AGA with a copper sky)
+v_palout    rs.w 1         ; 1 = v_colhi / v_collo have colours the registers do not (pal_flush)
 v_d2song    rs.w 1         ; disk 2: the song in the buffer, -1 = none
 v_d2map     rs.l 1         ; disk 2: the level map in the map buffer (its table entry, bit 31 set), -1 = none
 v_d2drv     rs.w 1         ; the drive disk 2 was last found in, -1 = not yet
@@ -666,6 +676,13 @@ v_dcyl      rs.w 4         ; each drive's head: cylinder, -1 = not known
 v_curpal    rs.l PAL_FADE  ; the backdrop colours shown now
 v_frompal   rs.l PAL_FADE  ; a fade goes from these ...
 v_tgtpal    rs.l PAL_FADE  ; ... to these
+v_cyc       rs.l 1         ; colour cycles: their list (CY_*, after its count), 0 = none
+v_cycnum    rs.w 1         ;   how many
+v_cycw      rs.w CYC_MAX   ;   frames until each one's next step
+v_cyco      rs.w CYC_MAX   ;   how many places it has moved
+v_cycmap    rs.b PAL_FADE  ;   1 = this colour is in one: only cyc_put sets it
+v_colhi     rs.w PAL_FADE  ; what each backdrop colour's register holds, or is to hold: $0RGB
+v_collo     rs.w PAL_FADE  ;   and the low nibbles (AGA)
 v_rand      rs.l 1
 v_logic     rs.l 1         ; logic block address (LG_*), 0 = none
 v_counter   rs.w 1         ; DO 32 adds one, WHEN 21 fires at n and starts it again
@@ -1130,6 +1147,9 @@ init_display:
             move.w  #0,v_btn2(a5)
             cmp.w   #32,H_VERSION(a4)
             blo.s   .nob2
+            move.l  d0,a0
+            tst.w   LG_KEY2+2(a0)
+            bne.s   .nob2
             move.w  #1,v_btn2(a5)
             move.w  #$ff00,$34(a6)          ; POTGO: the button lines pulled high (a press pulls one low)
 .nob2       cmp.w   #30,H_VERSION(a4)
@@ -1139,7 +1159,7 @@ init_display:
             beq.s   .nobos
             add.l   a4,d1
             move.l  d1,v_bosstab(a5)
-.nobos
+.nobos      bsr     cyc_init
             lea     font(pc),a0                 ; text: the built-in font, no shadow
             move.l  a0,v_font(a5)
             move.w  #-1,v_shadow(a5)
@@ -1578,6 +1598,7 @@ draw_terrain:
 ; colour 0 into v_bg, and stops any fade (v_pfade 0).
 ; In: a4, a5. Changes d0-d6, a0, a2. Called by game_restart.
 init_palette:
+            bsr     cyc_reset
             move.w  #0,v_pfade(a5)          ; the colours shown now: the main palette
             bsr     pal_ncol                ; d5 = colours a palette can change (at most PAL_FADE)
             move.l  H_PAL(a4),d0
@@ -1915,7 +1936,10 @@ clear_state:
 ;  d0.w = colour index 0..255   d1.l = $00RRGGBB
 ; ============================================================================
 setcol:
-            movem.l d0-d4,-(sp)
+            cmp.w   #PAL_FADE,d0
+            bhs.s   .nt
+            bsr     coltab                  ; (so that pal_flush writes the same again)
+.nt         movem.l d0-d4,-(sp)
             move.w  d0,d2
             and.w   #31,d2
             add.w   d2,d2
@@ -1939,8 +1963,6 @@ setcol:
             bra.s   .done
 .aga        tst.l   H_GRAD(a4)              ; the copper sky writes BPLCON3 on every
             beq.s   .bank                   ; line: hold the copper while we use it
-            tst.w   v_cophold(a5)
-            bne.s   .bank
             move.w  #$0080,$96(a6)          ; DMACON: copper off (it keeps its place)
 .bank       move.w  d0,d3                   ; bank select
             lsr.w   #5,d3
@@ -1965,19 +1987,278 @@ setcol:
             move.w  #$0c00,$106(a6)
             tst.l   H_GRAD(a4)
             beq.s   .done
-            tst.w   v_cophold(a5)
-            bne.s   .done
             move.w  #$8080,$96(a6)          ; copper on again
 .done       movem.l (sp)+,d0-d4
+            rts
+
+; Many colours at once (palette fades, colour cycling) are worked out first, into v_colhi /
+; v_collo, and pal_flush then writes them all in a few lines at the start of the next frame.
+; With setcol for each the copper was held for a third of a screen on AGA with a copper sky:
+; past the top of the frame, so the bitplane pointers came late and the picture rolled down.
+; coltab: backdrop colour d0.w (0..PAL_FADE - 1) = d1 ($00RRGGBB), for pal_flush. Keeps all registers
+coltab:     movem.l d0/d2-d3/a0,-(sp)
+            lea     v_colhi(a5),a0
+            add.w   d0,d0
+            add.w   d0,a0
+            move.l  d1,d2
+            lsr.l   #8,d2
+            move.w  d2,d3
+            and.w   #$00f0,d3               ; green
+            lsr.w   #4,d2
+            and.w   #$0f00,d2               ; red
+            or.w    d3,d2
+            move.w  d1,d3
+            lsr.w   #4,d3
+            and.w   #$000f,d3               ; blue
+            or.w    d3,d2
+            move.w  d2,(a0)
+            move.l  d1,d2
+            lsr.l   #8,d2
+            and.w   #$0f00,d2               ; the same of the low nibbles
+            move.w  d1,d3
+            lsr.w   #4,d3
+            and.w   #$00f0,d3
+            or.w    d3,d2
+            move.w  d1,d3
+            and.w   #$000f,d3
+            or.w    d3,d2
+            move.w  d2,v_collo-v_colhi(a0)
+            move.w  #1,v_palout(a5)
+            movem.l (sp)+,d0/d2-d3/a0
+            rts
+
+; Writes the backdrop colours to their registers when some have changed. Not colour 0: with a
+; copper sky it is the border's too, and what changes it writes it. Called just after wait_vbl
+; (frame, wait_fire ...). Nothing while a title / end screen's picture has its own colours.
+; Keeps all registers
+pal_flush:  tst.w   v_palout(a5)
+            beq     .r
+            tst.w   v_scron(a5)
+            bne     .r
+            movem.l d0-d5/a0-a2,-(sp)
+            move.w  #0,v_palout(a5)
+            bsr     pal_ncol                ; d5 = colours
+            lea     v_colhi(a5),a0
+            btst    #0,H_FLAGS+1(a4)
+            bne.s   .aga
+            addq.l  #2,a0
+            lea     $182(a6),a1
+            subq.w  #2,d5
+            bmi.s   .out
+.o          move.w  (a0)+,(a1)+
+            dbf     d5,.o
+            bra.s   .out
+.aga        tst.l   H_GRAD(a4)              ; the copper sky writes BPLCON3 too
+            beq.s   .nh
+            move.w  #$0080,$96(a6)
+.nh         move.w  #$0c00,d3               ; BPLCON3: bank 0
+            moveq   #2,d2                   ; d2 = the bank's first colour x 2 (0 is left out)
+.bank       moveq   #32,d4
+            cmp.w   d4,d5
+            bhs.s   .n
+            move.w  d5,d4
+.n          sub.w   d4,d5
+            move.w  d2,d0
+            lsr.w   #1,d0
+            sub.w   d0,d4
+            subq.w  #1,d4                   ; d4 = colours of this bank - 1
+            move.w  d3,$106(a6)
+            lea     $180(a6),a1
+            add.w   d2,a1
+            lea     0(a0,d2.w),a2
+            move.w  d4,d0
+.h          move.w  (a2)+,(a1)+
+            dbf     d0,.h
+            move.w  d3,d0
+            or.w    #$0200,d0               ; LOCT
+            move.w  d0,$106(a6)
+            lea     $180(a6),a1
+            add.w   d2,a1
+            lea     v_collo-v_colhi(a0),a2
+            add.w   d2,a2
+.l          move.w  (a2)+,(a1)+
+            dbf     d4,.l
+            lea     64(a0),a0
+            moveq   #0,d2
+            add.w   #$2000,d3
+            tst.w   d5
+            bne.s   .bank
+            move.w  #$0c00,$106(a6)
+            tst.l   H_GRAD(a4)
+            beq.s   .out
+            move.w  #$8080,$96(a6)
+.out        movem.l (sp)+,d0-d5/a0-a2
+.r          rts
+
+; ----------------------------------------------------------------------------
+; Colour cycling (version 33, LG_CYC; Backdrop page, Cycling tab): the colours of a run of
+; palette numbers move round, as Deluxe Paint's. v_curpal keeps every colour in its own place
+; (fades and named palettes work on that); only the colour registers are moved, by v_cyco
+; places, so pal_tick leaves v_cycmap's colours to cyc_put. pal_flush writes them next frame.
+; ----------------------------------------------------------------------------
+; Once, from init_display: the list and v_cycmap. Changes d1, d2, a0, a1
+cyc_init:   move.l  #0,v_cyc(a5)
+            lea     v_cycmap(a5),a1
+            moveq   #PAL_FADE/4-1,d1
+.clr        move.l  #0,(a1)+
+            dbf     d1,.clr
+            cmp.w   #33,H_VERSION(a4)
+            blo.s   .r
+            move.l  v_logic(a5),a0
+            move.l  LG_CYC(a0),d1
+            beq.s   .r
+            lea     0(a4,d1.l),a0
+            move.w  (a0)+,d1
+            beq.s   .r
+            move.w  d1,v_cycnum(a5)
+            move.l  a0,v_cyc(a5)
+            subq.w  #1,d1
+.lp         lea     v_cycmap(a5),a1
+            add.w   CY_LO(a0),a1
+            move.w  CY_N(a0),d2
+            subq.w  #1,d2
+.m          move.b  #1,(a1)+
+            dbf     d2,.m
+            addq.l  #CY_SIZE,a0
+            dbf     d1,.lp
+.r          rts
+
+; every colour in its own place again (init_palette has just written them so). Keeps all registers
+cyc_reset:  tst.l   v_cyc(a5)
+            beq.s   .r
+            movem.l d1/a0-a2,-(sp)
+            move.l  v_cyc(a5),a0
+            lea     v_cycw(a5),a1
+            lea     v_cyco(a5),a2
+            move.w  v_cycnum(a5),d1
+            subq.w  #1,d1
+.lp         move.w  CY_RATE(a0),(a1)+
+            move.w  #0,(a2)+
+            addq.l  #CY_SIZE,a0
+            dbf     d1,.lp
+            movem.l (sp)+,d1/a0-a2
+.r          rts
+
+; Each frame (frame, wait_fire): the cycles whose time has come move a step. They stand still
+; while the game does (pause, space bar menu, a message box) and while a title / end screen's
+; picture shows its own colours. Keeps all registers
+cyc_tick:   tst.l   v_cyc(a5)
+            beq.s   .r
+            tst.w   v_paused(a5)
+            bne.s   .r
+            tst.w   v_menu(a5)
+            bne.s   .r
+            tst.w   v_scron(a5)
+            bne.s   .r
+            movem.l d0-d7/a0-a2,-(sp)
+            move.l  v_cyc(a5),a2
+            move.w  v_cycnum(a5),d7
+            subq.w  #1,d7
+            moveq   #0,d6                   ; d6 = 2 x the cycle's number
+.lp         lea     v_cycw(a5),a0
+            subq.w  #1,0(a0,d6.w)
+            bgt.s   .nx
+            move.w  CY_RATE(a2),0(a0,d6.w)
+            lea     v_cyco(a5),a0
+            move.w  0(a0,d6.w),d0
+            addq.w  #1,d0
+            cmp.w   CY_N(a2),d0
+            blo.s   .in
+            moveq   #0,d0
+.in         move.w  d0,0(a0,d6.w)
+            bsr.s   cyc_put
+.nx         addq.l  #CY_SIZE,a2
+            addq.w  #2,d6
+            dbf     d7,.lp
+            movem.l (sp)+,d0-d7/a0-a2
+.r          rts
+
+; all of them again from v_curpal (pal_tick has changed it). Keeps all registers
+cyc_all:    tst.l   v_cyc(a5)
+            beq.s   .r
+            movem.l d0-d4/d6-d7/a0-a2,-(sp)
+            move.l  v_cyc(a5),a2
+            move.w  v_cycnum(a5),d7
+            subq.w  #1,d7
+            moveq   #0,d6
+.lp         bsr.s   cyc_put
+            addq.l  #CY_SIZE,a2
+            addq.w  #2,d6
+            dbf     d7,.lp
+            movem.l (sp)+,d0-d4/d6-d7/a0-a2
+.r          rts
+
+; the colours of cycle a2 (d6 = 2 x its number) where they are now. Changes d0-d4, a0, a1
+cyc_put:    move.w  CY_LO(a2),d0            ; d0 = register, d3 = the place in the run it shows
+            move.w  CY_N(a2),d2
+            lea     v_cyco(a5),a0
+            move.w  0(a0,d6.w),d3
+            tst.w   CY_BACK(a2)
+            bne.s   .go
+            neg.w   d3                      ; up: colour 0 of the run is d3 places on
+            beq.s   .go
+            add.w   d2,d3
+.go         lea     v_curpal(a5),a1
+            move.w  d0,d1
+            lsl.w   #2,d1
+            add.w   d1,a1
+            move.w  d2,d4
+            subq.w  #1,d4
+.c          move.w  d3,d1
+            lsl.w   #2,d1
+            move.l  0(a1,d1.w),d1
+            bsr     coltab
+            addq.w  #1,d0
+            addq.w  #1,d3
+            cmp.w   d2,d3
+            blo.s   .nw
+            moveq   #0,d3
+.nw         dbf     d4,.c
+            rts
+
+; d0.w = backdrop colour -> d1 = $00RRGGBB in its register now (dl_cop). Keeps the others
+cyc_shown:  movem.l d0/d2-d3/d6-d7/a0-a2,-(sp)
+            tst.l   v_cyc(a5)
+            beq.s   .get
+            move.l  v_cyc(a5),a2
+            lea     v_cyco(a5),a0
+            move.w  v_cycnum(a5),d7
+            subq.w  #1,d7
+.lp         move.w  (a0)+,d3
+            move.w  d0,d2
+            sub.w   CY_LO(a2),d2
+            cmp.w   CY_N(a2),d2             ; (unsigned: below the run too)
+            bhs.s   .nx
+            tst.w   CY_BACK(a2)
+            bne.s   .dn
+            sub.w   d3,d2
+            bpl.s   .in
+            add.w   CY_N(a2),d2
+            bra.s   .in
+.dn         add.w   d3,d2
+            cmp.w   CY_N(a2),d2
+            blo.s   .in
+            sub.w   CY_N(a2),d2
+.in         add.w   CY_LO(a2),d2
+            move.w  d2,d0
+            bra.s   .get
+.nx         addq.l  #CY_SIZE,a2
+            dbf     d7,.lp
+.get        lea     v_curpal(a5),a0
+            lsl.w   #2,d0
+            move.l  0(a0,d0.w),d1
+            movem.l (sp)+,d0/d2-d3/d6-d7/a0-a2
             rts
 
 ; ============================================================================
 ;  one frame of game
 ; ============================================================================
 frame:
+            bsr     pal_flush               ; the colours the last frame worked out
             bsr     bob_flip                ; BOBs: show last frame's drawing (copper idle here too)
             bsr     shake_tick              ; DO 51: the display's next jolt
             bsr     pal_tick                ; a palette fading in
+            bsr     cyc_tick                ; cycling colours: their next step
             addq.w  #1,v_anim(a5)
             move.l  #0,v_jumped(a5)
             move.l  #0,v_aended(a5)
@@ -3582,6 +3863,10 @@ ui_panel_blit_l:
             bra     ui_panel_blit
 level_music_l:
             bra     level_music
+wait_vbl_l: bra     wait_vbl
+restore_backdrop_l:
+            bra     restore_backdrop
+tool_rec_l: bra     tool_rec
 
 ; back to the normal display (title, level cards, messages)
 scroll_off: tst.w   v_scr(a5)
@@ -10506,14 +10791,20 @@ scr_close:  tst.w   v_scron(a5)
 ; waits for fire to be released, pressed and released again
 wait_fire:
 .wr         bsr     wait_vbl
+            bsr     pal_flush
+            bsr     cyc_tick                ; (cycling colours go on behind the title and the cards)
             bsr     read_key
             bsr     fire_down
             bne.s   .wr
 .wp         bsr     wait_vbl
+            bsr     pal_flush
+            bsr     cyc_tick
             bsr     read_key
             bsr     fire_down
             beq.s   .wp
 .wu         bsr     wait_vbl
+            bsr     pal_flush
+            bsr     cyc_tick
             bsr     read_key
             bsr     fire_down
             bne.s   .wu
@@ -10591,6 +10882,7 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
             bsr     dl_clear
             bsr     dl_cop                  ; -> a0 = the copper list with the box
             bsr     wait_vbl
+            bsr     pal_flush               ; (it was made for these colours)
             move.l  a0,$80(a6)              ; COP1LC: from the next frame
             move.w  #-1,v_dlprev(a5)        ; whatever is held now is not a press
             move.w  #DL_WAIT,v_dlwait(a5)
@@ -11009,10 +11301,12 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
             move.w  d4,(a1)+
             move.w  #$0102,(a1)+
             move.w  d5,(a1)+
-            move.l  v_curpal+4(a5),d1
+            moveq   #1,d0
+            bsr     cyc_shown
             move.w  #$0182,d0
             bsr.s   .colour
-            move.l  v_curpal+12(a5),d1
+            moveq   #3,d0
+            bsr     cyc_shown
             move.w  #$0186,d0
             bsr.s   .colour
 .cx         addq.w  #2,d6
@@ -11510,6 +11804,8 @@ level_pal:  movem.l d0-d1/a0,-(sp)
             move.b  PS_LEVEL(a0,d1.w),d0
             moveq   #0,d1
             bsr     pal_switch
+            bsr     wait_vbl
+            bsr     pal_flush
 .r          movem.l (sp)+,d0-d1/a0
             rts
 
@@ -11560,7 +11856,7 @@ pal_switch:
             move.w  d1,v_pfade(a5)
             cmp.w   #1,d1
             bne.s   .out
-            bsr     pal_tick                ; at once
+            bsr     pal_tick                ; at once (shown by the next pal_flush)
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 
@@ -11568,7 +11864,7 @@ pal_switch:
 pal_tick:
             tst.w   v_pfade(a5)
             beq     .r
-            movem.l d0-d7/a0-a2,-(sp)
+            movem.l d0-d7/a0-a3,-(sp)
             move.w  v_pftot(a5),d7
             move.w  d7,d6
             sub.w   v_pfade(a5),d6
@@ -11578,13 +11874,8 @@ pal_tick:
             lea     v_frompal(a5),a0
             lea     v_tgtpal(a5),a1
             lea     v_curpal(a5),a2
-            move.w  #1,v_cophold(a5)        ; AGA with a sky: the copper waits once, not per colour
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .go
-            tst.l   H_GRAD(a4)
-            beq.s   .go
-            move.w  #$0080,$96(a6)
-.go         moveq   #0,d0                   ; colour index
+            lea     v_cycmap(a5),a3
+            moveq   #0,d0                   ; colour index
 .c          move.l  (a0)+,d1
             move.l  (a1)+,d2
             moveq   #0,d4
@@ -11597,22 +11888,21 @@ pal_tick:
             cmp.l   (a2),d4
             beq.s   .same
             move.l  d4,(a2)
-            move.l  d4,d1
-            bsr     setcol
-            tst.w   d0
+            tst.b   0(a3,d0.w)              ; a cycling colour: cyc_all, below
             bne.s   .same
+            move.l  d4,d1
+            tst.w   d0
+            beq.s   .zero
+            bsr     coltab
+            bra.s   .same
+.zero       bsr     setcol
             move.l  d4,v_bg(a5)             ; colour 0: a flash comes back to it
 .same       addq.l  #4,a2
             addq.w  #1,d0
             cmp.w   d5,d0
             blt.s   .c
-            move.w  #0,v_cophold(a5)
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .done
-            tst.l   H_GRAD(a4)
-            beq.s   .done
-            move.w  #$8080,$96(a6)
-.done       movem.l (sp)+,d0-d7/a0-a2
+            bsr     cyc_all
+            movem.l (sp)+,d0-d7/a0-a3
 .r          rts
 ; one gun: d1 = from, d2 = to, d3 = its shift -> ORed into d4
 .comp       movem.l d1-d2,-(sp)
@@ -12037,7 +12327,7 @@ song_fetch:
             bsr     say
             bsr     wait_fire
 .done       bsr     drive_off
-            bsr     restore_backdrop
+            bsr     restore_backdrop_l
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 
@@ -12071,13 +12361,13 @@ disk2_find:
             moveq   #15,d2
             bsr     say
 .wait       moveq   #24,d6                  ; half a second, then look again
-.w          bsr     wait_vbl
+.w          bsr     wait_vbl_l
             dbf     d6,.w
             bra.s   .again
 .found      move.w  d0,v_d2drv(a5)
             tst.w   d7
             beq.s   .r
-            bsr     restore_backdrop        ; the request goes
+            bsr     restore_backdrop_l        ; the request goes
 .r          movem.l (sp)+,d1-d7/a0-a3
             rts
 
@@ -12873,7 +13163,7 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
 .ntl        cmp.w   #6,d6
             bne.s   .nto
             move.l  v_tiles(a5),a0          ; the tool's name, 8 letters
-            bsr     tool_rec
+            bsr     tool_rec_l
             lea     TL_NAME(a1),a0
             moveq   #7,d4
 .tl         moveq   #0,d0
@@ -13356,7 +13646,7 @@ tool_kind:  moveq   #-1,d0
             move.l  v_tiles(a5),a0
             tst.w   T_NTOOL(a0)
             beq.s   .x
-            bsr     tool_rec
+            bsr     tool_rec_l
             moveq   #0,d0
             move.b  TL_ACT+1(a1),d0
 .x          movem.l (sp)+,d4/a0-a1
@@ -13384,7 +13674,7 @@ weapon_tick:
             beq     .out
             tst.w   T_NTOOL(a0)
             beq     .out
-            bsr     tool_rec
+            bsr     tool_rec_l
             cmp.b   #3,TL_ACT+1(a1)
             bne     .out
             tst.w   v_swcool(a5)

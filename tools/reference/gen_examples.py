@@ -848,13 +848,24 @@ def spr16_palette(p,att,owner):
     return pal
 
 def pal_nearest(p,rgb):
-    # as pal_nearest in scr_adf: nearest backdrop colour, never colour 0
-    best=1; bd=-1
-    for c in range(1,1<<p['depth']):
-        v=p['pal'][c]
-        d=(((v>>16)&255)-((rgb>>16)&255))**2*3+(((v>>8)&255)-((rgb>>8)&255))**2*4+((v&255)-(rgb&255))**2*2
-        if bd<0 or d<bd: bd=d; best=c
-    return best
+    # as pal_nearest in scr_adf: nearest backdrop colour, never colour 0, nor one that cycles
+    import ui_ref
+    ui_ref.CYCLING=cycling(p)
+    return ui_ref.pal_nearest(p['pal'],rgb,1<<p['depth'])
+
+def cycles_used(p):
+    # the colour cycles that go on the disk (scr_project cycles_used): [(first, how many, frames, down)]
+    n=1<<p['depth']; out=[]; taken=set()
+    for c in p.get('cycles',[])[:4]:
+        lo,hi=max(1,c['from']),min(n-1,c['to'])
+        run=set(range(lo,hi+1))
+        if hi<=lo or run&taken: continue
+        taken|=run
+        out.append((lo,hi-lo+1,max(3,min(50,c['rate'])),1 if c['back'] else 0))
+    return out
+
+def cycling(p):
+    return {k for lo,n,_,_ in cycles_used(p) for k in range(lo,lo+n)}
 
 def scroll_across(p):
     # the backdrop scrolls left or right (the fine scroll's early fetch takes sprite 7, as in a tile world)
@@ -1200,6 +1211,9 @@ def to_builder(p):
     bp['vars']=[v.get('start',0) for v in p.get('vars',[])[:8]]      # version 29: the variables' start values
     if p.get('levels_on'): bp['level_goal']=list(p.get('level_goal',[0]*10))[:10]   # version 23: a goal per level (0 = level 1's)
     if p.get('steady25'): bp['steady25']=True                  # H_FLAGS bit 3: every frame takes two
+    bp['cycles']=cycles_used(p)                                # version 33: colour cycling
+    import ui_ref
+    ui_ref.CYCLING=cycling(p)                                  # (the custom HUD's frame keeps off them)
     if p.get('hiscore_on'): bp['hiscore']=True                 # H_FLAGS bit 6: the high scores
     if p.get('pause_on') and 0x19 not in p.get('keys',[]): bp['pause']=True   # H_FLAGS bit 5: P pauses the game
     if p.get('disk2_music'):

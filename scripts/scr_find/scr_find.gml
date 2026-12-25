@@ -86,6 +86,7 @@ function find_build_static()
     find_put(_l, "Gradient tool", "dithered blends", WS_BACKDROP, "bd", 0, "bd_tool_6", "dither bayer blend shade");
     find_put(_l, "Number of colours", "of the backdrop", WS_BACKDROP, "bd", 0, "bd_depth", "bitplanes depth 16 32 64 128 palette");
     find_put(_l, "Copper sky", "a smooth gradient behind the backdrop", WS_BACKDROP, "bd", 1, "bd_tab_sky", "sunset raster rainbow gradient color neon lava");
+    find_put(_l, "Colour cycling", "moving water, lava and lights from a few colours", WS_BACKDROP, "bd", 3, "bd_tab_cyc", "color cycle animated palette water waterfall lava fire lights deluxe paint range rainbow neon");
     find_put(_l, "Palettes", "extra colours for night, a red alert, each level", WS_BACKDROP, "bd", 2, "bd_tab_pals", "palette switch fade named night colours colors");
     find_put(_l, "Tile map", "draw the world: tile worlds and shoot 'em up maps", WS_TILES, "tile", 0, "tile_tab_0", "tiles page world map level scroll platform");
     find_put(_l, "The game plays on", "the backdrop, a tile world or a shoot 'em up map", WS_TILES, "tile", 0, "tile_world", "switch tile world on shmup map scrolling");

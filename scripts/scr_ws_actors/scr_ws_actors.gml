@@ -2020,11 +2020,14 @@ function actor_bob_cols(_i)
 }
 
 /// pal_nearest for the editor's previews, which ask for the same colours every frame: the
-/// answers are kept until the backdrop palette or its number of colours changes
+/// answers are kept until the backdrop palette, its number of colours or its cycles change
 function pal_nearest_kept(_rgb, _ncol)
 {
-    if (near_ncol != _ncol || !array_equals(near_pal, proj.pal))
+    var _cyk = "";
+    for (var i = 0; i < array_length(proj.cycles); i++) { _cyk += string(proj.cycles[i].from) + "-" + string(proj.cycles[i].to) + " "; }
+    if (near_ncol != _ncol || near_cyc != _cyk || !array_equals(near_pal, proj.pal))
     {
+        near_cyc = _cyk;
         near_ncol = _ncol;
         near_pal = [];
         array_copy(near_pal, 0, proj.pal, 0, array_length(proj.pal));

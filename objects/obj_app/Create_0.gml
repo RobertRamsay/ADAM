@@ -197,6 +197,9 @@ bd_grad_to = 0;             // ADAM Pro: gradient tool's end colour
 bd_grad_range = false;      // ADAM Pro: gradient goes through the palette colours in between
 bd_panel = 0;
 bd_pview = 0;               // Palettes tab: the palette being edited / shown (0 = the main one)
+bd_cyc_sel = 0;             // Cycling tab: the cycle being edited
+bd_cyc_play = true;         //   and whether the picture moves there
+global.CYCLE_RATES = [3, 4, 5, 6, 8, 10, 12, 16, 25, 50];   // frames a step, 50 a second (engine.s CY_RATE)
 bd_pal_look = 0;            // its Quick look drop-down
 // 8 x 8 Bayer matrix for ordered dithering (values 0-63)
 global.BAYER8 = [
@@ -259,6 +262,7 @@ spr_imp_ckey = "";          // the settings they were worked out for
 sel_actor = 0;
 near_map = ds_map_create();     // pal_nearest_kept: a colour -> its nearest backdrop colour,
 near_pal = [];                  // for this palette
+near_cyc = "";                  // with these colour cycles
 near_ncol = 0;                  // and this many colours
 
 // Tiles page

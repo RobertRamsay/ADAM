@@ -13,6 +13,9 @@
 #macro SPR_BIG_H 64
 #macro PAL_MAX 128
 #macro SHAKE_MAX 8              // DO 51 Shake the screen: pixels at most, across and down (engine.s SHAKE_MAX)
+#macro CYCLE_RATE_MIN 3          // a cycle's fastest step, in frames: faster would flicker
+#macro CYCLE_RATE_MAX 50
+#macro CYCLE_MAX 4              // runs of backdrop colours that move round (Backdrop page, Cycling tab; engine.s CYC_MAX)
 #macro PALETTE_MAX 8            // named palettes (Backdrop page, DO 27 Switch palette, per level)
 #macro ITEM_MAX 16              // inventory items (Logic page, Items tab)
 #macro RECIPE_MAX 16            // recipes: item + item makes an item
@@ -1053,6 +1056,7 @@ function project_new()
         songs : [],                              // Phase 2 contract: 0..4 songs (Music page)
         level_song : array_create(LEVEL_MAX, -1), // Phase 2 contract: song per level, -1 = none
         palettes : [],                           // named palettes: { name, cols } - cols[i] = $RRGGBB or -1 (the main palette's)
+        cycles : [],                             // colour cycling: cycle_new { from, to, rate, back } (engine.s CY_*)
         level_pal : array_create(LEVEL_MAX, 0),  // the palette each level starts with: 0 main, k = palettes[k - 1]
         vars : [],                               // named variables (Logic page, Variables tab): var_new
         items : [],                              // inventory items (Logic page, Items tab): item_new
@@ -1472,6 +1476,22 @@ function project_from_loaded(_raw)
         }
     }
     _p.palettes = _pals;
+    // colour cycling (older files have none)
+    var _cys = [];
+    var _rcy = _raw[$ "cycles"];
+    if (is_array(_rcy))
+    {
+        for (var cy = 0; cy < min(CYCLE_MAX, array_length(_rcy)); cy++)
+        {
+            var _cs = _rcy[cy];
+            if (!is_struct(_cs) || !is_numeric(_cs[$ "from"]) || !is_numeric(_cs[$ "to"])) { continue; }
+            var _cn = cycle_new(floor(_cs[$ "from"]), floor(_cs[$ "to"]));
+            if (is_numeric(_cs[$ "rate"])) { _cn.rate = clamp(floor(_cs[$ "rate"]), CYCLE_RATE_MIN, CYCLE_RATE_MAX); }
+            _cn.back = (_cs[$ "back"] == true);
+            array_push(_cys, _cn);
+        }
+    }
+    _p.cycles = _cys;
     var _lpv = array_create(LEVEL_MAX, 0);
     var _lpr = _raw[$ "level_pal"];
     if (is_array(_lpr))
@@ -2057,6 +2077,59 @@ function palette_new(_name)
     return { name : _name, cols : array_create(PAL_MAX, -1) };
 }
 
+/// A colour cycle: the colours of palette numbers _a to _b move round, a place every rate
+/// frames; back = down the palette. Colour 0 (the border) never cycles
+function cycle_new(_a, _b)
+{
+    return { from : clamp(min(_a, _b), 1, PAL_MAX - 1), to : clamp(max(_a, _b), 1, PAL_MAX - 1), rate : 6, back : false };
+}
+
+/// The cycles of project _p that go on the disk with _ncol backdrop colours: { lo, n, rate, back }.
+/// Left out: one with fewer than 2 colours, one that shares a colour with one before it.
+/// (As cycles_used in gen_examples.py)
+function cycles_used(_p, _ncol)
+{
+    var _out = [];
+    for (var i = 0; i < min(CYCLE_MAX, array_length(_p.cycles)); i++)
+    {
+        var _c = _p.cycles[i];
+        var _hi = min(_c.to, _ncol - 1);
+        if (_hi <= _c.from) { continue; }
+        var _ok = true;
+        for (var k = 0; k < array_length(_out); k++)
+        {
+            if (_c.from < _out[k].lo + _out[k].n && _hi >= _out[k].lo) { _ok = false; }
+        }
+        if (_ok) { array_push(_out, { lo : _c.from, n : _hi - _c.from + 1, rate : _c.rate, back : _c.back }); }
+    }
+    return _out;
+}
+
+/// Is backdrop colour _k in one of cycles _cyc (cycles_used)?
+function cycles_have(_cyc, _k)
+{
+    for (var i = 0; i < array_length(_cyc); i++)
+    {
+        if (_k >= _cyc[i].lo && _k < _cyc[i].lo + _cyc[i].n) { return true; }
+    }
+    return false;
+}
+
+/// The colour number whose colour number _k shows now, with cycles _cyc (cycles_used) running
+/// by the clock (engine.s cyc_shown)
+function cycles_source(_cyc, _k)
+{
+    for (var i = 0; i < array_length(_cyc); i++)
+    {
+        var _c = _cyc[i];
+        if (_k < _c.lo || _k >= _c.lo + _c.n) { continue; }
+        var _o = floor(current_time / (20 * _c.rate)) mod _c.n;
+        if (_c.back) { return _c.lo + ((_k - _c.lo + _o) mod _c.n); }
+        return _c.lo + ((_k - _c.lo + _c.n - _o) mod _c.n);
+    }
+    return _k;
+}
+
 /// "Main palette" and the named ones (DO 27 value / level_pal numbering)
 function palette_names()
 {
@@ -2158,7 +2231,7 @@ function undo_keys(_ws)
     switch (_ws)
     {
         case WS_HOME:     return ["name", "lives", "hiscore_on", "show_score", "show_lives", "hud_row", "hud_colour", "msg_colour", "over_text", "win_text"];
-        case WS_BACKDROP: return ["pixels", "pal", "depth", "solid", "sky_on", "sky_top", "sky_mid", "sky_bot", "sky_mid_y", "hud_colour", "msg_colour", "terrain_cols", "palettes", "level_pal", "ui"];
+        case WS_BACKDROP: return ["pixels", "pal", "depth", "solid", "sky_on", "sky_top", "sky_mid", "sky_bot", "sky_mid_y", "hud_colour", "msg_colour", "terrain_cols", "palettes", "cycles", "level_pal", "ui"];
         case WS_LEVELS:   return ["levels_on", "levels", "level_maps", "terrain_cols", "goal_on", "goal", "goal_label", "title_on", "title1", "title2", "lev_text", "level_song", "scroll_dir", "scroll_speed", "hills_on", "level_pal"];
         case WS_SPRITES:  return ["sprites"];
         case WS_ACTORS:   return ["actors"];
