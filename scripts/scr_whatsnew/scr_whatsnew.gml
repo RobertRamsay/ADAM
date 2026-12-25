@@ -9,6 +9,17 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.6.0",
+            items : [
+                "Sprites page: 16-colour sprites. Set 'Colours' to 16 and a sprite can use 15 colours and see-through instead of 3. Two of the Amiga's sprites are joined to show it, so up to 4 fit on the screen (3 in a tile world or a game that scrolls sideways) and they share one set of 15 colours. As a BOB it uses the nearest backdrop colours.",
+                "Import picture or sheet: switch on '16-colour sprites' to bring your pictures in with up to 15 colours.",
+                "Logic page: WHEN 'Second button is pressed'. It is the second button of a 2-button joystick, the blue button of a CD32 pad, or X and Return on the keyboard (change the keys on the Build page).",
+                "Actors page: 'Jumps with'. A platform player can jump with button 2, so fire is free for shooting or digging. Up still jumps too.",
+                "Logic page: DO 'Shake the screen'. Pick how far it moves side to side (X) and up and down (Y), and for how long. In a tile world or a scrolling game the HUD stays still.",
+                "Games saved in 1.6.0 that use these will not open properly in an older ADAM."
+            ]
+        },
+        {
             ver : "1.5.0",
             items : [
                 "Logic page: show a message. DO 'Show a message' types your text out in a box, a page at a time. The game stands still while it is up and the music plays on. The typing panel shows how it will look on the Amiga.",

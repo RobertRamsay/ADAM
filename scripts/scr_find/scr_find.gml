@@ -108,6 +108,7 @@ function find_build_static()
     find_put(_l, "Level palette", "the colours this level starts with", WS_LEVELS, "", 0, "lvl_pal", "night colours colors");
     find_put(_l, "Sprites page", "draw the pictures of actors", WS_SPRITES, "", 0, "spr_name", "pixel editor draw picture character bob onion skin");
     find_put(_l, "Import a sprite sheet", "PNG, GIF, BMP or IFF", WS_SPRITES, "", 0, "spr_import", "pictures sheet cells load image");
+    find_put(_l, "16-colour sprites", "15 colours and see-through, as a hardware sprite or a BOB", WS_SPRITES, "", 0, "spr_c16", "sixteen 16 color colours attached joined hardware sprite palette more colourful");
     find_put(_l, "Sprite size", "up to 32 x 32, 64 x 64 in Pro", WS_SPRITES, "", 0, "spr_w", "width height big large bob");
     find_put(_l, "Actors page", "place the player, enemies and pickups", WS_ACTORS, "", 0, "act_add", "characters cast objects things");
     find_put(_l, "Behaviour", "player, chaser, patrol, hopper, shot, flyer ...", WS_ACTORS, "", 0, "act_role", "role move enemy ai platform player joystick chase");
@@ -119,6 +120,8 @@ function find_build_static()
     find_put(_l, "Reaches the floor", "pillars and columns", WS_ACTORS, "foe", 0, "act_column", "pillar column piston");
     find_put(_l, "Pick up and throw", "an actor the player can carry", WS_ACTORS, "foe", 0, "act_carry", "carry rock throw lift");
     find_put(_l, "Fires by itself", "enemies that shoot", WS_ACTORS, "foe", 0, "act_fire", "shoot enemy bullets gun fire attack");
+    find_put(_l, "Jumps with the second button", "a platform player: fire is free for shooting", WS_ACTORS, "plat", 0, "act_jumpbtn", "two 2 button jump blue cd32 pad gamepad fire shoot");
+    find_put(_l, "Second button keys", "the keyboard keys for button 2", WS_BUILD, "", 0, "build_key10", "two 2 button keys controls cd32 pad");
     find_put(_l, "Collision box", "trim it at the sides and the top", WS_ACTORS, "", 0, "act_boxside", "hitbox hit box size");
     find_put(_l, "Toughness", "hits it takes", WS_ACTORS, "foe", 0, "act_hits", "health hp energy strong hit points damage enemy");
     find_put(_l, "This is a boss", "its name and a health bar on the HUD", WS_ACTORS, "boss", 0, "act_boss", "boss energy bar guardian end of level big enemy fight health hits");
@@ -206,6 +209,7 @@ function find_when_keys(_w)
         case 21: return "count";
         case 22: return "timer limit";
         case 25: return "gold answer choice number changes reaches";
+        case 26: return "two 2 button blue cd32 pad gamepad joystick fire press other";
     }
     return "";
 }
@@ -239,6 +243,7 @@ function find_do_keys(_d)
         case 48: return "gold money coins pay spend subtract minus";
         case 49: return "gold number flag value reset";
         case 50: return "dice roll die chance luck random";
+        case 51: return "camera quake earthquake rumble explosion jolt wobble";
     }
     return "";
 }
@@ -447,6 +452,19 @@ function find_jump(_it)
                 _bad = 1;
             }
             find_hl_alt = "act_boss";
+            break;
+        case "plat":                    // a platform player's own settings
+            var _pl = -1;
+            for (var pq = array_length(proj.actors) - 1; pq >= 0; pq--)
+            {
+                if (proj.actors[pq].role == 6) { _pl = pq; }
+            }
+            if (_pl >= 0) { sel_actor = _pl; }
+            else
+            {
+                _say = "For a platform player: set an actor's Behaviour to it first";
+                _bad = 1;
+            }
             break;
         case "foe":                     // settings the player does not have
             var _fo = find_boss_actor(false);

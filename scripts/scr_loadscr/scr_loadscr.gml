@@ -296,15 +296,16 @@ function loadscr_pics(_p, _pic)
         var _w = min(_sp.w, BD_W - _q.x);
         var _h = min(_sp.h, BD_H - _q.y);
         if (_w < 1 || _h < 1) { continue; }
-        var _map = [0, 0, 0, 0];
-        for (var c = 0; c < 3; c++) { _map[c + 1] = loadscr_nearest(_pic.pal, _pic.ncol, _sp.cols[c], false); }
+        var _nc = array_length(_sp.cols);       // 3, or 15
+        var _map = array_create(_nc + 1, 0);
+        for (var c = 0; c < _nc; c++) { _map[c + 1] = loadscr_nearest(_pic.pal, _pic.ncol, _sp.cols[c], false); }
         var _px = array_create(_w * _h, 0);
         for (var _py = 0; _py < _h; _py++)
         {
             for (var _pxx = 0; _pxx < _w; _pxx++)
             {
                 var _v = _sp.px[_py * _sp.w + _pxx];
-                if (_v > 0) { _px[_py * _w + _pxx] = _map[clamp(_v, 1, 3)]; }
+                if (_v > 0) { _px[_py * _w + _pxx] = _map[clamp(_v, 1, _nc)]; }
             }
         }
         array_push(_out, { thr : (clamp(_q.pct, 0, 100) * 1024) div 100, x : _q.x, y : _q.y, w : _w, h : _h, px : _px, idx : i });

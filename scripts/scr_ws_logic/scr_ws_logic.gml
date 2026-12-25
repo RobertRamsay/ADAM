@@ -219,6 +219,7 @@ function logic_sentence(_r)
         case 22: _s += "the level's time runs out"; break;
         case 23: _s += "fire is pressed with the stick held " + global.STICK_NAMES[clamp(_r.n, 0, 3)]; break;
         case 25: _s += var_name(_r.wvr) + " becomes " + var_becomes_text(_r.wcond, _r.n); break;
+        case 26: _s += "the second button is pressed"; break;
         case 24: _s += "the level's goal is reached (" + string_lower(proj.goal_label) + " all collected)"; break;
     }
     for (var f = 0; f < array_length(_r.ifs); f++)
@@ -328,10 +329,28 @@ function logic_do_phrase(_d, _names, _na)
         case 48:
         case 49:
         case 50: _s += var_do_phrase(_d); break;
+        case 51: _s += "shake the screen (" + shake_text(_d) + ")"; break;
         case 39: _s += "pause the music"; break;
         case 40: _s += "the music plays on"; break;
     }
     return _s;
+}
+
+/// How far and how long DO 51 line _d shakes the screen: "X 4, Y 2 for 0.5 s"
+function shake_text(_d)
+{
+    return "X " + string(clamp(_d.target, 0, SHAKE_MAX)) + ", Y " + string(clamp(_d.value, 0, SHAKE_MAX)) + " for " + global.SHAKE_TIME_NAMES[shake_time_index(_d.to)];
+}
+
+/// The entry of global.SHAKE_TIMES nearest to _t tenths of a second
+function shake_time_index(_t)
+{
+    var _best = 0;
+    for (var i = 1; i < array_length(global.SHAKE_TIMES); i++)
+    {
+        if (abs(global.SHAKE_TIMES[i] - _t) < abs(global.SHAKE_TIMES[_best] - _t)) { _best = i; }
+    }
+    return _best;
 }
 
 /// What one IF line asks, as words: "the player uses a KEY (used up)", "Hero is above Slime"
@@ -609,6 +628,7 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
         if (_d.choices == "" && _d.act == 46) { _d.choices = "Yes / No"; }
     }
     if (_d.act != _wasact) { var_do_picked(_d); }       // a variable for it (a question: 'choice')
+    if (_d.act == 51 && _d.act != _wasact) { _d.target = 3; _d.value = 3; _d.to = 5; }
     _dx += LOGIC_DO_W + 10;
     var _act = _d.act;
     if (_act == 4 || _act == 5 || _act == 6 || _act == 7 || _act == 11 || _act == 12 || _act == 14 || _act == 15 || _act == 16 || _act == 20)
@@ -763,6 +783,16 @@ function logic_do_row(_d, _rid, _x, _y, _pill, _anames, _snames, _xr)
     if (_act == 42)
     {
         set_val(_d, "target", ui_dropdown(_rid + "_t", _dx, _dy, LOGIC_ACTOR_W, 30, _anames, _d.target, "Which actor|An actor stopped by 'Stop actor where it is' moves (or takes the joystick) again."), _rid + "t");
+    }
+    if (_act == 51)
+    {
+        _dx = logic_word(_dx, _dy, "X");
+        set_val(_d, "target", ui_stepper(_rid + "_shx", _dx, _dy, 80, clamp(_d.target, 0, SHAKE_MAX), 0, SHAKE_MAX, "X: left and right|How many pixels it moves sideways at first, 0 to 8. 2 is a thud, 8 an earthquake; 0 keeps it still that way. It dies away by itself. The whole screen shakes; in a tile world or a scrolling game the HUD strip stays still."), _rid + "shx");
+        _dx = logic_word(_dx + 90, _dy, "Y");
+        set_val(_d, "value", ui_stepper(_rid + "_shy", _dx, _dy, 80, clamp(_d.value, 0, SHAKE_MAX), 0, SHAKE_MAX, "Y: up and down|How many pixels it moves up and down at first, 0 to 8. A landing or an explosion is mostly Y, a punch or a crash mostly X; with both it goes round. Only the picture moves - actors stay where they are, so nothing is hit or missed because of it."), _rid + "shy");
+        _dx += 90;
+        var _shi = ui_dropdown(_rid + "_sht", _dx, _dy, max(80, min(90, _xr - _dx)), 30, global.SHAKE_TIME_NAMES, shake_time_index(_d.to), "How long|Until it has died away (twice as long with 'A steady 25 frames a second').");
+        set_val(_d, "to", global.SHAKE_TIMES[_shi], _rid + "sht");
     }
     if (do_is_var(_act)) { var_do_row(_d, _rid, _dx, _dy, _xr); }
     if (do_is_dialog(_act))
@@ -1013,6 +1043,9 @@ function logic_rule_card(_r, i, _cx, _cy, _cw, _anames, _snames, _gnames)
             set_val(_r, "n", ui_dropdown(_rid + "_stick", _wx, _wy, 110, 30, global.STICK_NAMES, clamp(_r.n, 0, 3), "Stick held|Fires once each time fire is pressed while the stick is held this way - down + fire to try a level again, up + fire to use a door. 'Fire button is pressed' rules fire as well."), _rid + "n");
             break;
         case 25: var_when_row(_r, _rid, _wx, _wy); break;
+        case 26:
+            logic_word(_wx, _wy, "(blue on a CD32 pad; keys on the Build page)");
+            break;
         case 24:
             logic_word(_wx, _wy, "(then the level waits for a Go to the next level)");
             break;

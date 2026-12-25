@@ -12,6 +12,7 @@
 #macro SPR_BIG_W 64             // ADAM Pro: sprites up to 64 x 64 (drawn as BOBs)
 #macro SPR_BIG_H 64
 #macro PAL_MAX 128
+#macro SHAKE_MAX 8              // DO 51 Shake the screen: pixels at most, across and down (engine.s SHAKE_MAX)
 #macro PALETTE_MAX 8            // named palettes (Backdrop page, DO 27 Switch palette, per level)
 #macro ITEM_MAX 16              // inventory items (Logic page, Items tab)
 #macro RECIPE_MAX 16            // recipes: item + item makes an item
@@ -27,7 +28,7 @@
 function project_defs_init()
 {
     global.ROLE_NAMES = ["Player (joystick)", "Bouncer (diagonal)", "Patrol left-right", "Patrol up-down", "Chaser (follows player)", "Still (does not move)", "Platform player (walks + jumps)", "Hopper (jumps left and right)", "Faller (drops onto the ground)", "Shot (fired by a Shoot rule)", "Flyer (shoot 'em up enemy)", "Option (flies behind the player)", "Effect (explosion, sparkle)"];
-    global.WHEN_NAMES = ["Actor touches actor", "Fire button is pressed", "Every few seconds", "Score reaches", "Lives run out", "The game starts", "Actor jumps", "A level starts", "Fire is held (stick still)", "Actor is in view", "Player strikes actor", "Thrown or shot actor hits", "Player picks up actor", "Seconds into the level", "Fire is held (auto-fire)", "The map reaches its end", "An animation ends", "Player gets an item", "Player uses an item on", "Actor reaches an edge", "Actor hits the scenery", "The counter reaches", "The time runs out", "Fire pressed, stick held", "The level's goal is reached", "A variable becomes"];
+    global.WHEN_NAMES = ["Actor touches actor", "Fire button is pressed", "Every few seconds", "Score reaches", "Lives run out", "The game starts", "Actor jumps", "A level starts", "Fire is held (stick still)", "Actor is in view", "Player strikes actor", "Thrown or shot actor hits", "Player picks up actor", "Seconds into the level", "Fire is held (auto-fire)", "The map reaches its end", "An animation ends", "Player gets an item", "Player uses an item on", "Actor reaches an edge", "Actor hits the scenery", "The counter reaches", "The time runs out", "Fire pressed, stick held", "The level's goal is reached", "A variable becomes", "Second button is pressed"];
     global.DO_NAMES   = ["Add to score", "Lose a life", "Play a sound", "Flash the player", "Send actor back to start",
                          "Move actor to a random spot", "Hide actor", "Show actor", "Change background colour",
                          "Game over", "You win!", "Speed up actor", "Slow down actor", "Add a life", "Move actor to another actor",
@@ -39,7 +40,10 @@ function project_defs_init()
                          "Stick actor to another", "Let go of actor", "Stop all sounds", "Pause music", "Resume music",
                          "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level",
                          "Show a message", "Ask a question",
-                         "Add to a variable", "Take from a variable", "Set a variable", "Set a variable to a random number"];
+                         "Add to a variable", "Take from a variable", "Set a variable", "Set a variable to a random number", "Shake the screen"];
+    // DO 51: target = X, value = Y (pixels), to = how long (tenths of a second, one of these)
+    global.SHAKE_TIMES = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50];
+    global.SHAKE_TIME_NAMES = ["0.1 s", "0.2 s", "0.3 s", "0.5 s", "0.7 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"];
     global.PAL_FADES = [0, 12, 25, 50, 100, 200];   // DO 27 target: frames the fade takes
     global.PAL_FADE_NAMES = ["at once", "fading 1/4 s", "fading 1/2 s", "fading 1 s", "fading 2 s", "fading 4 s"];
     global.HD_NAMES = ["Hit", "Die", "Hit or Die"];       // DO 26 value (0 / 1), WHEN 16 n (0 / 1 / 2 either)
@@ -102,6 +106,7 @@ function spr_bank_size()
 
 /// A blank sprite bank slot called _name: 16 x 24 (a hardware sprite), pixels
 /// 0 (clear) .. 3, and the three colours (as $RRGGBB) pixels 1-3 are drawn in
+/// (a 16-colour sprite has 15 colours in .cols and pixels 0 .. 15: spr_is16)
 function sprite_new(_name)
 {
     return {
@@ -111,6 +116,86 @@ function sprite_new(_name)
         px : array_create(SPR_W * SPR_H, 0),
         cols : [0xffdd33, 0xdd3322, 0xffffff]
     };
+}
+
+#macro SPR16_COLS 15        // colours of a 16-colour sprite (and see-through)
+
+/// True for a 16-colour sprite: .cols holds 15 colours, not 3. As a hardware sprite it is two
+/// attached sprites (a whole pair, engine A_CHAN bit 3); as a BOB each colour becomes the
+/// nearest backdrop colour.
+function spr_is16(_s)
+{
+    return array_length(_s.cols) > 3;
+}
+
+/// The pens sprite struct _s uses, as bits (bit 1 = pen 1 ..), by looking at every pixel
+function spr_pens_scan(_s)
+{
+    var _m = 0;
+    var _n = array_length(_s.px);
+    for (var i = 0; i < _n; i++) { _m = _m | (1 << _s.px[i]); }
+    return _m & ~1;
+}
+
+/// The pens sprite slot _i uses (spr_pens_scan, remembered by spr_cache_update)
+function spr_pens_used(_i)
+{
+    if (!spr_dirty[_i]) { return spr_used[_i]; }
+    return spr_pens_scan(proj.sprites[_i]);
+}
+
+/// Makes a sprite read from a file or the clipboard safe: 3 or 15 colours, no pen past them
+function spr_fix_cols(_s)
+{
+    if (!is_array(_s.cols) || (array_length(_s.cols) != 3 && array_length(_s.cols) != SPR16_COLS)) { _s.cols = [0xffdd33, 0xdd3322, 0xffffff]; }
+    var _nc = array_length(_s.cols);
+    for (var c = 0; c < _nc; c++)
+    {
+        if (is_numeric(_s.cols[c])) { _s.cols[c] = floor(_s.cols[c]) & 0xffffff; }
+        else { _s.cols[c] = 0; }
+    }
+    for (var i = 0; i < array_length(_s.px); i++)
+    {
+        var _v = _s.px[i];
+        if (!is_numeric(_v)) { _s.px[i] = 0; }
+        else if (_v < 0 || _v > _nc) { _s.px[i] = clamp(floor(_v), 0, _nc); }
+    }
+}
+
+/// Gives sprite _s 15 colours: its 3 stay pens 1-3, the others start as the backdrop's
+/// colours 4-15 (a BOB shows those exactly)
+function spr_make16(_s)
+{
+    if (spr_is16(_s)) { return; }
+    var _c = [_s.cols[0], _s.cols[1], _s.cols[2]];
+    for (var i = 4; i <= SPR16_COLS; i++) { array_push(_c, rgb_machine(proj.pal[i])); }
+    _s.cols = _c;
+}
+
+/// Takes 16-colour sprite _s back to 3 colours: the 3 used most, every other pixel in the
+/// nearest of them
+function spr_make3(_s)
+{
+    if (!spr_is16(_s)) { return; }
+    var _cnt = array_create(SPR16_COLS + 1, 0);
+    for (var i = 0; i < array_length(_s.px); i++) { _cnt[_s.px[i]] += 1; }
+    var _pens = [];
+    for (var k = 0; k < 3; k++)
+    {
+        var _best = -1;
+        for (var p = 1; p <= SPR16_COLS; p++)
+        {
+            if (array_contains(_pens, p)) { continue; }
+            if (_best < 0 || _cnt[p] > _cnt[_best]) { _best = p; }
+        }
+        array_push(_pens, _best);
+    }
+    array_sort(_pens, true);
+    var _cols = [_s.cols[_pens[0] - 1], _s.cols[_pens[1] - 1], _s.cols[_pens[2] - 1]];
+    var _map = array_create(SPR16_COLS + 1, 0);
+    for (var m = 1; m <= SPR16_COLS; m++) { _map[m] = rgb_nearest_in(_cols, _s.cols[m - 1]) + 1; }
+    for (var j = 0; j < array_length(_s.px); j++) { _s.px[j] = _map[_s.px[j]]; }
+    _s.cols = _cols;
 }
 
 /// Sprite sizes: 16 x 24 (a hardware sprite), and in ADAM Pro 16-64 wide in
@@ -124,7 +209,7 @@ function spr_size_ok(_w, _h)
     return true;
 }
 
-/// Pixel (0 = clear, 1-3) of sprite struct _s; 0 outside it
+/// Pixel (0 = clear, 1-3, or 1-15) of sprite struct _s; 0 outside it
 function spr_get(_s, _px, _py)
 {
     if (_px < 0 || _py < 0 || _px >= _s.w || _py >= _s.h) { return 0; }
@@ -150,6 +235,7 @@ function actor_new(_name)
         role : 5,
         speed : 2,
         jump_strength : 5,      // platform player's jump, on a scale from 1 to 15
+        jump_btn : 0,           // it jumps with: 0 fire or up, 1 the second button or up
         x : 152,
         y : 116,
         visible : true,
@@ -307,7 +393,7 @@ function do_value_is_actor(_act)
 /// False for the DO actions whose target is not an actor (27 Switch palette: fade frames;
 /// 28 Give / 29 Take an item: how many; 30 Make a recipe, 31 Drop an item, 32 counter,
 /// 33 / 34 health, 38..40 sound and music, 43 start the level again, 44 next level, 45 / 46 message
-/// boxes: unused). 35 Bounce,
+/// boxes: unused, 51 Shake the screen: pixels across). 35 Bounce,
 /// 36 Stick, 37 Let go, 41 Stop, 42 Start moving again: an actor.
 function do_target_is_actor(_act)
 {
@@ -704,13 +790,13 @@ function actor_preview_sprite(_ac)
 
 #macro RULE_DOS_MAX 5           // DO lines on one rule card: the DO and up to 4 AND DO lines
 #macro HEALTH_MAX 99            // health a life can start with (proj.health)
-#macro KEYS_COUNT 10            // keyboard keys in a game: up, down, left, right, fire - two each (proj.keys, LG_KEYS)
+#macro KEYS_COUNT 12            // keyboard keys in a game: up, down, left, right, fire (LG_KEYS), second button (LG_KEY2) - two each (proj.keys)
 
 /// The keys a new game starts with, as Amiga raw key codes (255 = none): cursor keys + WASD,
-/// space + left shift. (adf_reference.KEYS_DEFAULT)
+/// space + left shift, second button X + Return. (adf_reference.KEYS_DEFAULT)
 function keys_default()
 {
-    return [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x40, 0x60];
+    return [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x40, 0x60, 0x32, 0x44];
 }
 #macro TIME_LIMIT_MAX 999       // seconds a level's time limit can be (proj.level_time)
 #macro IF_POS_MARGIN_MAX 64     // an IF position line's margin, in pixels
@@ -1064,7 +1150,7 @@ function project_from_loaded(_raw)
         if (is_array(_ls) && i < array_length(_ls)) { struct_overlay(_s, _ls[i]); }
         if (!spr_size_ok(_s.w, _s.h)) { _s.w = SPR_W; _s.h = SPR_H; }
         if (!is_array(_s.px) || array_length(_s.px) != _s.w * _s.h) { _s.px = array_create(_s.w * _s.h, 0); }
-        if (!is_array(_s.cols) || array_length(_s.cols) != 3) { _s.cols = [0xffdd33, 0xdd3322, 0xffffff]; }
+        spr_fix_cols(_s);
         _sprites[i] = _s;
     }
     _p.sprites = _sprites;
@@ -1188,6 +1274,8 @@ function project_from_loaded(_raw)
             }
             if (!is_numeric(_lact.jump_strength)) { _lact.jump_strength = 5; }
             _lact.jump_strength = clamp(floor(_lact.jump_strength), 1, 15);
+            if (!is_numeric(_lact.jump_btn)) { _lact.jump_btn = 0; }
+            _lact.jump_btn = clamp(floor(_lact.jump_btn), 0, 1);
             if (!is_numeric(_lact.from_level)) { _lact.from_level = 1; }
             _lact.from_level = clamp(floor(_lact.from_level), 1, LEVEL_MAX);
             if (!is_numeric(_lact.to_level)) { _lact.to_level = LEVEL_MAX; }
@@ -1405,6 +1493,14 @@ function project_from_loaded(_raw)
             {
                 _p.keys[_ki] = clamp(floor(_kr[_ki]), 0, 255);
                 if (_p.keys[_ki] > 127) { _p.keys[_ki] = 255; }
+            }
+        }
+        // a file from before the second button: its default keys, unless the game uses them already
+        for (var _k2 = array_length(_kr); _k2 < KEYS_COUNT; _k2++)
+        {
+            for (var _k3 = 0; _k3 < _k2; _k3++)
+            {
+                if (_p.keys[_k3] == _p.keys[_k2]) { _p.keys[_k2] = 255; }
             }
         }
     }

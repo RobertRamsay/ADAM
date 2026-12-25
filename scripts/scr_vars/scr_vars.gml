@@ -514,6 +514,9 @@ function vars_init()
     var_test_on = false;        // dev: -adam_vartest
     var_test_hud = false;       // -adam_vartest 2: hud_test_steps
     var_test_find = false;      // -adam_vartest 3: find_test_steps
+    var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
+    var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
+    var_test_shake = false;     // -adam_vartest 6: shake_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -776,6 +779,102 @@ function find_test_steps()
     ];
 }
 
+/// The steps of -adam_vartest 6: DO 51 'Shake the screen' (in.adam as for 1)
+function shake_test_steps()
+{
+    return [
+        ["pick", "rule_0_act", "Shake the screen"],
+        ["check", "DO 51, X 3, Y 3, half a second", function() { var _d = proj.rules[0]; return _d.act == 51 && _d.target == 3 && _d.value == 3 && _d.to == 5; }],
+        ["do", function() { undo_mark("shktest"); proj.rules[0].target = 7; proj.rules[0].value = 2; }],
+        ["pick", "rule_0_sht", "1.5 s"],
+        ["check", "its words", function() { return string_pos("shake the screen (X 7, Y 2 for 1.5 s)", logic_sentence(proj.rules[0])) > 0; }],
+        ["check", "the disk line", function()
+        {
+            var _b = buffer_create(16, buffer_grow, 1);
+            adf_do_line(_b, proj.rules[0], 16, 8);
+            var _ok = (buffer_peek(_b, 1, buffer_u8) == 51 && buffer_peek(_b, 3, buffer_u8) == 15 && buffer_peek(_b, 4, buffer_u8) == 7 && buffer_peek(_b, 5, buffer_u8) == 2);
+            buffer_delete(_b);
+            return _ok;
+        }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return proj.rules[0].to == 5 && proj.rules[0].target == 7; }],
+        ["do", function() { redo_do(); var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return project_to_json(proj) == var_test_keep && proj.rules[0].act == 51 && proj.rules[0].target == 7 && proj.rules[0].to == 15; }],
+        ["do", function() { find_q = "earthquake"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("Shake the screen"); }]
+    ];
+}
+
+/// The steps of -adam_vartest 5: the second button (in.adam as for 1; actor 1 is a platform player)
+function btn2_test_steps()
+{
+    return [
+        ["pick", "rule_0_when", "Second button is pressed"],
+        ["check", "WHEN 26", function() { return proj.rules[0].when == 26 && string_pos("second button", logic_sentence(proj.rules[0])) > 0; }],
+        ["do", function() { sel_actor = 0; shot_pages[0].ws = WS_ACTORS; }],
+        ["pick", "act_jumpbtn", "Button 2"],
+        ["check", "Jumps with button 2", function() { return proj.actors[0].jump_btn == 1; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return proj.actors[0].jump_btn == 0; }],
+        ["do", function() { redo_do(); var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return project_to_json(proj) == var_test_keep && proj.actors[0].jump_btn == 1; }],
+        ["do", function() { shot_pages[0].ws = WS_BUILD; }],
+        ["check", "default keys X and Return", function() { return key_name(proj.keys[10]) == "X" && key_name(proj.keys[11]) == "Return"; }],
+        ["do", function() { var _j = project_unpack(json_parse(var_test_keep)); _j.keys = [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x32, 0x60]; proj = project_from_loaded(_j); project_after_change(); }],
+        ["check", "an older game that fires with X keeps X for fire only", function() { return array_length(proj.keys) == KEYS_COUNT && proj.keys[8] == 0x32 && proj.keys[10] == 255 && proj.keys[11] == 0x44; }],
+        ["do", function() { find_q = "second button"; find_refresh(); find_jump(find_res[0]); }],
+        ["check", "Find leads there", function() { return find_test_has("Jumps with the second button") && find_test_has("Second button is pressed"); }]
+    ];
+}
+
+/// The steps of -adam_vartest 4: 16-colour sprites (Sprites page, the import, how many fit on
+/// the hardware sprites). in.adam: Gem Hunter; needs spr16_rgb.png and spr16_ix.png beside the
+/// project (two 16 x 24 cells of 15 colours; the second's numbers are 17-31)
+function spr16_test_steps()
+{
+    return [
+        ["do", function() { shot_pages[0].ws = WS_SPRITES; ws = WS_SPRITES; spr_sel = 0; undo_clear_all(); var_test_keep = json_stringify(proj.sprites[0]); }],
+        ["pick", "spr_c16", "16 colours"],
+        ["check", "15 colours, the first 3 kept", function() { var _o = json_parse(var_test_keep); return spr_is16(proj.sprites[0]) && proj.sprites[0].cols[2] == _o.cols[2] && proj.sprites[0].cols[3] == rgb_machine(proj.pal[4]); }],
+        ["click", "spr_pen_14"],
+        ["check", "pen 15", function() { return spr_pen == 15; }],
+        ["click", "spr_grid"],
+        ["check", "draws with it", function() { return array_contains(proj.sprites[0].px, 15) && spr_pens_used(0) >= (1 << 15); }],
+        ["click", "spr_op_fliph"],
+        ["click", "spr_op_copy"],
+        ["do", function() { spr_sel = 5; }],
+        ["click", "spr_op_paste"],
+        ["check", "copy and paste keep 16 colours", function() { return array_equals(proj.sprites[5].px, proj.sprites[0].px) && spr_is16(proj.sprites[5]); }],
+        ["do", function() { spr_sel = 6; }],
+        ["check", "a 3-colour sprite next: a pen it has", function() { return spr_pen <= 3; }],
+        ["do", function() { spr_sel = 0; }],
+        ["pick", "spr_c16", "3 colours"],
+        ["check", "back to 3: no pen past 3", function() { return array_length(proj.sprites[0].cols) == 3 && spr_pens_scan(proj.sprites[0]) < 16; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return spr_is16(proj.sprites[0]) && array_contains(proj.sprites[0].px, 15); }],
+        ["do", function() { var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep everything", function() { return project_to_json(proj) == var_test_keep; }],
+        ["do", function() { spr_sel = 20; spr_import_open("spr16_rgb.png"); spr_imp_cw = 16; spr_imp_ch = 24; spr_imp_key = 0; }],
+        ["click", "spimp_16"],
+        ["check", "import: 16-colour switch", function() { return spr_imp_16; }],
+        ["click", "spimp_go"],
+        ["check", "import: two sprites of 15 colours", function() { return !spr_imp_on && spr_is16(proj.sprites[20]) && spr_is16(proj.sprites[21]) && spr_pens_scan(proj.sprites[20]) == 0xfffe; }],
+        ["do", function() { spr_sel = 22; spr_import_open("spr16_ix.png"); spr_imp_cw = 16; spr_imp_ch = 24; spr_imp_key = 0; }],
+        ["click", "spimp_go"],
+        ["check", "import by colour number: 17 is pen 1, 31 is pen 15", function() { return spr_is16(proj.sprites[22]) && proj.sprites[22].px[0] == 1 && proj.sprites[22].px[14] == 15 && proj.sprites[22].px[15] == 0; }],
+        ["do", function() { spr_imp_16 = false; for (var i = 0; i < 6; i++) { proj.actors[i].sprite = 20; proj.actors[i].anim_sprite = -1; proj.actors[i].bob = false; for (var k = 0; k < array_length(proj.actors[i].anims); k++) { proj.actors[i].anims[k].frames = []; } } }],
+        ["check", "four 16-colour hardware sprites, the rest BOBs", function() { var _a = actors_alloc_channels(); return _a.att[3] && _a.chan[3] == 6 && _a.chan[4] == -1 && _a.chan[6] == -1 && !_a.conflict[0]; }],
+        ["check", "Build says so", function() { return var_test_warned("takes two of the 8 hardware sprites"); }],
+        ["do", function() { proj.actors[1].bob = true; proj.actors[2].bob = true; proj.actors[3].bob = true; proj.actors[4].bob = true; proj.actors[5].bob = true; }],
+        ["check", "drawn as BOBs they take none", function() { var _a = actors_alloc_channels(); return _a.att[0] && !_a.att[1] && _a.chan[1] == -1 && _a.chan[6] >= 2; }],
+        ["check", "an ordinary sprite gets 3 of the 15", function() { var _a = actors_alloc_channels(); var _p = _a.chan[6] div 2; return _a.pair_cols[_p][0] == _a.pal16[_p * 4]; }],
+        ["do", function() { for (var i = 0; i < 6; i++) { proj.actors[i].bob = false; } proj.tiles_on = true; }],
+        ["check", "a tile world: three, then one ordinary", function() { var _d = actors_disk_places(proj); return _d.first[2] >= 0 && _d.first[3] < 0 && _d.first[6] >= 0 && _d.first[7] < 0 && _d.used == 7; }],
+        ["check", "Build says who is left off", function() { return var_test_warned("is not on the disk: a tile world has 7"); }],
+        ["do", function() { proj.tiles_on = false; proj.actors[1].bob = true; proj.actors[2].bob = true; proj.actors[4].bob = true; proj.actors[5].bob = true; sel_actor = 3; ds_map_replace(ui_scroll, "act_props", 100000); }]
+    ];
+}
+
 /// Is a result called _name listed?
 function find_test_has(_name)
 {
@@ -810,6 +909,9 @@ function var_test_frame()
     var _steps = [];
     if (var_test_hud) { _steps = hud_test_steps(); }
     else if (var_test_find) { _steps = find_test_steps(); }
+    else if (var_test_spr) { _steps = spr16_test_steps(); }
+    else if (var_test_btn) { _steps = btn2_test_steps(); }
+    else if (var_test_shake) { _steps = shake_test_steps(); }
     else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {
