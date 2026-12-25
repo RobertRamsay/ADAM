@@ -141,7 +141,7 @@ fsuae_light = true;
 fsuae_pad = 0;              // FS-UAE joystick: 0 keyboard (the game's own keys, Build page), 1 gamepad
 key_cap = -1;               // Build page Keys: the slot (0..9) waiting for a key press, -1 = none
 global.KEY_TAB = key_tab_make();   // [GML key code, Amiga raw code, name] for every key a game can use
-global.KEY_ROWS = ["Up", "Down", "Left", "Right", "Fire"];
+global.KEY_ROWS = ["Up", "Down", "Left", "Right", "Fire", "Button 2"];
 emu_choice = 0;             // Build and play runs in: 0 FS-UAE, 1 AMULET, 2 vAmiga (Mac only)
 amulet_path = "";           // AMULET.exe / AMULET.app the user chose ("" = look for it)
 god_mode = false;           // Build page: Build and play makes a test copy with the choices below
@@ -245,8 +245,9 @@ spr_last_y = 0;
 spr_clip = "";
 spr_onion = 0;              // onion skin: 0 off, 1 the frame before, 2 before and after
 spr_surf = [];
-for (var i = 0; i < SPR_COUNT; i++) { array_push(spr_surf, [-1, -1, -1]); }
+for (var i = 0; i < SPR_COUNT; i++) { array_push(spr_surf, array_create(SPR16_COLS, -1)); }
 spr_dirty = array_create(SPR_COUNT, true);
+spr_used = array_create(SPR_COUNT, 0);      // the pens each sprite uses (bit pen), true while spr_dirty is false
 // importing a picture or a sprite sheet (spr_import_*, Sprites page)
 spr_imp_on = false;         // the import view is open
 spr_imp_spr = -1;           // the picture as a GameMaker sprite (the preview), -1 = none
@@ -262,7 +263,8 @@ spr_imp_gx = 0;             // spacing between cells across / down
 spr_imp_gy = 0;
 spr_imp_n = 0;              // how many cells to import, 0 = all
 spr_imp_key = 0;            // see-through: 0 the picture's own, 1 also the top-left colour
-spr_imp_cols = 0;           // colours: 0 one set of 3 for all, 1 each sprite its own, 2 the picture's own colour numbers
+spr_imp_cols = 0;           // colours: 0 one set for all, 1 each sprite its own, 2 the picture's own colour numbers
+spr_imp_16 = false;         // make 16-colour sprites (15 and see-through) instead of 3-colour ones
 spr_imp_ix = [];            // an indexed picture's colour number a pixel (row by row), [] = not indexed
 spr_imp_ipal = [];          // and its palette ($RRGGBB)
 spr_imp_skip = true;        // leave out empty cells
@@ -271,6 +273,9 @@ spr_imp_ckey = "";          // the settings they were worked out for
 
 // actors
 sel_actor = 0;
+near_map = ds_map_create();     // pal_nearest_kept: a colour -> its nearest backdrop colour,
+near_pal = [];                  // for this palette
+near_ncol = 0;                  // and this many colours
 
 // Tiles page
 tile_page = 0;              // 0 = Map, 1 = Tile set, 2 = Tools

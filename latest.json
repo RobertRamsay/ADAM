@@ -1,6 +1,6 @@
 {
-    "version" : "1.4.2",
+    "version" : "1.5.0",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "Icons in the HUD: a picture before any field, or lives, health and more as a row of icons (three hearts for three lives). The HUD strip can also show a part of your Screens picture sheet. Plus title and end screens and a snap grid."
+    "notes" : "Messages and questions in your games, variables such as gold or keys, HUD bars, and bosses with a name, a health bar and their own music. Press Ctrl+F to find anything in ADAM. A1200 scrolling games with 64 colours are drawn correctly: build them again to get the fix."
 }

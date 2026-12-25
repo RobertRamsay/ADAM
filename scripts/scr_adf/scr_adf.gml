@@ -7,8 +7,8 @@
 
 #macro ADF_SIZE 901120
 #macro ADF_HDR 124
-#macro WHEN_DISK_MAX 25         // the last WHEN the engine knows (run_rules' jump table)
-#macro DO_DISK_MAX 50           // the last DO the engine knows (acttab)
+#macro WHEN_DISK_MAX 26         // the last WHEN the engine knows (run_rules' jump table)
+#macro DO_DISK_MAX 51           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
 #macro D2_RAW_BYTES 12800       // engine.s RAW_WORDS x 2: the raw track buffer
@@ -88,6 +88,13 @@ function adf_do_line(_b, _d, _ncol, _nsnd)
     if (do_is_var(_d.act))
     {
         var_do_line(_b, _d);            // (scr_vars)
+        return;
+    }
+    if (_d.act == 51)                   // Shake the screen: tenths of a second, X << 8 | Y
+    {
+        be16(_b, _d.act);
+        be16(_b, global.SHAKE_TIMES[shake_time_index(_d.to)]);
+        be16(_b, (clamp(_d.target, 0, SHAKE_MAX) << 8) | clamp(_d.value, 0, SHAKE_MAX));
         return;
     }
     var _val = _d.value;
@@ -235,8 +242,23 @@ function ground_table_cached(_p)
 }
 
 /// Writes one hardware sprite block (POS, CTL, 24 lines x 2 words, end) from sprite
-/// struct _s (its top-left 16 x 24 pixels). Returns its offset.
-function adf_sprite_block(_b, _s)
+/// struct _s (its top-left 16 x 24 pixels), pen v drawn as colour _map[v - 1] of its pair.
+/// Returns its offset. _att: a 16-colour sprite, two blocks one after the other (engine
+/// ATT_OFF): bits 0 and 1 of _map's colour (1-15) in the first, the even sprite's, bits 2 and
+/// 3 in the odd one's.
+function adf_sprite_block(_b, _s, _map, _att)
+{
+    if (_att)
+    {
+        var _oe = adf_sprite_half(_b, _s, _map, 0);
+        adf_sprite_half(_b, _s, _map, 2);
+        return _oe;
+    }
+    return adf_sprite_half(_b, _s, _map, 0);
+}
+
+/// One hardware sprite of adf_sprite_block: bits _sh and _sh + 1 of the colours
+function adf_sprite_half(_b, _s, _map, _sh)
 {
     buf_align(_b, 8);
     var _o = buffer_tell(_b);
@@ -248,6 +270,7 @@ function adf_sprite_block(_b, _s)
         for (var sx = 0; sx < SPR_W; sx++)
         {
             var _sv = spr_get(_s, sx, sy);
+            if (_sv != 0) { _sv = _map[_sv - 1] >> _sh; }
             if ((_sv & 1) != 0) { _w0 = _w0 | (0x8000 >> sx); }
             if ((_sv & 2) != 0) { _w1 = _w1 | (0x8000 >> sx); }
         }
@@ -284,7 +307,8 @@ function pal_nearest(_p, _rgb, _ncol)
 
 /// Writes one BOB image (engine.s A_BSIZE) of sprite struct _s, _bw x _bh
 /// pixels (cropped or padded to that): a BI_* header, _bw/16 x _bh mask words, then _depth
-/// planes the same size. Sprite pixel 1-3 becomes backdrop colour _map[0-2]. Returns its offset.
+/// planes the same size. Sprite pixel 1-3 (or 1-15) becomes backdrop colour _map[0-2] (_map[0-14]).
+/// Returns its offset.
 function adf_bob_image(_b, _s, _bw, _bh, _map, _depth)
 {
     buf_align(_b, 8);
@@ -375,11 +399,53 @@ function adf_bob_image(_b, _s, _bw, _bh, _map, _depth)
     return _o;
 }
 
-/// One picture of an actor: a hardware sprite block, or a BOB image of size _bsz
-function adf_actor_image(_b, _s, _isbob, _bsz, _map, _depth)
+/// One picture of an actor: a hardware sprite block, or a BOB image of size _bsz.
+/// _look = adf_look_new: how the actor is drawn
+function adf_actor_image(_b, _s, _look, _bsz, _depth)
 {
-    if (_isbob) { return adf_bob_image(_b, _s, _bsz[0], _bsz[1], _map, _depth); }
-    return adf_sprite_block(_b, _s);
+    var _map = adf_pen_map(_s, _look);
+    if (_look.bob) { return adf_bob_image(_b, _s, _bsz[0], _bsz[1], _map, _depth); }
+    return adf_sprite_block(_b, _s, _map, _look.att);
+}
+
+/// How disk actor _a's pictures are coloured (adf_pen_map): .bob, .att (a 16-colour hardware
+/// sprite), .cols its sprite's own colours, .map their backdrop colours (a BOB), .pal16
+function adf_look_new(_p, _a, _isbob, _alloc, _ncol)
+{
+    var _cols = _p.sprites[clamp(_p.actors[_a].sprite, 0, SPR_COUNT - 1)].cols;
+    var _map = [];
+    if (_isbob)
+    {
+        for (var c = 0; c < array_length(_cols); c++) { array_push(_map, pal_nearest(_p, _cols[c], _ncol)); }
+    }
+    return { p : _p, bob : _isbob, att : _alloc.att[_a], cols : _cols, map : _map, pal16 : _alloc.pal16, ncol : _ncol };
+}
+
+/// The colour number each pen of sprite _s is drawn as (pen - 1 -> number), for an actor drawn
+/// as _look: a BOB in backdrop colours, a 16-colour hardware sprite in the shared 1-15, an
+/// ordinary one in its pair's 1-3. The pictures of a 3-colour actor are drawn pen for pen in
+/// its own sprite's colours (as ever); where 16 colours are about, each colour goes to the
+/// nearest there is. (As pen_map in adf_reference.py; spr_cols_for draws the same.)
+function adf_pen_map(_s, _look)
+{
+    var _three = (array_length(_look.cols) == 3 && array_length(_s.cols) == 3);
+    if (_look.bob && (_three || array_equals(_s.cols, _look.cols))) { return _look.map; }
+    if (_three && !_look.att) { return [1, 2, 3]; }
+    var _out = [];
+    for (var c = 0; c < array_length(_s.cols); c++)
+    {
+        var _rgb = rgb_machine(_s.cols[c]);
+        if (_look.att) { array_push(_out, rgb_nearest_in(_look.pal16, _rgb) + 1); }
+        else
+        {
+            var _k = [];                        // its own colours: a 16-colour picture in a 3-colour actor
+            for (var k = 0; k < array_length(_look.cols); k++) { array_push(_k, rgb_machine(_look.cols[k])); }
+            if (_look.bob && array_length(_look.cols) > 3) { array_push(_out, pal_nearest(_look.p, _rgb, _look.ncol)); }
+            else if (_look.bob) { array_push(_out, _look.map[rgb_nearest_in(_k, _rgb)]); }
+            else { array_push(_out, rgb_nearest_in(_k, _rgb) + 1); }
+        }
+    }
+    return _out;
 }
 
 /// A copy of sprite _s turned to face the other way (for actors that face left)
@@ -511,6 +577,7 @@ function disk_expand(_p, _warn = undefined)
     var _q = struct_overlay({}, _p);
     var _lim = lim_actors();
     if (_p.tiles_on) { _lim = ACT_MAX_TILE; }
+    var _hw = hw_sprites_new(true); // a tile world's hardware sprites: a 16-colour one takes two
     var _acts = _p.actors;
     var _out = [];                  // [actor, type] for each disk actor
     var _first = [];
@@ -518,7 +585,8 @@ function disk_expand(_p, _warn = undefined)
     {
         var _a = _acts[i];
         var _head = array_length(_out);
-        if (_head >= _lim)
+        var _is16 = spr_is16(_p.sprites[clamp(_a.sprite, 0, SPR_COUNT - 1)]);
+        if (_head >= _lim || (_p.tiles_on && !hw_sprites_add(_hw, _is16)))
         {
             array_push(_first, -1);
             continue;
@@ -536,6 +604,7 @@ function disk_expand(_p, _warn = undefined)
         for (var k = 0; k < _nc; k++)
         {
             if (array_length(_out) >= _lim) { break; }
+            if (_p.tiles_on && k > 0 && !hw_sprites_add(_hw, _is16)) { break; }
             array_push(_out, [i, _typ]);
         }
     }
@@ -590,6 +659,7 @@ function disk_expand(_p, _warn = undefined)
     // disk_actor would make it actor 0 (MightyAxle, Dec 2026: 'Player touches Spikes' with the
     // Spikes past the 7th became 'Player touches Player' = touches anything: every gem killed)
     var _why = " is not on the disk (only the first " + string(_lim) + " actors go on it)";
+    if (_p.tiles_on && _hw.n16 > 0) { _why = " is not on the disk (it has 7 hardware sprites, and a 16-colour one takes two)"; }
     var _rules = [];
     for (var r = 0; r < array_length(_p.rules); r++)
     {
@@ -858,22 +928,19 @@ function adam_data_block_raw(_p, _measure = false)
     var _anim_off = array_create(_na, 0);
     var _plans = array_create(_na, undefined);
     var _imgs = array_create(_na, undefined);
+    var _alloc = actors_alloc_channels();       // each actor's hardware sprite and colours
+    var _any16 = (array_length(_alloc.pal16) > 0);
     for (var a = 0; a < _na; a++)
     {
         var _si = clamp(_acts[a].sprite, 0, SPR_COUNT - 1);
         var _ai = _acts[a].anim_sprite;
-        var _map = [0, 0, 0];
+        var _look = adf_look_new(_p, a, _bob[a], _alloc, _ncol);
         var _bsz = [SPR_W, SPR_H];
-        if (_bob[a])
-        {
-            var _scol = _p.sprites[_si].cols;
-            _map = [pal_nearest(_p, _scol[0], _ncol), pal_nearest(_p, _scol[1], _ncol), pal_nearest(_p, _scol[2], _ncol)];
-            _bsz = adf_bob_dims(_p, a);
-        }
-        _spr_off[a] = adf_actor_image(_b, _p.sprites[_si], _bob[a], _bsz, _map, _depth);
+        if (_bob[a]) { _bsz = adf_bob_dims(_p, a); }
+        _spr_off[a] = adf_actor_image(_b, _p.sprites[_si], _look, _bsz, _depth);
         if (_acts[a].role == 7 && _ai >= 0 && _ai < SPR_COUNT)
         {
-            _spr2_off[a] = adf_actor_image(_b, _p.sprites[_ai], _bob[a], _bsz, _map, _depth);
+            _spr2_off[a] = adf_actor_image(_b, _p.sprites[_ai], _look, _bsz, _depth);
         }
         var _plan = anim_plan(_acts[a]);
         _plans[a] = _plan;
@@ -903,8 +970,8 @@ function adam_data_block_raw(_p, _measure = false)
                     }
                     var _o0 = _got[0];
                     var _o1 = _got[1];
-                    if (_need0 && _o0 < 0) { _o0 = adf_actor_image(_b, _p.sprites[_fs], _bob[a], _bsz, _map, _depth); }
-                    if (_need1 && _o1 < 0) { _o1 = adf_actor_image(_b, spr_flipped(_p.sprites[_fs]), _bob[a], _bsz, _map, _depth); }
+                    if (_need0 && _o0 < 0) { _o0 = adf_actor_image(_b, _p.sprites[_fs], _look, _bsz, _depth); }
+                    if (_need1 && _o1 < 0) { _o1 = adf_actor_image(_b, spr_flipped(_p.sprites[_fs]), _look, _bsz, _depth); }
                     _made[$ _key] = [_o0, _o1];
                 }
             }
@@ -953,7 +1020,6 @@ function adam_data_block_raw(_p, _measure = false)
     // actor records
     // (H_ACTORS): ACT_SIZE 74 bytes each (engine.s A_*), in disk order (disk_expand);
     // H_PLAYER is the first player (role 0 or 6)
-    var _alloc = actors_alloc_channels();
     var _off_act = buffer_tell(_b);
     var _player = -1;
     var _lvpos = [];                    // each disk actor's x, y on levels 1..10 (LG_POS, version 24)
@@ -1058,7 +1124,9 @@ function adam_data_block_raw(_p, _measure = false)
         be16(_b, _bx1);
         be16(_b, _by1);
         be32(_b, _spr_off[a2]);
-        be16(_b, max(0, _alloc.chan[a2]));
+        var _chan = max(0, _alloc.chan[a2]);
+        if (_alloc.att[a2]) { _chan |= 8; }      // CHAN_ATT: 16 colours, this sprite and the next
+        be16(_b, _chan);
         be32(_b, _spr2_off[a2]);
         var _carry = 0;                  // A_CARRY: bit 0 the player can pick it up and throw it,
         if (_ac.carry) { _carry = 1; }   // bit 1 it can be stood on, bit 2 a diagonal patrol (CARRY_DIAG),
@@ -1067,6 +1135,7 @@ function adam_data_block_raw(_p, _measure = false)
         if (_ac.column && !_p.tiles_on) { _carry |= 8; }    // bit 3 a column (CARRY_COL): reaches the floor
         if (_ac.ease && _ac.role >= 1 && _ac.role <= 3 && !_ac.diagonal) { _carry |= 16; }   // bit 4 eases at its ends (CARRY_EASE)
         if (_ac.solid && _ac.role != 0 && _ac.role != 6 && _ac.role != 9) { _carry |= 32; }   // bit 5 a wall to the player (CARRY_SOLID)
+        if (_ac.role == 6 && _ac.jump_btn == 1) { _carry |= 64; }    // bit 6 jumps with the second button (CARRY_JUMP2)
         _carry |= clamp(_ac.patrol, 0, PATROL_MAX) << 8;
         be16(_b, _carry);
         var _am = 0;                     // A_AMODE: bit 0 = 8 directions, bit 1 = Fire animations, bit 2 = Hit / Die
@@ -1120,10 +1189,13 @@ function adam_data_block_raw(_p, _measure = false)
         if (_lmask != 0) { be16(_b, 0x8000 | _lmask); }
         else { be16(_b, clamp(_ac.to_level, clamp(_ac.from_level, 1, LEVEL_MAX), LEVEL_MAX)); }
         be16(_b, 0);
-        if (_alloc.conflict[a2]) { array_push(_warn, "Actor '" + _ac.name + "' shares a sprite colour pair with different colours - it will borrow its partner's colours."); }
+        if (_alloc.conflict[a2] && _alloc.att[a2]) { array_push(_warn, "Actor '" + _ac.name + "': the 16-colour hardware sprites use more than 15 colours between them, so some of its colours are changed. Give them the same colours, or draw one as a BOB."); }
+        else if (_alloc.conflict[a2] && _any16) { array_push(_warn, "Actor '" + _ac.name + "' is shown in other colours: the 16-colour sprites leave too few of the hardware sprites' 15 free."); }
+        else if (_alloc.conflict[a2]) { array_push(_warn, "Actor '" + _ac.name + "' shares a sprite colour pair with different colours - it will borrow its partner's colours."); }
         if (_bob[a2] && !_ac.bob)
         {
             if (spr_is_big(_s2)) { array_push(_warn, "Actor '" + _ac.name + "' is drawn as a BOB - its sprite is bigger than a hardware sprite (16 x 24)."); }
+            else if (spr_is16(_s2)) { array_push(_warn, "Actor '" + _ac.name + "' is drawn as a BOB, in the nearest backdrop colours - a 16-colour sprite takes two of the 8 hardware sprites, and there is no pair left."); }
             else { array_push(_warn, "Actor '" + _ac.name + "' is drawn as a BOB - the Amiga has 8 hardware sprites."); }
         }
         if (!pro_on() && _ac.bob) { array_push(_warn, "Actor '" + _ac.name + "' is set to BOB - BOBs are part of ADAM Pro, so it is a sprite here."); }
@@ -1174,6 +1246,13 @@ function adam_data_block_raw(_p, _measure = false)
     for (var pr = 0; pr < 4; pr++)
     {
         for (var k = 0; k < 3; k++) { be32(_b, rgb_machine(_alloc.pair_cols[pr][k])); }
+    }
+    // 16-colour sprites (version 31, H_FLAGS bit 4): the 3 colours between the pairs' too (pens 4, 8, 12)
+    if (_any16)
+    {
+        be32(_b, _alloc.pal16[3]);
+        be32(_b, _alloc.pal16[7]);
+        be32(_b, _alloc.pal16[11]);
     }
 
     // messages
@@ -1830,7 +1909,7 @@ function adam_data_block_raw(_p, _measure = false)
         if (lq2 == 0 || _p.levels_on) { _lt = clamp(_p.level_time[lq2], 0, TIME_LIMIT_MAX); }   // no levels: level 1's
         be16(_b, _lt);
     }
-    for (var kq = 0; kq < KEYS_COUNT; kq++)
+    for (var kq = 0; kq < KEYS_COUNT - 2; kq++)     // (the second button's two are LG_KEY2, below)
     {
         var _kc = _p.keys[kq];
         if (_kc < 0 || _kc > 127) { _kc = 255; }
@@ -1857,7 +1936,20 @@ function adam_data_block_raw(_p, _measure = false)
     // version 29: LG_VARS = the value each variable starts a new game with (VAR_MAX words). Only
     // with a rule that uses one: every other game's data is as it was, and still version 28
     // (a version 30 block always has them - a HUD field may show one - and then LG_BOSS)
-    var _uses_vars = _hud30;
+    // The engine goes by the version number, so every block from version 29 on has LG_VARS, and
+    // from version 30 on LG_BOSS: also a version 31 one (16-colour sprites) that uses neither
+    // the second button (version 32): a rule or a platform player that uses it
+    var _btn2 = false;
+    for (var b2 = 0; b2 < _nr; b2++)
+    {
+        if (_rules[b2].when == 26) { _btn2 = true; }
+    }
+    for (var b3 = 0; b3 < _na; b3++)
+    {
+        if (_acts[b3].role == 6 && _acts[b3].jump_btn == 1) { _btn2 = true; }
+    }
+    var _full = (_hud30 || _any16 || _btn2);
+    var _uses_vars = _full;
     for (var uv = 0; uv < _nr; uv++)
     {
         if (rule_uses_vars(_rules[uv])) { _uses_vars = true; }
@@ -1870,7 +1962,18 @@ function adam_data_block_raw(_p, _measure = false)
     }
     // version 30: LG_BOSS = offset of the boss table (BO_*), 0 = none
     var _lg_boss = buffer_tell(_b);
-    if (_hud30) { be32(_b, 0); }
+    if (_full) { be32(_b, 0); }
+    // version 32: LG_KEY2 = the second button's two keys (raw codes, 255 = none), 2 bytes 0
+    if (_btn2)
+    {
+        for (var kq2 = KEYS_COUNT - 2; kq2 < KEYS_COUNT; kq2++)
+        {
+            var _kc2 = _p.keys[kq2];
+            if (_kc2 < 0 || _kc2 > 127) { _kc2 = 255; }
+            buffer_write(_b, buffer_u8, _kc2);
+        }
+        be16(_b, 0);
+    }
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
@@ -1996,6 +2099,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_m.aga) { _flags = 1; }
     _flags |= build_tflags;             // a test copy: God mode bits 1 / 2, the start level in the high byte
     if (_p.steady25) { _flags |= 8; }   // bit 3: a steady 25 frames a second (engine mainloop)
+    if (_any16) { _flags |= 16; }       // bit 4: 16-colour hardware sprites (H_SPRCOL has 15 colours)
     var _sc = 0;
     if (_p.show_score) { _sc = 1; }
     var _lv = 0;
@@ -2016,6 +2120,8 @@ function adam_data_block_raw(_p, _measure = false)
     poke16(_b, 4, 28);
     if (_uses_vars) { poke16(_b, 4, 29); }      // 29: LG_VARS, WHEN 25, DO 47..50, IF variable lines, DR_VAR
     if (_hud30) { poke16(_b, 4, 30); }          // 30: HUD fields 11 and 12, bars (F_BAR), UI_FLAGS bit 2, LG_BOSS
+    if (_any16) { poke16(_b, 4, 31); }          // 31: 16-colour hardware sprites (A_CHAN bit 3, H_FLAGS bit 4)
+    if (_btn2) { poke16(_b, 4, 32); }           // 32: the second button (LG_KEY2, WHEN 26, A_CARRY bit 6)
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2129,6 +2235,15 @@ function adam_data_block_raw(_p, _measure = false)
     {
         // _na = how many this edition writes: lim_actors() (Lite 12, Pro 32)
         array_push(_warn, "Only the first " + string(_na) + " actors go on the disk.");
+    }
+    if (_p.tiles_on)
+    {
+        // actors that found no hardware sprite because 16-colour ones take two each
+        var _src16 = _p.src_actors;
+        for (var s6 = 0; s6 < min(ACT_MAX_TILE, array_length(_src16)); s6++)
+        {
+            if (_p.disk_first[s6] < 0 && _any16) { array_push(_warn, "Actor '" + _src16[s6].name + "' is not on the disk: a tile world has 7 hardware sprites, and each 16-colour sprite takes two of them (up to 3 fit)."); }
+        }
     }
     if (_p.tiles_on && array_length(_acts) > ACT_MAX_TILE) { array_push(_warn, "A tile world has up to " + string(ACT_MAX_TILE) + " actors (hardware sprites - the scrolling display uses sprite 8's time) - only the first " + string(ACT_MAX_TILE) + " go on the disk."); }
     if (_p.tiles_on && _p.scroll_dir > 0) { array_push(_warn, "Tile worlds use the Fixed screen setting on the Tiles page. Backdrop scrolling applies to backdrop games."); }
@@ -2704,6 +2819,21 @@ function dev_cli_shots()
                     shot_pages = [{ ws : WS_UI, panel : 0, name : "ui_hud" }, { ws : WS_ACTORS, panel : 0, name : "actors_boss" }];
                 }
                 if (real(parameter_string(q2 + 1)) == 3) { var_test_find = true; }     // the finder and undo one
+                if (real(parameter_string(q2 + 1)) == 5)        // the second button
+                {
+                    var_test_btn = true;
+                    shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_btn2" }, { ws : WS_BUILD, panel : 0, name : "build_btn2" }, { ws : WS_ACTORS, panel : 0, name : "actors_btn2" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 6)        // shaking the screen
+                {
+                    var_test_shake = true;
+                    shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_shake" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 4)        // 16-colour sprites
+                {
+                    var_test_spr = true;
+                    shot_pages = [{ ws : WS_SPRITES, panel : 0, name : "sprites_16" }, { ws : WS_ACTORS, panel : 0, name : "actors_16" }];
+                }
             }
             if (parameter_string(q2) == "-adam_shots_msg") { dialog_edit_open(proj.rules[clamp(real(parameter_string(q2 + 1)) - 1, 0, array_length(proj.rules) - 1)]); }
             if (parameter_string(q2) == "-adam_shots_actor") { sel_actor = clamp(real(parameter_string(q2 + 1)) - 1, 0, max(0, array_length(proj.actors) - 1)); }

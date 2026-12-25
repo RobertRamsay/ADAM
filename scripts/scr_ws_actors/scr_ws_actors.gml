@@ -46,8 +46,46 @@ function spr_used_past(_n)
 /// Colour key of a sprite design as the machine shows it
 function sprite_colour_key(_si)
 {
-    var _c = proj.sprites[clamp(_si, 0, SPR_COUNT - 1)].cols;
-    return string(rgb_machine(_c[0])) + "," + string(rgb_machine(_c[1])) + "," + string(rgb_machine(_c[2]));
+    return colour_list_key(proj.sprites[clamp(_si, 0, SPR_COUNT - 1)].cols);
+}
+
+/// The key of a list of colours (sprite_colour_key)
+function colour_list_key(_c)
+{
+    var _k = "";
+    for (var i = 0; i < array_length(_c); i++)
+    {
+        if (i > 0) { _k += ","; }
+        _k += string(rgb_machine(_c[i]));
+    }
+    return _k;
+}
+
+/// True when actor _ac's sprite has 16 colours
+function actor_is16(_ac)
+{
+    return spr_is16(proj.sprites[clamp(_ac.sprite, 0, SPR_COUNT - 1)]);
+}
+
+/// Counts actors onto the hardware sprites: a 16-colour one takes a whole pair, the others
+/// one sprite. _pairs = whole pairs there are, _sprites = sprites in all (hw_sprites_new)
+function hw_sprites_new(_single)
+{
+    if (_single) { return { pairs : 3, sprites : 7, n16 : 0, n3 : 0 }; }    // sprite 8's time is taken
+    return { pairs : 4, sprites : 8, n16 : 0, n3 : 0 };
+}
+
+/// Puts one more actor (16 colours when _is16) on the hardware sprites _h; false = no room
+function hw_sprites_add(_h, _is16)
+{
+    var _a = _h.n16;
+    var _b = _h.n3;
+    if (_is16) { _a += 1; }
+    else { _b += 1; }
+    if (_a > _h.pairs || _a * 2 + _b > _h.sprites) { return false; }
+    _h.n16 = _a;
+    _h.n3 = _b;
+    return true;
 }
 
 #macro ACT_MAX_SPR 8        // the Amiga's hardware sprites
@@ -377,24 +415,30 @@ function scroll_on_disk(_p)
 }
 
 /// The disk's actors as disk_expand counts them: each actor of _p, then its copies, up to
-/// .lim (a tile world 7, else the edition's 12 / 32). -> { first (per actor: its first disk
-/// actor, -1 = not on the disk), used (disk actors taken), lim }
+/// .lim (a tile world 7, else the edition's 12 / 32). In a tile world a 16-colour sprite takes
+/// two places. -> { first (per actor: its first disk actor, -1 = not on the disk), used
+/// (places taken), lim }
 function actors_disk_places(_p)
 {
     var _lim = lim_actors();
     if (_p.tiles_on) { _lim = ACT_MAX_TILE; }
     var _first = [];
     var _used = 0;
+    var _hw = hw_sprites_new(true);
     for (var i = 0; i < array_length(_p.actors); i++)
     {
-        if (_used >= _lim)
+        var _f = -1;
+        var _is16 = spr_is16(_p.sprites[clamp(_p.actors[i].sprite, 0, SPR_COUNT - 1)]);
+        for (var k = 0; k < clamp(_p.actors[i].copies, 1, COPIES_MAX); k++)
         {
-            array_push(_first, -1);
-            continue;
+            if (_used >= _lim) { break; }
+            if (_p.tiles_on && !hw_sprites_add(_hw, _is16)) { break; }
+            if (_f < 0) { _f = _used; }
+            _used += 1;
         }
-        array_push(_first, _used);
-        _used = min(_lim, _used + clamp(_p.actors[i].copies, 1, COPIES_MAX));
+        array_push(_first, _f);
     }
+    if (_p.tiles_on) { _used = _hw.n16 * 2 + _hw.n3; }
     return { first : _first, used : _used, lim : _lim };
 }
 
@@ -417,26 +461,19 @@ function actors_on_disk()
 }
 
 /// For each actor on the disk, true when it is drawn as a BOB (blitter object)
-/// instead of a hardware sprite. In ADAM Pro that is every actor set to BOB,
-/// plus any sprite actor after the 8th. ADAM Lite has no BOBs.
+/// instead of a hardware sprite: every actor set to BOB, a sprite too big for one, a column,
+/// and any that finds no hardware sprite left (8, a 16-colour one takes two).
 function actors_bob_flags()
 {
     var _n = actors_on_disk();
     var _out = array_create(_n, false);
     if (!pro_on() || proj.tiles_on) { return _out; }
-    var _spr = 0;
-    var _nspr = ACT_MAX_SPR;
-    if (scroll_across(proj)) { _nspr = ACT_MAX_SPR - 1; }   // the fine scroll takes sprite 7's time
+    var _hw = hw_sprites_new(scroll_across(proj));   // (the fine scroll takes sprite 7's time)
     for (var i = 0; i < _n; i++)
     {
-        if (proj.actors[i].bob || proj.actors[i].column || _spr >= _nspr || spr_is_big(proj.sprites[clamp(proj.actors[i].sprite, 0, SPR_COUNT - 1)]))
-        {
-            _out[i] = true;
-        }
-        else
-        {
-            _spr += 1;
-        }
+        var _s = proj.sprites[clamp(proj.actors[i].sprite, 0, SPR_COUNT - 1)];
+        if (proj.actors[i].bob || proj.actors[i].column || spr_is_big(_s)) { _out[i] = true; }
+        else { _out[i] = !hw_sprites_add(_hw, spr_is16(_s)); }
     }
     return _out;
 }
@@ -468,18 +505,37 @@ function col_floor()
 /// The plan is used only when it leaves fewer actors in the wrong colours, so a cast that
 /// already fitted keeps the same sprites (MightyAxle, Dec 2026: 4 platforms + 3 singles in a
 /// tile world put the Player on a whole pair and a platform in the Player's colours).
+/// 16-colour actors come first: each takes a whole pair (att[i] true, chan[i] its even sprite),
+/// and all of them share pal16, 15 colours that are also the other pairs' (spr16_palette), so
+/// pair_cols are then cut from it. pal16 is [] without any.
 function actors_alloc_channels()
 {
     var _na = actors_on_disk();
     var _bob = actors_bob_flags();
     var _keys = array_create(_na, "");
+    var _cap = [2, 2, 2, 2];             // actors per colour pair
+    var _single = (proj.tiles_on || scroll_across(proj));
+    if (_single) { _cap[3] = 1; }        // a tile world (or a backdrop scrolling across) loses sprite 7 (the second of pair 3)
+    var _att = array_create(_na, false);
+    var _skip = array_create(_na, false);       // not for the 3-colour pairs: a BOB, 16 colours
+    var _apair = array_create(_na, -1);
+    var _hw = hw_sprites_new(_single);
+    var _n16 = 0;
     for (var i = 0; i < _na; i++)
     {
-        if (!_bob[i]) { _keys[i] = sprite_colour_key(proj.actors[i].sprite); }
+        if (_bob[i]) { _skip[i] = true; }
+        else if (!hw_sprites_add(_hw, actor_is16(proj.actors[i]))) { _skip[i] = true; }     // (a tile world: not on the disk)
+        else if (actor_is16(proj.actors[i]))
+        {
+            _att[i] = true;
+            _skip[i] = true;
+            _apair[i] = _n16;
+            _cap[_n16] = 0;
+            _n16 += 1;
+        }
+        else { _keys[i] = sprite_colour_key(proj.actors[i].sprite); }
     }
-    var _cap = [2, 2, 2, 2];             // actors per colour pair
-    if (proj.tiles_on || scroll_across(proj)) { _cap[3] = 1; }  // a tile world (or a backdrop scrolling across) loses sprite 7 (the second of pair 3)
-    var _r = actors_alloc_greedy(_na, _bob, _keys, _cap);
+    var _r = actors_alloc_greedy(_na, _skip, _keys, _cap);
     var _bad = 0;
     for (var j = 0; j < _na; j++)
     {
@@ -487,7 +543,7 @@ function actors_alloc_channels()
     }
     if (_bad > 0)
     {
-        var _r2 = actors_alloc_planned(_na, _bob, _keys, _cap);
+        var _r2 = actors_alloc_planned(_na, _skip, _keys, _cap);
         var _bad2 = 0;
         for (var k = 0; k < _na; k++)
         {
@@ -501,12 +557,128 @@ function actors_alloc_channels()
         if (_r.owner[q] >= 0) { array_push(_pc, proj.sprites[proj.actors[_r.owner[q]].sprite].cols); }
         else { array_push(_pc, [0, 0, 0]); }
     }
-    return { chan : _r.chan, conflict : _r.conflict, pair_cols : _pc, owner : _r.owner };
+    var _pal16 = [];
+    if (_n16 > 0)
+    {
+        for (var a = 0; a < _na; a++)
+        {
+            if (!_att[a]) { continue; }
+            _r.chan[a] = _apair[a] * 2;
+            _r.owner[_apair[a]] = a;
+        }
+        _pal16 = spr16_palette(_att, _r.owner);
+        for (var q2 = 0; q2 < 4; q2++) { _pc[q2] = [_pal16[q2 * 4], _pal16[q2 * 4 + 1], _pal16[q2 * 4 + 2]]; }
+        for (var c = 0; c < _na; c++)
+        {
+            if (_att[c]) { _r.conflict[c] = !spr16_all_in(proj.actors[c], _pal16); }
+            else if (_r.chan[c] >= 0) { _r.conflict[c] = (_keys[c] != colour_list_key(_pc[_r.chan[c] div 2])); }
+        }
+    }
+    return { chan : _r.chan, conflict : _r.conflict, pair_cols : _pc, owner : _r.owner, att : _att, pal16 : _pal16 };
+}
+
+/// The sprite slots actor _ac can show: its sprite, a second frame, its animations' frames
+function actor_sprites_all(_ac)
+{
+    var _out = [clamp(_ac.sprite, 0, SPR_COUNT - 1)];
+    if (_ac.anim_sprite >= 0 && _ac.anim_sprite < SPR_COUNT && _ac.anim_sprite != _out[0]) { array_push(_out, _ac.anim_sprite); }
+    for (var k = 0; k < array_length(_ac.anims); k++)
+    {
+        var _fr = _ac.anims[k].frames;
+        for (var f = 0; f < array_length(_fr); f++)
+        {
+            var _si = clamp(_fr[f], 0, SPR_COUNT - 1);
+            if (!array_contains(_out, _si)) { array_push(_out, _si); }
+        }
+    }
+    return _out;
+}
+
+/// The colours (as the machine shows them) that actor _ac's pictures really use, each once
+function actor_cols_used(_ac)
+{
+    var _out = [];
+    var _all = actor_sprites_all(_ac);
+    for (var i = 0; i < array_length(_all); i++)
+    {
+        var _use = spr_pens_used(_all[i]);
+        var _c = proj.sprites[_all[i]].cols;
+        for (var p = 1; p <= array_length(_c); p++)
+        {
+            if (((_use >> p) & 1) == 0) { continue; }
+            var _rgb = rgb_machine(_c[p - 1]);
+            if (!array_contains(_out, _rgb)) { array_push(_out, _rgb); }
+        }
+    }
+    return _out;
+}
+
+/// The one set of 15 colours (pens 1-15 = Amiga colours 17-31) that every 16-colour hardware
+/// sprite shows. Pens 1-3, 5-7, 9-11 and 13-15 are also the four pairs' 3 colours, so a pair
+/// with ordinary sprites on it (_owner[p], not in _att) picks its places first: its own colours
+/// when the 16-colour sprites use them too or leave a colour free, else the nearest of theirs.
+/// The 16-colour sprites' colours, in cast order, fill the rest. (As spr16_palette in gen_examples.py.)
+function spr16_palette(_att, _owner)
+{
+    var _want = [];                     // the colours the 16-colour sprites use, at most 15
+    for (var i = 0; i < array_length(_att); i++)
+    {
+        if (!_att[i]) { continue; }
+        var _u = actor_cols_used(proj.actors[i]);
+        for (var k = 0; k < array_length(_u); k++)
+        {
+            if (array_length(_want) < SPR16_COLS && !array_contains(_want, _u[k])) { array_push(_want, _u[k]); }
+        }
+    }
+    var _free = SPR16_COLS - array_length(_want);
+    var _pal = array_create(SPR16_COLS, -1);
+    for (var p = 0; p < 4; p++)
+    {
+        if (_owner[p] < 0 || _att[_owner[p]]) { continue; }
+        var _c = proj.sprites[clamp(proj.actors[_owner[p]].sprite, 0, SPR_COUNT - 1)].cols;
+        for (var c = 0; c < 3; c++)
+        {
+            var _rgb = rgb_machine(_c[c]);
+            var _at = array_get_index(_want, _rgb);
+            if (_at < 0 && _free > 0)
+            {
+                _free -= 1;
+                _pal[p * 4 + c] = _rgb;
+                continue;
+            }
+            if (_at < 0) { _at = rgb_nearest_in(_want, _rgb); }
+            _pal[p * 4 + c] = _want[_at];
+            array_delete(_want, _at, 1);
+        }
+    }
+    for (var s = 0; s < SPR16_COLS; s++)
+    {
+        if (_pal[s] >= 0) { continue; }
+        if (array_length(_want) > 0)
+        {
+            _pal[s] = _want[0];
+            array_delete(_want, 0, 1);
+        }
+        else { _pal[s] = 0; }
+    }
+    return _pal;
+}
+
+/// True when every colour actor _ac's pictures use is in the shared set _pal16
+function spr16_all_in(_ac, _pal16)
+{
+    var _u = actor_cols_used(_ac);
+    for (var i = 0; i < array_length(_u); i++)
+    {
+        if (!array_contains(_pal16, _u[i])) { return false; }
+    }
+    return true;
 }
 
 /// actors_alloc_channels' first try: each actor in cast order joins a pair of its colours with
 /// room, else takes an empty pair, else shares any pair with room (in that pair's colours).
-/// _keys[i] = actor i's colour key, _cap[p] = actors pair p holds. Returns { chan, conflict, owner }.
+/// _keys[i] = actor i's colour key, _cap[p] = actors pair p holds (0 = a 16-colour sprite has
+/// it). _bob[i] true = leave actor i out. Returns { chan, conflict, owner }.
 function actors_alloc_greedy(_na, _bob, _keys, _cap)
 {
     var _chan = array_create(_na, -1);
@@ -525,7 +697,7 @@ function actors_alloc_greedy(_na, _bob, _keys, _cap)
         }
         for (var b = 0; b < 4; b++)
         {
-            if (_p < 0 && _used[b] == 0) { _p = b; }
+            if (_p < 0 && _used[b] == 0 && _cap[b] > 0) { _p = b; }
         }
         for (var c = 0; c < 4; c++)
         {
@@ -577,7 +749,7 @@ function actors_alloc_planned(_na, _bob, _keys, _cap)
     for (var p = 0; p < 4; p++)
     {
         if (_cap[p] == 2) { _c2 += 1; }
-        else { _c1 += 1; }
+        else if (_cap[p] == 1) { _c1 += 1; }
     }
     while (true)
     {
@@ -643,7 +815,7 @@ function actors_alloc_planned(_na, _bob, _keys, _cap)
             }
             for (var c = 0; c < 4; c++)
             {
-                if (_p < 0 && _used[c] == 0) { _p = c; }
+                if (_p < 0 && _used[c] == 0 && _cap[c] > 0) { _p = c; }
             }
             if (_p < 0) { break; }       // no empty pair left: the rest share below
             _owner[_p] = _acts[_ai];
@@ -717,12 +889,14 @@ function actor_cols_same(_i)
 
 /// Actor _i, shown in its partner's colours (colours shared), takes them for real: every
 /// sprite with its 3 colours gets the partner's 3, so it and the actors that share them join
-/// the partner's colour pair and the warning goes. True when something changed.
+/// the partner's colour pair and the warning goes. With 16-colour sprites about: the 3 of
+/// their 15 that it is shown in. True when something changed.
 function actor_cols_fix(_alloc, _i)
 {
     var _pt = actor_cols_partner(_alloc, _i);
-    if (_pt < 0 || _pt == _i || !_alloc.conflict[_i]) { return false; }
-    var _to = proj.sprites[clamp(proj.actors[_pt].sprite, 0, SPR_COUNT - 1)].cols;
+    if (_pt < 0 || !_alloc.conflict[_i] || _alloc.att[_i]) { return false; }
+    if (_pt == _i && array_length(_alloc.pal16) == 0) { return false; }
+    var _to = _alloc.pair_cols[_alloc.chan[_i] div 2];
     var _k = sprite_colour_key(proj.actors[_i].sprite);
     for (var sp = 0; sp < SPR_COUNT; sp++)
     {
@@ -743,6 +917,11 @@ function actor_cols_why(_alloc, _i)
     var _pt = actor_cols_partner(_alloc, _i);
     var _pn = "another actor";
     if (_pt >= 0) { _pn = proj.actors[_pt].name; }
+    if (_i < array_length(_alloc.att) && array_length(_alloc.pal16) > 0)
+    {
+        if (_alloc.att[_i]) { return "Some of its colours are changed: all the 16-colour hardware sprites share one set of 15 colours, and yours use more between them. Give them the same colours on the Sprites page, or draw one as a BOB. On the Amiga it looks just as it does here."; }
+        return "Shown in other colours: 16-colour sprites use the hardware sprites' whole palette (15 colours), so the ordinary sprites take 3 of those. On the Amiga it looks just as it does here. Use fewer colours in the 16-colour sprites, draw one as a BOB, or click 'Use the colours shown' (under its settings).";
+    }
     var _t = "Shown in " + _pn + "'s colours. The Amiga's hardware sprites come in pairs, and both sprites of a pair show the same 3 colours, so there are only ";
     if (proj.tiles_on || scroll_across(proj)) { _t += "4 colour sets for sprites here (3 pairs and one single sprite)"; }
     else { _t += "4 colour sets for sprites (4 pairs)"; }
@@ -798,6 +977,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             if (proj.tiles_on) { _rhelp += " - a tile world uses hardware sprites only"; }
             _rhelp += ". Rules that name it are left out of the game. Remove an actor, or use fewer copies.";
         }
+        else if (i < array_length(_alloc.conflict) && _alloc.conflict[i] && array_length(_alloc.pal16) > 0) { _rhelp += " " + actor_cols_why(_alloc, i); }
         else if (i < array_length(_alloc.conflict) && _alloc.conflict[i])
         {
             _rhelp += " COLOURS SHARED: the Amiga's 8 hardware sprites come in 4 pairs, and both sprites of a pair show the same 3 colours. ADAM pairs actors whose sprites use the same 3 colours, but there are more different colour sets than pairs, so this one is shown in its partner's colours (as on the stage). Select it and use the 'Use ... colours' button under its settings, or give it the same 3 colours as another actor";
@@ -832,9 +1012,10 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             if (_alloc.conflict[i])
             {
                 _sub = "Colours shared!";
+                if (array_length(_alloc.pal16) > 0) { _sub = "Colours changed!"; }
                 _subc = global.TH.warn;
             }
-            if (_alloc.chan[i] < 0) { _sub += "  -  BOB"; }
+            if (_alloc.chan[i] < 0 && !proj.tiles_on) { _sub += "  -  BOB"; }
         }
         if (_offdisk)
         {
@@ -1311,6 +1492,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         ui_heading(_fx2, _y, "Jump strength");
         set_val(_s, "jump_strength", ui_stepper("act_jump", _fx2, _y + 18, _half, _s.jump_strength, 1, 15, "Jump strength|How high the platform player jumps. 1 is lowest, 5 is the usual jump, and 15 is highest."), "actjump");
+        ui_heading(_fx2 + _half + 12, _y, "Jumps with");
+        set_val(_s, "jump_btn", ui_dropdown("act_jumpbtn", _fx2 + _half + 12, _y + 18, _half, 32, ["Fire", "Button 2"], _s.jump_btn, "Jumps with|Up always jumps too. Fire: one button does everything. Button 2: the joystick's second button jumps, so fire is free for shooting, a sword or digging. Button 2 is the blue button of a CD32 pad, or X and Return on the keyboard (change them on the Build page, Keys). Players with a one-button joystick can still jump with up."), "actjumpbtn");
         _y += 62;
     }
     // a diagonal patrol uses both start directions: they pick which diagonal it moves along
@@ -1549,7 +1732,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     // sprite or BOB (ADAM Pro)
     var _boblabel = "Draw as a BOB";
     if (!pro_on()) { _boblabel = "Draw as a BOB  (Pro)"; }
-    var _bobv = ui_toggle("act_bob", _fx2, _y, _boblabel, _s.bob && pro_on(), "Draw as a BOB|A BOB (blitter object) is drawn into the backdrop by the Amiga's blitter instead of being a hardware sprite. BOBs use the nearest backdrop colours and do not take one of the 8 sprites, so a game can have up to 32 actors. Actors after the 8th sprite become BOBs anyway. Part of ADAM Pro.");
+    var _bobv = ui_toggle("act_bob", _fx2, _y, _boblabel, _s.bob && pro_on(), "Draw as a BOB|A BOB (blitter object) is drawn into the backdrop by the Amiga's blitter instead of being a hardware sprite. A 16-colour sprite can be either: as a BOB it takes the backdrop's colours and none of the 8 sprites. BOBs use the nearest backdrop colours and do not take one of the 8 sprites, so a game can have up to 32 actors. Actors after the 8th sprite become BOBs anyway. Part of ADAM Pro.");
     if (_bobv != (_s.bob && pro_on()))
     {
         if (feature_gate("BOBs")) { set_val(_s, "bob", _bobv, "actbob"); }
@@ -1579,6 +1762,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         if (_alloc.chan[sel_actor] >= 0) { _hw = true; }
         else { _isbob = true; }
     }
+    var _sel16 = (_na > 0 && actor_is16(_s));
     if (_isbob)
     {
         ui_heading(_fx2, _y, "Amiga BOB");
@@ -1588,6 +1772,15 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             if (spr_is_big(proj.sprites[clamp(_s.sprite, 0, SPR_COUNT - 1)])) { _bmsg = "Its sprite is bigger than a hardware sprite (16 x 24), so this actor is drawn as a BOB by the blitter, in the nearest backdrop colours."; }
             else { _bmsg = "All 8 hardware sprites are taken, so this actor is drawn as a BOB by the blitter, in the nearest backdrop colours."; }
         }
+        if (_sel16)
+        {
+            _bmsg = "16 colours, as a BOB: drawn by the blitter, each colour in the nearest of the backdrop's (shown on the stage). It takes none of the 8 hardware sprites.";
+            if (!_s.bob && !_s.column && !spr_is_big(proj.sprites[clamp(_s.sprite, 0, SPR_COUNT - 1)]) && !proj.tiles_on)
+            {
+                _bmsg = "16 colours: there is no pair of hardware sprites left for it (it needs two joined together), so it is drawn as a BOB, each colour in the nearest of the backdrop's.";
+            }
+        }
+        if (proj.tiles_on) { _bmsg = "Not on the disk: a tile world has 7 hardware sprites and no BOBs, and a 16-colour sprite takes two of them (up to 3 fit)."; }
         draw_set_font(global.f_small);
         var _bh = max(48, ceil(ui_sh_ext(_bmsg, _fw2 - 20)) + 14);
         ui_rrect(_fx2, _y + 18, _fx2 + _fw2, _y + 18 + _bh, 8, global.TH.inset_top, global.TH.inset_bot, 0.8);
@@ -1602,6 +1795,18 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
         var _single = (proj.tiles_on || scroll_across(proj));
         var _pmsg = "The Amiga's hardware sprites come in pairs, and both sprites of a pair show the same 3 colours: 4 colour sets for all your sprite actors.";
         if (_single) { _pmsg = "The Amiga's hardware sprites come in pairs, and both sprites of a pair show the same 3 colours. Here there are 3 pairs and one single sprite: 4 colour sets for your 7 actors."; }
+        if (array_length(_alloc.pal16) > 0)
+        {
+            var _n16 = 0;
+            for (var n6 = 0; n6 < array_length(_alloc.att); n6++)
+            {
+                if (_alloc.att[n6]) { _n16 += 1; }
+            }
+            var _m16 = 4;
+            if (_single) { _m16 = 3; }
+            _pmsg = "A 16-colour sprite is two hardware sprites joined, so it takes a whole pair: " + string(_n16) + " of at most " + string(_m16) + " used. They all share one set of 15 colours, and the other sprites take theirs from it too.";
+            if (_sel16) { _pmsg += " Want more of them? 'Draw as a BOB' uses the backdrop's colours and no hardware sprite."; }
+        }
         draw_set_font(global.f_small);
         var _pmh = ceil(ui_sh_ext(_pmsg, _fw2 - 4));
         ui_text_wrap(_fx2 + 2, _y + 20, _pmsg, global.TH.text_dim, _fw2 - 4, global.f_small, 1);
@@ -1618,7 +1823,17 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             if (_single && pr == 3) { _plab = "Single"; }
             ui_text(_rx1 + 8, _py + _rowh2 / 2, _plab, global.TH.text_dim, fa_left, fa_middle, global.f_small, 1);
             var _sx = _rx1 + 58;
-            if (_alloc.owner[pr] >= 0)
+            if (_alloc.owner[pr] >= 0 && _alloc.att[_alloc.owner[pr]])
+            {
+                for (var s6 = 0; s6 < SPR16_COLS; s6++)     // the shared 15, two rows
+                {
+                    var _c6 = amiga_col(_alloc.pal16[s6]);
+                    var _x6 = _sx + (s6 mod 8) * 6;
+                    var _y6 = _py + 8 + (s6 div 8) * 7;
+                    draw_rectangle_colour(_x6, _y6, _x6 + 5, _y6 + 6, _c6, _c6, _c6, _c6, false);
+                }
+            }
+            else if (_alloc.owner[pr] >= 0)
             {
                 for (var sc = 0; sc < 3; sc++)
                 {
@@ -1653,7 +1868,9 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                 _first = false;
             }
             var _ptip = _plab + "|";
-            if (_alloc.owner[pr] >= 0) { _ptip += "Shows " + proj.actors[_alloc.owner[pr]].name + "'s 3 colours. Actors in yellow have other colours of their own, so they are shown in these."; }
+            if (_alloc.owner[pr] >= 0 && _alloc.att[_alloc.owner[pr]]) { _ptip += "Both sprites joined into one with 16 colours (15 and see-through)."; }
+            else if (_alloc.owner[pr] >= 0 && array_length(_alloc.pal16) > 0) { _ptip += "Its 3 colours, out of the 15 the 16-colour sprites use. Actors in yellow are shown in other colours than their own."; }
+            else if (_alloc.owner[pr] >= 0) { _ptip += "Shows " + proj.actors[_alloc.owner[pr]].name + "'s 3 colours. Actors in yellow have other colours of their own, so they are shown in these."; }
             else { _ptip += "No actor on it yet."; }
             ui_register("act_pair" + string(pr), _rx1, _py, _rx2, _py + _rowh2, _ptip);
             _py += _rowh2 + 4;
@@ -1666,14 +1883,22 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
             var _ptn = "its partner";
             if (_pt >= 0) { _ptn = proj.actors[_pt].name; }
             var _cmsg = _s.name + " is shown in " + _ptn + "'s colours, as on the stage. That is how it will look on the Amiga.";
+            var _blab = "Use " + _ptn + "'s colours";
+            if (_alloc.att[sel_actor]) { _cmsg = "The 16-colour sprites use more than 15 colours between them, so some of " + _s.name + "'s are changed, as on the stage. Give them the same colours, or draw one as a BOB."; }
+            else if (array_length(_alloc.pal16) > 0)
+            {
+                _cmsg = _s.name + " is shown in 3 of the 16-colour sprites' colours, as on the stage. That is how it will look on the Amiga.";
+                _blab = "Use the colours shown";
+            }
             draw_set_font(global.f_small);
             var _cmh = ceil(ui_sh_ext(_cmsg, _fw2 - 4));
             ui_text_wrap(_fx2 + 2, _py + 2, _cmsg, global.TH.warn, _fw2 - 4, global.f_small, 1);
             _py += _cmh + 10;
-            if (_pt >= 0)
+            if (_pt >= 0 && !_alloc.att[sel_actor])
             {
                 var _same = actor_cols_same(sel_actor);
-                var _btip = "Use " + _ptn + "'s colours|Gives " + _s.name + "'s sprite " + _ptn + "'s 3 colours (what the stage shows now), so it joins " + _ptn + "'s colour pair and the warning goes.";
+                var _btip = _blab + "|Gives " + _s.name + "'s sprite " + _ptn + "'s 3 colours (what the stage shows now), so it joins " + _ptn + "'s colour pair and the warning goes.";
+                if (array_length(_alloc.pal16) > 0) { _btip = _blab + "|Gives " + _s.name + "'s sprite the 3 colours the stage shows now, so the warning goes."; }
                 if (array_length(_same) > 1)
                 {
                     _btip += " These actors have the same colours, so they change too: ";
@@ -1685,7 +1910,7 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
                     _btip += ".";
                 }
                 _btip += " You can Undo this.";
-                if (ui_button("act_colfix", _fx2, _py, _fw2, 32, ui_text_fit("Use " + _ptn + "'s colours", global.f_bold, _fw2 - 24), _btip, BTN_NORMAL))
+                if (ui_button("act_colfix", _fx2, _py, _fw2, 32, ui_text_fit(_blab, global.f_bold, _fw2 - 24), _btip, BTN_NORMAL))
                 {
                     undo_mark_full("actcolfix" + string(current_time));
                     actor_cols_fix(_alloc, sel_actor);
@@ -1772,22 +1997,48 @@ function act_diag_ends(_a)
 function actor_cols_from(_alloc, _i)
 {
     if (_i >= array_length(_alloc.chan)) { return proj.sprites[proj.actors[_i].sprite].cols; }
-    if (_alloc.chan[_i] < 0) { return actor_bob_cols(_i); }
+    if (_alloc.chan[_i] < 0)
+    {
+        if (proj.tiles_on) { return proj.sprites[proj.actors[_i].sprite].cols; }    // no BOBs: it is not on the disk
+        return actor_bob_cols(_i);
+    }
+    if (_alloc.att[_i]) { return _alloc.pal16; }
     return _alloc.pair_cols[_alloc.chan[_i] div 2];
 }
 
-/// The backdrop colours a BOB actor's 3 sprite colours become (as adam_data_block maps them)
+/// The backdrop colours a BOB actor's 3 (or 15) sprite colours become (as adam_data_block maps them)
 function actor_bob_cols(_i)
 {
     var _ncol = 1 << clamp(proj.depth, 1, machine_cur().max_depth);
     var _sc = proj.sprites[clamp(proj.actors[_i].sprite, 0, SPR_COUNT - 1)].cols;
     var _out = [];
-    for (var c = 0; c < 3; c++)
+    for (var c = 0; c < array_length(_sc); c++)
     {
-        array_push(_out, proj.pal[pal_nearest(proj, _sc[c], _ncol)]);
+        array_push(_out, proj.pal[pal_nearest_kept(_sc[c], _ncol)]);
     }
     return _out;
 }
+
+/// pal_nearest for the editor's previews, which ask for the same colours every frame: the
+/// answers are kept until the backdrop palette or its number of colours changes
+function pal_nearest_kept(_rgb, _ncol)
+{
+    if (near_ncol != _ncol || !array_equals(near_pal, proj.pal))
+    {
+        near_ncol = _ncol;
+        near_pal = [];
+        array_copy(near_pal, 0, proj.pal, 0, array_length(proj.pal));
+        ds_map_clear(near_map);
+    }
+    var _c = near_map[? _rgb];
+    if (is_undefined(_c))
+    {
+        _c = pal_nearest(proj, _rgb, _ncol);
+        near_map[? _rgb] = _c;
+    }
+    return _c;
+}
+
 /// An actor's collision box in its sprite's pixels, [x0, y0, x1, y1]: the box round the drawn
 /// pixels of its first picture, less box_side off each side and box_top off the top (as the
 /// disk writer makes A_BX0 .. A_BY1)
