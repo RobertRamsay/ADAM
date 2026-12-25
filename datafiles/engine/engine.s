@@ -193,6 +193,11 @@ VAR_MAX     equ 8
 VAR_TOP     equ 9999
 VC_IS       equ 0          ; is / 1 is at least / 2 is below / 3 is not / 4 is at most / 5 is more than
 
+; DO 51 shake the screen: target = tenths of a second (1..50), value = X << 8 | Y, pixels
+; (0..SHAKE_MAX each). No version change, no header field.
+SHAKE_MAX   equ 8          ; never more than the smallest HUD strip's lines, or the 16 spare pixels
+                           ; of a tile world's picture / 2 (shake_tick)
+
 ; message boxes (DO 45 show a message / DO 46 ask a question): the target and value words of
 ; the DO line are one long, the offset of its DR_* record (no header field: a game without
 ; one has nothing of this on the disk). ADAM has already cut the text into lines and pages.
@@ -859,6 +864,14 @@ v_bossoff   rs.w 1         ;   frames until its bar goes when it is out of view
 v_bossmet   rs.l 1         ; bit per boss: it has been on the screen and is still shown (the fight is on)
 v_bossmus   rs.w 1         ; the boss song that was started, -1 = none
 v_bossrul   rs.w 1         ;   1 = a rule has played or stopped music since: its choice stays
+v_shake     rs.w 1         ; DO 51 shake the screen: frames left, 0 = still
+v_shlen     rs.w 1         ;   frames it lasts
+v_shampx    rs.w 1         ;   pixels it moves across at first (SHAKE_MAX at most)
+v_shampy    rs.w 1         ;   lines it moves down at first
+v_shcur     rs.w 1         ;   both together, as now (it dies away)
+v_shax      rs.w 1         ;   how far across it is now, before the side is chosen (shake_camx, scroll_show)
+v_shx       rs.w 1         ;   pixels right (- left) the picture (or the play area under a HUD strip) is now
+v_shy       rs.w 1         ;   lines down
 V_SIZE      rs.b 0
 
 ; ============================================================================
@@ -1045,7 +1058,7 @@ level_start:
             bsr     scroll_on
             bsr     draw_hud_l              ; (draw_hud itself is past bsr range)
             bsr     place_sprites
-            bsr     level_music             ; this level's song, before its rules
+            bsr     level_music_l           ; this level's song, before its rules
             moveq   #7,d0                   ; 'a level starts' rules
             bsr     run_when_rules
 ; The game loop: one frame each time round, 50 a second (PAL). It is left only
@@ -1437,7 +1450,7 @@ wait_vbl:
 ; ============================================================================
 restore_backdrop:
             bsr     work_fresh              ; backdrop + this level's hills
-            bsr     ui_panel_blit           ; the custom HUD panel over them
+            bsr     ui_panel_blit_l         ; the custom HUD panel over them
             move.l  v_work(a5),a0           ; work copy -> screen
             move.l  v_disp(a5),a1
             bsr.s   copy_planes
@@ -1954,6 +1967,7 @@ setcol:
 ; ============================================================================
 frame:
             bsr     bob_flip                ; BOBs: show last frame's drawing (copper idle here too)
+            bsr     shake_tick              ; DO 51: the display's next jolt
             bsr     pal_tick                ; a palette fading in
             addq.w  #1,v_anim(a5)
             move.l  #0,v_jumped(a5)
@@ -3380,6 +3394,8 @@ place_sprites:
             cmp.w   v_pw(a5),d1
             bge     .hid
 .scr        add.w   #$2c,d0                 ; VSTART
+            add.w   v_shy(a5),d0            ; (a shaking screen: DO 51)
+            add.w   v_shx(a5),d1
             add.w   #128,d1                 ; HSTART (a narrow map's play area starts v_xoff in)
             add.w   v_xoff(a5),d1
             move.w  d0,d2
@@ -3543,8 +3559,12 @@ scroll_on:  tst.l   v_sblk(a5)
             movem.l (sp)+,d0-d7/a0-a3
 .r          rts
 
-; a stepping stone for level_start, which draw_hud is more than 32 KB away from
+; stepping stones for level_start and restore_backdrop, which these are more than 32 KB away from
 draw_hud_l: bra     draw_hud
+ui_panel_blit_l:
+            bra     ui_panel_blit
+level_music_l:
+            bra     level_music
 
 ; back to the normal display (title, level cards, messages)
 scroll_off: tst.w   v_scr(a5)
@@ -3913,11 +3933,19 @@ scroll_show:
             move.w  d1,d3                   ; up / down: line SCR_MARG + place + the HUD's lines
             add.w   #SCR_MARG,d3
             add.w   v_hudlines(a5),d3
+            sub.w   v_shy(a5),d3            ; (a shaking screen: DO 51)
             mulu    v_bpr(a5),d3
-            moveq   #0,d2                   ; no fine scroll
+            move.w  v_shax(a5),d2           ; no fine scroll but a shake's
+            move.w  d2,v_shx(a5)
             bra.s   .ptr
 .ac         move.w  d1,d4                   ; across: the screen starts at pixel X0 = SCR_MARG + place
             add.w   #SCR_MARG,d4
+            move.w  v_shax(a5),d2           ; a shake: right, or left at the very start of the
+            cmp.w   d2,d1                   ; picture (nothing is drawn before it)
+            bge.s   .shr
+            neg.w   d2
+.shr        move.w  d2,v_shx(a5)
+            sub.w   d2,d4
             move.w  d4,d2
             and.w   #15,d2
             neg.w   d2
@@ -3928,6 +3956,7 @@ scroll_show:
             add.w   d4,d4                   ; first word fetched, one early for the fine scroll
             move.w  v_hudlines(a5),d3
             add.w   #SCR_MARG,d3
+            sub.w   v_shy(a5),d3
             mulu    #96,d3
             and.l   #$ffff,d4
             add.l   d4,d3
@@ -5074,7 +5103,7 @@ redraw_cell:
 cop_scroll: tst.w   v_tmode(a5)
             beq     .sc
             movem.l d0-d4/a0,-(sp)
-            move.w  v_camx(a5),d0
+            bsr     shake_camx              ; d0 = v_camx (a shaking screen: moved)
             move.w  d0,d1
             and.w   #15,d1
             moveq   #16,d2                  ; delay 16 - (x & 15), 0 when x is a tile edge
@@ -5086,6 +5115,7 @@ cop_scroll: tst.w   v_tmode(a5)
             moveq   #0,d3
             move.w  v_camy(a5),d3
             add.w   v_hudlines(a5),d3
+            sub.w   v_shy(a5),d3            ; (a shaking screen: DO 51; never above the camera's line)
             mulu    v_tline(a5),d3
             ext.l   d0
             add.l   d0,d3
@@ -5868,8 +5898,9 @@ dir_tab:    dc.b    7,0,1,6,0,2,5,4,3
 ; its table (4, 12 or 21 entries, + 2 with Hit / Die). A zero control word
 ; means the sprite DMA draws nothing. BOBs are skipped: they go when the
 ; backdrop is restored. Changes d0-d2, d6, a0-a3.
-; Called by game_restart, level_card and end_screen.
+; Called by game_restart, level_card and end_screen. Ends a shake (DO 51) too.
 hide_sprites:
+            bsr     shake_off
             move.w  H_NACT(a4),d6
             beq     .done
             move.l  H_ACTORS(a4),d0
@@ -5951,6 +5982,196 @@ bwait:      btst    #6,$1f(a6)              ; INTREQR bit 6: a blit has finished
 ; starts the blit set up in the blitter registers: d0.w = BLTSIZE
 bgo:        move.w  #$0040,$9c(a6)          ; INTREQ: clear BLIT
             move.w  d0,$58(a6)              ; BLTSIZE - go
+            rts
+
+; ----------------------------------------------------------------------------
+; Shaking the screen (DO 51): X and Y, 0..SHAKE_MAX pixels each. Nothing is drawn: the display
+; itself is moved, v_shy lines down and v_shx pixels right of its place.
+;   normal display:  the whole screen, HUD too - the copper moves the display window (cop_diw)
+;                    and delays the picture as far (BPLCON1). Down -SHAKE_MAX / 2 .. SHAKE_MAX / 2,
+;                    across 0..SHAKE_MAX (left of its place would need another fetch)
+;   tile world or scrolling backdrop:  the play area only, at the split (cop_scroll /
+;                    scroll_show). 0..SHAKE_MAX lines, only down: the lines that come into view
+;                    are the ones the HUD strip (8 lines or more) hides, always drawn, while
+;                    under the picture there may be none. Across, right when that much picture
+;                    is drawn on the left of the view, else left (two spare columns in a tile
+;                    world: one side always has it)
+; All of it moves at the very start of the frame, the hardware sprites too (shake_spr):
+; place_sprites, which adds v_shx / v_shy as well, can come after the beam has reached them in
+; a busy frame - a jolt then tore them off the ground. Actors' places never change.
+; ----------------------------------------------------------------------------
+; Each frame, after bob_flip: the next step. It waits while the space bar menu is open, as
+; the sprites do. Changes nothing
+shake_tick: tst.w   v_menu(a5)
+            bne     .r
+            tst.w   v_shake(a5)
+            bne.s   .on
+            tst.w   v_shax(a5)
+            bne.s   .on
+            tst.w   v_shy(a5)
+            beq     .r
+.on         movem.l d0-d7/a0-a1,-(sp)
+            move.w  v_shx(a5),-(sp)         ; where it was, for the sprites
+            move.w  v_shy(a5),-(sp)
+            moveq   #0,d1                   ; d1 = lines down, d3 = pixels across
+            moveq   #0,d3
+            move.w  v_shake(a5),d0
+            beq.s   .set                    ; over: back in its place
+            subq.w  #1,v_shake(a5)
+            moveq   #0,d2
+            move.w  v_shlen(a5),d2
+            move.w  v_shampx(a5),d4
+            bsr     .fade
+            move.w  d4,d3
+            move.w  v_shampy(a5),d4
+            bsr     .fade
+            move.w  d4,d1
+            move.w  d1,d5
+            lsr.w   #1,d5
+            add.w   d3,d4
+            move.w  d4,v_shcur(a5)
+            move.w  v_anim(a5),d4           ; two frames one way, two the other; across a frame
+            btst    #1,d4                   ; ahead of down, so with both it goes round
+            bne.s   .y
+            moveq   #0,d1
+.y          addq.w  #1,d4
+            btst    #1,d4
+            bne.s   .x
+            moveq   #0,d3
+.x          tst.w   v_split(a5)
+            bne.s   .set
+            sub.w   d5,d1                   ; the whole screen: as far up as down
+.set        cmp.w   v_shax(a5),d3
+            bne.s   .go
+            cmp.w   v_shy(a5),d1
+            beq.s   .out
+.go         move.w  d3,v_shax(a5)
+            move.w  d1,v_shy(a5)
+            tst.w   v_split(a5)
+            bne.s   .sc
+            move.w  d3,v_shx(a5)
+            bsr     shake_diw
+            bra.s   .sp
+.sc         tst.w   v_scr(a5)
+            beq.s   .tw
+            move.l  v_shbuf(a5),d0          ; scrolling: the buffer on show again, moved
+            move.w  v_shpos(a5),d1
+            bsr     scroll_show
+            bra.s   .sp
+.tw         bsr     cop_scroll              ; a tile world: the camera as it was, moved
+.sp         move.w  v_shy(a5),d0
+            sub.w   (sp),d0
+            move.w  v_shx(a5),d6
+            sub.w   2(sp),d6
+            bsr.s   shake_spr
+.out        addq.l  #4,sp
+            movem.l (sp)+,d0-d7/a0-a1
+.r          rts
+; it dies away: d4 = d4 x frames left (d0) / frames (d2), rounded up
+.fade       mulu    d0,d4
+            add.l   d2,d4
+            subq.l  #1,d4
+            divu    d2,d4
+            rts
+
+; every hardware sprite on show d0 lines down and d6 pixels right (VSTART / VSTOP / HSTART in its
+; control words; 0 = hidden or an unused channel). Changes d1-d5, d7, a0, a1
+shake_spr:  lea     cop_spr-V-128(a5),a0
+            moveq   #7,d7
+.l          move.w  2(a0),d1
+            swap    d1
+            move.w  6(a0),d1
+            move.l  d1,a1
+            move.l  (a1),d4
+            beq.s   .n
+            move.w  d4,d3                   ; d3 = SPRxCTL
+            swap    d4
+            moveq   #0,d2
+            move.b  d4,d2
+            add.w   d2,d2
+            btst    #0,d3
+            beq.s   .h
+            addq.w  #1,d2
+.h          add.w   d6,d2                   ; d2 = HSTART
+            lsr.w   #8,d4                   ; d4 = VSTART
+            btst    #2,d3
+            beq.s   .a
+            add.w   #256,d4
+.a          move.w  d3,d5
+            lsr.w   #8,d5                   ; d5 = VSTOP
+            btst    #1,d3
+            beq.s   .b
+            add.w   #256,d5
+.b          add.w   d0,d4
+            add.w   d0,d5
+            and.w   #$00f8,d3               ; (ATTACH stays)
+            btst    #8,d4
+            beq.s   .c
+            or.w    #4,d3
+.c          btst    #8,d5
+            beq.s   .d
+            or.w    #2,d3
+.d          lsr.w   #1,d2
+            bcc.s   .e
+            or.w    #1,d3
+.e          lsl.w   #8,d5
+            or.w    d5,d3
+            lsl.w   #8,d4
+            move.b  d2,d4
+            move.w  d4,(a1)
+            move.w  d3,2(a1)
+.n          addq.l  #8,a0
+            dbf     d7,.l
+            rts
+
+; the normal display d1 lines down and d3 pixels right of its place. Changes d1, a0
+shake_diw:  move.w  d3,-(sp)
+            lea     cop_diw-V-128(a5),a0
+            lsl.w   #8,d1
+            add.w   d3,d1
+            add.w   #$2c81,d1
+            move.w  d1,2(a0)                ; DIWSTRT
+            add.w   #$2cc1-$2c81,d1
+            cmp.w   #6,d3                   ; DIWSTOP: $1c7 is as far right as it goes
+            ble.s   .s
+            sub.w   d3,d1
+            addq.w  #6,d1
+.s          move.w  d1,6(a0)
+            move.w  d3,d1                   ; BPLCON1: the picture as far
+            lsl.w   #4,d1
+            or.w    d3,d1
+            lea     cop_mods-V-128(a5),a0
+            move.w  d1,10(a0)
+            move.w  (sp)+,d3
+            rts
+
+; no more shaking, at once (a level ends, title and end screens). Changes d1, a0
+shake_off:  move.w  d3,-(sp)
+            moveq   #0,d1
+            moveq   #0,d3
+            move.w  d1,v_shake(a5)
+            move.w  d1,v_shax(a5)
+            move.w  d1,v_shx(a5)
+            move.w  d1,v_shy(a5)
+            bsr.s   shake_diw
+            move.w  (sp)+,d3
+            rts
+
+; a tile world's camera across for the display -> d0: v_camx, moved by v_shax to the side where
+; that much picture is drawn. Sets v_shx. Changes d1-d3
+shake_camx: move.w  v_camx(a5),d0
+            move.w  v_shax(a5),d1
+            beq.s   .z
+            move.w  v_tx0(a5),d2
+            move.w  v_tsh(a5),d3
+            lsl.w   d3,d2
+            neg.w   d2
+            add.w   d0,d2                   ; d2 = pixels drawn left of the view
+            cmp.w   d1,d2
+            bge.s   .z
+            neg.w   d1
+.z          move.w  d1,v_shx(a5)
+            sub.w   d1,d0
             rts
 
 ; Start of a frame, BOBs only: if bob_draw finished drawing v_draw last frame
@@ -7162,12 +7383,12 @@ do_action:
             move.w  d4,d5                   ; -> d5 = offset
             lsl.w   #ACTV_SHIFT,d5
             move.w  R_ACT(a3),d0
-            cmp.w   #50,d0
+            cmp.w   #51,d0
             bhi     act_none
             add.w   d0,d0
             move.w  acttab(pc,d0.w),d0
             jmp     acttab(pc,d0.w)
-; jump table, one word per DO number 0..50: offset of act_* from acttab (the
+; jump table, one word per DO number 0..51: offset of act_* from acttab (the
 ; order must match the DO numbers in CLAUDE.md / scr_ws_logic)
 acttab:     dc.w    act_score-acttab
             dc.w    act_loselife-acttab
@@ -7220,6 +7441,7 @@ acttab:     dc.w    act_score-acttab
             dc.w    act_vsub-acttab
             dc.w    act_vset-acttab
             dc.w    act_vrnd-acttab         ; 50
+            dc.w    act_shake-acttab        ; 51: shake the screen
 
 ; DO that does nothing (also the 'no such actor' way out of the other act_*)
 act_none:   rts
@@ -7228,6 +7450,39 @@ act_none:   rts
 act_pal:    move.w  R_VAL(a3),d0
             move.w  R_TGT(a3),d1
             bra     pal_switch
+
+; DO 51: shake the screen: target = tenths of a second, value = X << 8 | Y, how far across and
+; down it moves at first, in pixels. A weaker shake (X + Y) does not cut a stronger one short.
+; shake_tick does the work
+act_shake:  moveq   #0,d1
+            move.b  R_VAL(a3),d1            ; d1 = X
+            cmp.w   #SHAKE_MAX,d1
+            bls.s   .x
+            moveq   #SHAKE_MAX,d1
+.x          moveq   #0,d0
+            move.b  R_VAL+1(a3),d0          ; d0 = Y
+            cmp.w   #SHAKE_MAX,d0
+            bls.s   .y
+            moveq   #SHAKE_MAX,d0
+.y          move.w  d0,d2
+            add.w   d1,d2
+            beq.s   .r
+            tst.w   v_shake(a5)
+            beq.s   .go
+            cmp.w   v_shcur(a5),d2
+            blo.s   .r
+.go         move.w  R_TGT(a3),d4
+            beq.s   .r
+            cmp.w   #50,d4
+            bls.s   .n
+            moveq   #50,d4
+.n          mulu    #5,d4
+            move.w  d1,v_shampx(a5)
+            move.w  d0,v_shampy(a5)
+            move.w  d2,v_shcur(a5)
+            move.w  d4,v_shlen(a5)
+            move.w  d4,v_shake(a5)
+.r          rts
 
 ; ============================================================================
 ;  items: what the player carries (v_icnt), picked up by touching an item's actor,
@@ -10413,7 +10668,9 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
             sub.w   #40,d2                  ; BPL1MOD: the same line again
             move.w  #$0108,(a1)+
             move.w  d2,(a1)+
-            move.l  #$01020000,(a1)+
+            lea     cop_mods-V-128(a5),a0
+            move.w  #$0102,(a1)+            ; BPLCON1: 0, or with a whole screen stopped in a shake
+            move.w  10(a0),(a1)+
             move.l  DB_FILL(a2),d1
             move.w  #$0182,d0
             bsr     .colour
@@ -10443,7 +10700,7 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
             moveq   #0,d4                   ; d4 = its modulo, d5 = its fine scroll
             moveq   #0,d5
             tst.w   v_split(a5)
-            beq.s   .bf
+            beq.s   .bfs
             sub.w   v_hudlines(a5),d3       ; the picture starts at the copper split
             move.l  v_csplit(a5),a0
             move.w  v_tline(a5),d2
@@ -10453,6 +10710,10 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
 .bs         move.w  v_smod(a5),d4
             move.l  v_ccon(a5),a3           ; (.wait / .upto load a3 afresh)
             move.w  (a3),d5
+            bra.s   .bf
+.bfs        sub.w   v_shy(a5),d3            ; the whole display stopped v_shy lines down in a shake
+            lea     cop_mods-V-128(a5),a3
+            move.w  10(a3),d5               ; and v_shx pixels across
 .bf         mulu    d2,d3
             move.w  H_DEPTH(a4),d2
             subq.w  #1,d2
@@ -13028,6 +13289,7 @@ cop_spr:    dc.w    $0120,0,$0122,0
 cop_ddf:    dc.w    $01fe,0,$01fe,0,$01fe,0 ; the HUD's DDFSTRT / DDFSTOP / FMODE: AGA always, OCS the
                                             ; first two for a narrow map (else no-ops)
 cop_mods:   dc.w    $0108,0,$010a,0,$0102,0 ; modulos and fine scroll from the top (tile world: HUD strip)
+cop_diw:    dc.w    $008e,$2c81,$0090,$2cc1 ; DIWSTRT / DIWSTOP: shake_diw moves them (DO 51)
 cop_grad:   dc.w    $ffff,$fffe             ; sky lines are built here at run time
             ds.b    256*20+32+128           ; AGA: wait + 4 moves per line; + the tile world split
 
@@ -13044,6 +13306,7 @@ scr_cop:    dc.w    $00e0,0,$00e2,0,$00e4,0,$00e6,0
             dc.w    $0138,0,$013a,0,$013c,0,$013e,0
             dc.w    $0100,0
             dc.w    $0108,0,$010a,0,$0102,0
+            dc.w    $008e,$2c81,$0090,$2cc1
             dc.w    $ffff,$fffe
 
 ; the engine variables (v_*: per-actor records, then the scalars). a5 = V+128,

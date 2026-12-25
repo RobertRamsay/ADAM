@@ -243,6 +243,7 @@ function find_do_keys(_d)
         case 48: return "gold money coins pay spend subtract minus";
         case 49: return "gold number flag value reset";
         case 50: return "dice roll die chance luck random";
+        case 51: return "camera quake earthquake rumble explosion jolt wobble";
     }
     return "";
 }

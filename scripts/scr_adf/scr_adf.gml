@@ -8,7 +8,7 @@
 #macro ADF_SIZE 901120
 #macro ADF_HDR 124
 #macro WHEN_DISK_MAX 26         // the last WHEN the engine knows (run_rules' jump table)
-#macro DO_DISK_MAX 50           // the last DO the engine knows (acttab)
+#macro DO_DISK_MAX 51           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
 #macro D2_RAW_BYTES 12800       // engine.s RAW_WORDS x 2: the raw track buffer
@@ -88,6 +88,13 @@ function adf_do_line(_b, _d, _ncol, _nsnd)
     if (do_is_var(_d.act))
     {
         var_do_line(_b, _d);            // (scr_vars)
+        return;
+    }
+    if (_d.act == 51)                   // Shake the screen: tenths of a second, X << 8 | Y
+    {
+        be16(_b, _d.act);
+        be16(_b, global.SHAKE_TIMES[shake_time_index(_d.to)]);
+        be16(_b, (clamp(_d.target, 0, SHAKE_MAX) << 8) | clamp(_d.value, 0, SHAKE_MAX));
         return;
     }
     var _val = _d.value;
@@ -2816,6 +2823,11 @@ function dev_cli_shots()
                 {
                     var_test_btn = true;
                     shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_btn2" }, { ws : WS_BUILD, panel : 0, name : "build_btn2" }, { ws : WS_ACTORS, panel : 0, name : "actors_btn2" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 6)        // shaking the screen
+                {
+                    var_test_shake = true;
+                    shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_shake" }];
                 }
                 if (real(parameter_string(q2 + 1)) == 4)        // 16-colour sprites
                 {

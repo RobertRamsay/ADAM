@@ -12,6 +12,7 @@
 #macro SPR_BIG_W 64             // ADAM Pro: sprites up to 64 x 64 (drawn as BOBs)
 #macro SPR_BIG_H 64
 #macro PAL_MAX 128
+#macro SHAKE_MAX 8              // DO 51 Shake the screen: pixels at most, across and down (engine.s SHAKE_MAX)
 #macro PALETTE_MAX 8            // named palettes (Backdrop page, DO 27 Switch palette, per level)
 #macro ITEM_MAX 16              // inventory items (Logic page, Items tab)
 #macro RECIPE_MAX 16            // recipes: item + item makes an item
@@ -39,7 +40,10 @@ function project_defs_init()
                          "Stick actor to another", "Let go of actor", "Stop all sounds", "Pause music", "Resume music",
                          "Stop actor where it is", "Start actor moving again", "Start the level again", "Go to the next level",
                          "Show a message", "Ask a question",
-                         "Add to a variable", "Take from a variable", "Set a variable", "Set a variable to a random number"];
+                         "Add to a variable", "Take from a variable", "Set a variable", "Set a variable to a random number", "Shake the screen"];
+    // DO 51: target = X, value = Y (pixels), to = how long (tenths of a second, one of these)
+    global.SHAKE_TIMES = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50];
+    global.SHAKE_TIME_NAMES = ["0.1 s", "0.2 s", "0.3 s", "0.5 s", "0.7 s", "1 s", "1.5 s", "2 s", "3 s", "5 s"];
     global.PAL_FADES = [0, 12, 25, 50, 100, 200];   // DO 27 target: frames the fade takes
     global.PAL_FADE_NAMES = ["at once", "fading 1/4 s", "fading 1/2 s", "fading 1 s", "fading 2 s", "fading 4 s"];
     global.HD_NAMES = ["Hit", "Die", "Hit or Die"];       // DO 26 value (0 / 1), WHEN 16 n (0 / 1 / 2 either)
@@ -389,7 +393,7 @@ function do_value_is_actor(_act)
 /// False for the DO actions whose target is not an actor (27 Switch palette: fade frames;
 /// 28 Give / 29 Take an item: how many; 30 Make a recipe, 31 Drop an item, 32 counter,
 /// 33 / 34 health, 38..40 sound and music, 43 start the level again, 44 next level, 45 / 46 message
-/// boxes: unused). 35 Bounce,
+/// boxes: unused, 51 Shake the screen: pixels across). 35 Bounce,
 /// 36 Stick, 37 Let go, 41 Stop, 42 Start moving again: an actor.
 function do_target_is_actor(_act)
 {

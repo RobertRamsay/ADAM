@@ -247,6 +247,7 @@ def build(proj, aga):
     # a DO line's target and value words
     def do_words(d,val):
         if 47<=d['act']<=49: return d['vr'],num(d['value'])
+        if d['act']==51: return max(1,min(50,d.get('to',5))),max(0,min(8,d['target']))<<8|max(0,min(8,d['value']))   # shake: time, X | Y
         if d['act']==50:                    # a random number: variable << 28 | from << 14 | to, one long
             a,b=sorted((num(d['value']),num(d.get('to',0))))
             w=d['vr']<<28|a<<14|b

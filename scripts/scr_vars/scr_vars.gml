@@ -516,6 +516,7 @@ function vars_init()
     var_test_find = false;      // -adam_vartest 3: find_test_steps
     var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
     var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
+    var_test_shake = false;     // -adam_vartest 6: shake_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -778,6 +779,32 @@ function find_test_steps()
     ];
 }
 
+/// The steps of -adam_vartest 6: DO 51 'Shake the screen' (in.adam as for 1)
+function shake_test_steps()
+{
+    return [
+        ["pick", "rule_0_act", "Shake the screen"],
+        ["check", "DO 51, X 3, Y 3, half a second", function() { var _d = proj.rules[0]; return _d.act == 51 && _d.target == 3 && _d.value == 3 && _d.to == 5; }],
+        ["do", function() { undo_mark("shktest"); proj.rules[0].target = 7; proj.rules[0].value = 2; }],
+        ["pick", "rule_0_sht", "1.5 s"],
+        ["check", "its words", function() { return string_pos("shake the screen (X 7, Y 2 for 1.5 s)", logic_sentence(proj.rules[0])) > 0; }],
+        ["check", "the disk line", function()
+        {
+            var _b = buffer_create(16, buffer_grow, 1);
+            adf_do_line(_b, proj.rules[0], 16, 8);
+            var _ok = (buffer_peek(_b, 1, buffer_u8) == 51 && buffer_peek(_b, 3, buffer_u8) == 15 && buffer_peek(_b, 4, buffer_u8) == 7 && buffer_peek(_b, 5, buffer_u8) == 2);
+            buffer_delete(_b);
+            return _ok;
+        }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return proj.rules[0].to == 5 && proj.rules[0].target == 7; }],
+        ["do", function() { redo_do(); var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return project_to_json(proj) == var_test_keep && proj.rules[0].act == 51 && proj.rules[0].target == 7 && proj.rules[0].to == 15; }],
+        ["do", function() { find_q = "earthquake"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("Shake the screen"); }]
+    ];
+}
+
 /// The steps of -adam_vartest 5: the second button (in.adam as for 1; actor 1 is a platform player)
 function btn2_test_steps()
 {
@@ -884,6 +911,7 @@ function var_test_frame()
     else if (var_test_find) { _steps = find_test_steps(); }
     else if (var_test_spr) { _steps = spr16_test_steps(); }
     else if (var_test_btn) { _steps = btn2_test_steps(); }
+    else if (var_test_shake) { _steps = shake_test_steps(); }
     else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {
