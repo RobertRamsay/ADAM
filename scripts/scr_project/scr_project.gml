@@ -1063,6 +1063,7 @@ function project_new()
         recipes : [],                            // item + item makes an item: recipe_new
         disk2_music : false,                     // the songs levels start with, and the levels' own maps, go on disk 2 (Build page)
         keys : keys_default(),                   // keyboard: Amiga raw key codes for up, down, left, right, fire (two each, 255 = none; Build page, LG_KEYS)
+        hud_keep : true,                         // actors turn / stop at the HUD's edge (Home page; H_FLAGS bit 7); files without it: off
         hiscore_on : false,                      // the best five of the session after each game (Home page; H_FLAGS bit 6)
         pause_on : true,                         // P pauses the game (Build page; H_FLAGS bit 5); files without it: off
         steady25 : false,                        // every frame takes two screen frames: an even 25 a second for a busy game (Build page; H_FLAGS bit 3)
@@ -1505,6 +1506,7 @@ function project_from_loaded(_raw)
     _p.disk2_music = (_raw[$ "disk2_music"] == true);
     _p.steady25 = (_raw[$ "steady25"] == true);
     _p.hiscore_on = (_raw[$ "hiscore_on"] == true);
+    _p.hud_keep = (_raw[$ "hud_keep"] == true);     // (a game from before 1.6.0 stays as it was)
     _p.pause_on = (_raw[$ "pause_on"] == true);     // (a game from before 1.6.0 stays as it was)
     // keyboard keys (version 21; older files get the defaults)
     _p.keys = keys_default();
@@ -2230,7 +2232,7 @@ function undo_keys(_ws)
 {
     switch (_ws)
     {
-        case WS_HOME:     return ["name", "lives", "hiscore_on", "show_score", "show_lives", "hud_row", "hud_colour", "msg_colour", "over_text", "win_text"];
+        case WS_HOME:     return ["name", "lives", "hiscore_on", "hud_keep", "show_score", "show_lives", "hud_row", "hud_colour", "msg_colour", "over_text", "win_text"];
         case WS_BACKDROP: return ["pixels", "pal", "depth", "solid", "sky_on", "sky_top", "sky_mid", "sky_bot", "sky_mid_y", "hud_colour", "msg_colour", "terrain_cols", "palettes", "cycles", "level_pal", "ui"];
         case WS_LEVELS:   return ["levels_on", "levels", "level_maps", "terrain_cols", "goal_on", "goal", "goal_label", "title_on", "title1", "title2", "lev_text", "level_song", "scroll_dir", "scroll_speed", "hills_on", "level_pal"];
         case WS_SPRITES:  return ["sprites"];

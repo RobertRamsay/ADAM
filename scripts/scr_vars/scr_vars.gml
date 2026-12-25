@@ -517,6 +517,7 @@ function vars_init()
     var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
     var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
     var_test_shake = false;     // -adam_vartest 6: shake_test_steps
+    var_test_keephud = false;   // -adam_vartest 10: hudkeep_test_steps
     var_test_cyc = false;       // -adam_vartest 9: cyc_test_steps
     var_test_hi = false;        // -adam_vartest 8: hi_test_steps
     var_test_pause = false;     // -adam_vartest 7: pause_test_steps
@@ -791,6 +792,25 @@ function flag_on_disk(_p, _bit)
     return _on;
 }
 
+/// The steps of -adam_vartest 10: Home page 'Actors stay out of the HUD' (in.adam: a file from before it)
+function hudkeep_test_steps()
+{
+    return [
+        ["check", "an older game: off; a new one: on", function() { return !proj.hud_keep && !flag_on_disk(proj, 128) && project_new().hud_keep; }],
+        ["click", "home_hudkeep"],
+        ["check", "switched on, and on the disk", function() { return proj.hud_keep && flag_on_disk(proj, 128); }],
+        ["check", "score row 0: lines 8 to 256", function() { var _h = hud_area(); return _h[0] == 8 && _h[1] == 256; }],
+        ["do", function() { proj.hud_row = 31; }],
+        ["check", "score row 31: lines 0 to 248", function() { var _h = hud_area(); return _h[0] == 0 && _h[1] == 248; }],
+        ["do", function() { proj.hud_row = 0; undo_do(); }],
+        ["check", "Undo", function() { return !proj.hud_keep; }],
+        ["do", function() { redo_do(); proj = project_from_loaded(project_unpack(json_parse(project_to_json(proj)))); project_after_change(); }],
+        ["check", "Redo, save and load keep it", function() { return proj.hud_keep; }],
+        ["do", function() { find_q = "stay out"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("Actors stay out of the HUD"); }]
+    ];
+}
+
 /// The steps of -adam_vartest 9: Backdrop page, Cycling tab (in.adam: a file from before it)
 function cyc_test_steps()
 {
@@ -1013,6 +1033,7 @@ function var_test_frame()
     else if (var_test_spr) { _steps = spr16_test_steps(); }
     else if (var_test_btn) { _steps = btn2_test_steps(); }
     else if (var_test_shake) { _steps = shake_test_steps(); }
+    else if (var_test_keephud) { _steps = hudkeep_test_steps(); }
     else if (var_test_cyc) { _steps = cyc_test_steps(); }
     else if (var_test_hi) { _steps = hi_test_steps(); }
     else if (var_test_pause) { _steps = pause_test_steps(); }

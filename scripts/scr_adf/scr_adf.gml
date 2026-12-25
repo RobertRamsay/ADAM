@@ -2129,6 +2129,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_m.aga) { _flags = 1; }
     _flags |= build_tflags;             // a test copy: God mode bits 1 / 2, the start level in the high byte
     if (_p.steady25) { _flags |= 8; }   // bit 3: a steady 25 frames a second (engine mainloop)
+    if (_p.hud_keep && hud_shows(_p)) { _flags |= 128; }    // bit 7: actors keep out of the HUD (engine hud_area)
     if (_p.hiscore_on) { _flags |= 64; } // bit 6: high scores after each game (engine hi_scores)
     if (_p.pause_on)                    // bit 5: P pauses the game (engine pause_tick), unless P is one of its keys
     {
@@ -2860,6 +2861,11 @@ function dev_cli_shots()
                 {
                     var_test_btn = true;
                     shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_btn2" }, { ws : WS_BUILD, panel : 0, name : "build_btn2" }, { ws : WS_ACTORS, panel : 0, name : "actors_btn2" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 10)       // actors stay out of the HUD
+                {
+                    var_test_keephud = true;
+                    shot_pages = [{ ws : WS_HOME, panel : 0, name : "home_hudkeep" }];
                 }
                 if (real(parameter_string(q2 + 1)) == 9)        // colour cycling
                 {

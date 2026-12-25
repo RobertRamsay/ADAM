@@ -772,7 +772,7 @@ def build(proj, aga):
         if a['role'] in (0,6): player=i; break
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
-    flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)|(16 if proj.get('pal16') else 0)|(32 if proj.get('pause') else 0)|(64 if proj.get('hiscore') else 0)      # bit 3: a steady 25 frames a second, bit 4: 16-colour sprites, bit 5: P pauses, bit 6: high scores
+    flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)|(16 if proj.get('pal16') else 0)|(32 if proj.get('pause') else 0)|(64 if proj.get('hiscore') else 0)|(128 if proj.get('hudkeep') else 0)      # bit 3: a steady 25 frames a second, bit 4: 16-colour sprites, bit 5: P pauses, bit 6: high scores
     hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',33 if cyc else 32 if btn2 else 31 if proj.get('pal16') else 30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)

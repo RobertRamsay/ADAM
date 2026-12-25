@@ -85,7 +85,8 @@ H_FLAGS     equ 6          ; bit 0 = AGA machine; test copies (God mode, Test a 
                            ; run out, bit 2 F8 ends the level; high byte = the level to start on (0 = title, level 1);
                            ; bit 3 = a steady 25 frames a second (mainloop: every frame takes two);
                            ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more;
-                           ; bit 5 = P pauses the game (pause_tick); bit 6 = high scores (hi_scores)
+                           ; bit 5 = P pauses the game (pause_tick); bit 6 = high scores (hi_scores);
+                           ; bit 7 = actors keep out of the HUD (hud_area, hud_keep)
 H_DEPTH     equ 8          ; backdrop bitplanes 1..8
 H_NACT      equ 10
 H_NRULE     equ 12
@@ -812,6 +813,9 @@ v_platm     rs.l 1         ;   ... of those, the ones shown this frame (plat_sav
 v_colall    rs.l 1         ; bit per column actor (A_CARRY CARRY_COL; col_walls)
 v_solall    rs.l 1         ; bit per solid actor (A_CARRY CARRY_SOLID; solid_walls)
 v_swb       rs.w 4         ; solid_walls: the wall being tested - left, right, top, bottom
+v_hudkeep   rs.w 1         ; 1 = actors keep out of the HUD: between these two lines
+v_ytop      rs.w 1         ;   0, or the line under a HUD at the top
+v_ybot      rs.w 1         ;   256, or the first line of one at the bottom
 v_colbot    rs.w 1         ; the line columns stand on: 256, or the top of a HUD in the bottom half (and of
                            ;   the boss row above the standard one)
 v_bext      rs.w 1         ; bob_blit: rows of column under the frame
@@ -1009,11 +1013,11 @@ title_text: move.l  v_game(a5),d0
             beq.s   .r
             lea     G_TITLE1(a0),a0
             moveq   #72,d2
-            bsr     big_text
+            bsr     big_text_l
             move.l  v_game(a5),a0
             lea     G_TITLE2(a0),a0
             moveq   #16,d2
-            bsr     centre_text
+            bsr     centre_text_l
             moveq   #1,d0
 .r          rts
 
@@ -1039,10 +1043,10 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     level_text              ; its text: the card's ("LEVEL 3", press fire)
             lea     v_text(a5),a0
             moveq   #88,d2
-            bsr     big_text
+            bsr     big_text_l
             lea     str_fire(pc),a0
             moveq   #16,d2
-            bsr     centre_text
+            bsr     centre_text_l
 .lcw        bsr     wait_fire
             bsr     scr_close
             bsr     restore_backdrop
@@ -1055,10 +1059,10 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     level_text              ; "LEVEL 3" in big letters
             lea     v_text(a5),a0
             moveq   #88,d2
-            bsr     big_text
+            bsr     big_text_l
             lea     str_fire(pc),a0
             moveq   #16,d2
-            bsr     centre_text
+            bsr     centre_text_l
             bsr     wait_fire
             bsr     restore_backdrop
 ; Level v_level starts (also straight from level_card when there are no level
@@ -1068,7 +1072,7 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
 ; rules. Falls into mainloop.
 level_start:
             move.w  #0,v_dlpre(a5)
-            bsr     level_pal               ; this level's palette, at once
+            bsr     level_pal_l             ; this level's palette, at once
             bsr     init_actors
             bsr     boss_hush               ; (a boss's song does not go on into this level)
             bsr     boss_reset
@@ -1206,7 +1210,8 @@ init_display:
             subq.w  #1,d1
 .cb8        lsl.w   #3,d1
             move.w  d1,v_colbot(a5)
-.cbt        move.l  H_TILES(a4),d1
+.cbt        bsr     hud_area
+            move.l  H_TILES(a4),d1
             beq     .notile
             lea     0(a4,d1.l),a0
             move.l  a0,v_tiles(a5)
@@ -3024,15 +3029,25 @@ move_actors:
             cmp.w   A_UP(a2),d2
             beq.s   .dy
             neg.w   d1                      ; up while going right
-.dy         add.w   v_ay(a5,d5.w),d1        ; d1 = the new y
+.dy         move.w  d1,d4                   ; d4 = how far y moves
+            add.w   v_ay(a5,d5.w),d1        ; d1 = the new y
+            cmp.w   v_ytop(a5),d1           ; (further out only: one a rule put out there comes in)
+            bge.s   .dyb
+            tst.w   d4
             bmi.s   .dt
-            cmp.w   A_YMAX(a2),d1
+.dyb        move.w  A_YMAX(a2),d3
+            add.w   v_ybot(a5),d3
+            sub.w   #256,d3
+            cmp.w   d3,d1
+            ble.s   .dyk
+            tst.w   d4
             bgt.s   .dt
+.dyk
             move.w  d0,v_ax(a5,d5.w)
             move.w  d1,v_ay(a5,d5.w)
             bra     .next
 .dt         moveq   #0,d0                   ; off the top: the way y grows,
-            tst.w   d1                      ; off the bottom: the way it shrinks
+            tst.w   d4                      ; off the bottom: the way it shrinks
             bmi.s   .dt1
             moveq   #1,d0
 .dt1        move.w  A_LEFT(a2),d2           ; (y grows going right when A_LEFT = A_UP)
@@ -3256,7 +3271,10 @@ move_actors:
             move.w  #0,v_thr(a5,d5.w)
             bra     .adv
 
-.next       tst.l   v_solall(a5)            ; the player against a solid actor
+.next       tst.w   v_hudkeep(a5)
+            beq.s   .nhk
+            bsr     hud_keep
+.nhk        tst.l   v_solall(a5)            ; the player against a solid actor
             beq.s   .nsol
             move.w  A_ROLE(a2),d0
             beq.s   .sol
@@ -3281,6 +3299,107 @@ move_actors:
             cmp.w   d6,d7
             blt     .loop
 .done       rts
+
+; ----------------------------------------------------------------------------
+; Actors keep out of the HUD (H_FLAGS bit 7, Home page). hud_area, once from init_display,
+; finds the lines they have: v_ytop..v_ybot. A standard HUD counts in the top or bottom four
+; rows. Not in a tile world: its sprites go behind the strip. Changes d1, d2, a0
+; ----------------------------------------------------------------------------
+hud_area:   move.w  #0,v_hudkeep(a5)
+            move.w  #0,v_ytop(a5)
+            move.w  #256,v_ybot(a5)
+            btst    #7,H_FLAGS+1(a4)
+            beq.s   .r
+            tst.l   H_SCROLL(a4)            ; scrolling: always the strip at the top
+            bne.s   .strip
+            tst.l   H_TILES(a4)
+            bne.s   .r
+            moveq   #1,d2                   ; d2 = rows of the standard HUD
+            move.w  v_hudrow0(a5),d1
+            move.l  v_ui(a5),d0
+            beq.s   .std
+            move.l  d0,a0
+            btst    #2,UI_FLAGS+1(a0)
+            bne.s   .two
+            tst.w   d1
+            bne.s   .low
+.strip      move.w  v_hudlines(a5),v_ytop(a5)
+            bra.s   .on
+.two        moveq   #2,d2                   ; (a boss's bar in the row next to it)
+.std        cmp.w   #4,d1
+            bhs.s   .nt
+            add.w   d2,d1
+            lsl.w   #3,d1
+            move.w  d1,v_ytop(a5)
+            bra.s   .on
+.nt         cmp.w   #28,d1
+            blo.s   .r
+            subq.w  #1,d2
+            sub.w   d2,d1
+.low        lsl.w   #3,d1
+            move.w  d1,v_ybot(a5)
+.on         move.w  #1,v_hudkeep(a5)
+.r          rts
+
+; a0 = an actor's record -> d1, d2 = the least and most its y can be: 0..A_YMAX, or, for the
+; roles that keep out of the HUD (players, bouncers, up-down patrols, chasers, hoppers; fallers
+; at the bottom only - they come in from above), v_ytop..; d0 = 0 when it does not
+hud_lims:   moveq   #0,d1
+            move.w  A_YMAX(a0),d2
+            tst.w   v_hudkeep(a5)
+            beq.s   .no
+            btst    #CARRY_COL,A_CARRY+1(a0) ; a column stands behind it
+            bne.s   .no
+            move.w  A_ROLE(a0),d0
+            cmp.w   #8,d0
+            bhi.s   .no
+            beq.s   .bot
+            cmp.w   #2,d0
+            beq.s   .no
+            cmp.w   #5,d0
+            beq.s   .no
+            move.w  v_ytop(a5),d1
+.bot        add.w   v_ybot(a5),d2
+            sub.w   #256,d2
+            moveq   #1,d0
+            rts
+.no         moveq   #0,d0
+            rts
+
+; actor a2 (d5 its offset) after its move: back out of the HUD, and a bouncer or patrol turns
+; round. (A diagonal patrol turns in move_actors.) Changes d0-d2
+hud_keep:   move.l  a0,-(sp)
+            move.l  a2,a0
+            bsr.s   hud_lims
+            move.l  (sp)+,a0
+            tst.w   d0
+            beq.s   .r
+            btst    #CARRY_DIAG,A_CARRY+1(a2)
+            bne.s   .r
+            move.w  A_ROLE(a2),d0
+            cmp.w   v_ay(a5,d5.w),d1
+            ble.s   .bot
+            cmp.w   #8,d0
+            beq.s   .r
+            move.w  d1,v_ay(a5,d5.w)
+            cmp.w   #6,d0
+            bhs.s   .up
+            move.w  #0,v_dy(a5,d5.w)
+            rts
+.up         tst.w   v_vy(a5,d5.w)           ; a jump stops there
+            bpl.s   .r
+            move.w  #0,v_vy(a5,d5.w)
+            rts
+.bot        cmp.w   v_ay(a5,d5.w),d2
+            bge.s   .r
+            move.w  d2,v_ay(a5,d5.w)
+            cmp.w   #6,d0
+            bhs.s   .gnd
+            move.w  #1,v_dy(a5,d5.w)
+.r          rts
+.gnd        move.w  #0,v_vy(a5,d5.w)        ; and it stands on one at the bottom
+            move.w  #1,v_gnd(a5,d5.w)
+            rts
 
 ; d7 = actor index -> sets its bit in v_jumped (d5 = actor offset)
 jumped:     move.w  #0,v_gnd(a5,d5.w)
@@ -3910,6 +4029,11 @@ ui_panel_blit_l:
 level_music_l:
             bra     level_music
 wait_vbl_l: bra     wait_vbl
+big_text_l: bra     big_text
+centre_text_l:
+            bra     centre_text
+level_pal_l:
+            bra     level_pal
 restore_backdrop_l:
             bra     restore_backdrop
 tool_rec_l: bra     tool_rec
@@ -7341,7 +7465,7 @@ copy_find:  movem.l d0/d2-d5/a0/a2,-(sp)
 
 ; WHEN 19 test: d1 = actor -> Z clear when it is at edge R_N(a3) of where it can go:
 ; 0 left (x 0), 1 right (A_XMAX), 2 top (y 0), 3 bottom (A_YMAX) - the screen, or the
-; world in a tile world. Changes d0, d2, d4, a0.
+; world in a tile world, or the edge of the HUD for those that keep out of it. Changes d0, d2, d4, a0.
 edge_test:  move.w  d1,d4
             bsr     actor_rec
             move.w  d1,d2
@@ -7352,12 +7476,19 @@ edge_test:  move.w  d1,d4
             beq.s   .r
             cmp.w   #2,d0
             beq.s   .t
-            move.w  v_ay(a5,d2.w),d0        ; bottom
-            cmp.w   A_YMAX(a0),d0
-            bge.s   .yes
-            bra.s   .no
-.t          tst.w   v_ay(a5,d2.w)
+            movem.l d1-d2,-(sp)             ; bottom
+            bsr     hud_lims
+            move.w  d2,d0
+            movem.l (sp)+,d1-d2
+            cmp.w   v_ay(a5,d2.w),d0
             ble.s   .yes
+            bra.s   .no
+.t          movem.l d1-d2,-(sp)
+            bsr     hud_lims
+            move.w  d1,d0
+            movem.l (sp)+,d1-d2
+            cmp.w   v_ay(a5,d2.w),d0
+            bge.s   .yes
             bra.s   .no
 .r          move.w  v_ax(a5,d2.w),d0
             cmp.w   A_XMAX(a0),d0
@@ -10263,7 +10394,7 @@ act_home:   cmp.w   H_NACT(a4),d4
             bra     trail_check
 
 ; DO 5: target d4 to a random place: x 0..A_XMAX, y 16..A_YMAX (the numbers of a
-; 320 x 256 screen); a flyer comes in again from its edge instead. In a tile world
+; 320 x 256 screen; clear of the HUD when actors keep out of it); a flyer comes in again from its edge instead. In a tile world
 ; (A_XMAX / A_YMAX are the world's) it goes to a random spot in the camera's view
 ; where its box is clear of solid tiles - 16 tries, and if all are solid it stays.
 act_random: cmp.w   H_NACT(a4),d4
@@ -10278,9 +10409,18 @@ act_random: cmp.w   H_NACT(a4),d4
             bne     .tw
             move.w  A_XMAX(a0),d2
             addq.w  #1,d2
-            move.w  A_YMAX(a0),d3
-            sub.w   #15,d3
-            bsr     rand
+            move.w  d4,-(sp)
+            moveq   #16,d4                  ; keep clear of the top row
+            cmp.w   v_ytop(a5),d4
+            bge.s   .t16
+            move.w  v_ytop(a5),d4
+.t16        move.w  A_YMAX(a0),d3
+            add.w   v_ybot(a5),d3
+            sub.w   #255,d3
+            sub.w   d4,d3
+            bgt.s   .sp
+            moveq   #1,d3
+.sp         bsr     rand
             and.l   #$ffff,d0
             divu    d2,d0
             swap    d0
@@ -10289,8 +10429,9 @@ act_random: cmp.w   H_NACT(a4),d4
             and.l   #$ffff,d0
             divu    d3,d0
             swap    d0
-            add.w   #16,d0                  ; keep clear of the top row
+            add.w   d4,d0
             move.w  d0,v_ay(a5,d5.w)
+            move.w  (sp)+,d4
             bra     trail_check
 ; tile world: a2 = the record (for box_solid), d6 = tries left, d3 = the x tried
 ; (d1 and d6 are kept, as the one-screen way keeps d1)
@@ -12317,7 +12458,7 @@ map_fetch:
             bsr     say
             bsr     wait_fire
 .done       bsr     drive_off
-            bsr     restore_backdrop
+            bsr     restore_backdrop_l
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 

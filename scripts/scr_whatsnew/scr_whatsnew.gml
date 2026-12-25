@@ -18,6 +18,7 @@ function whatsnew_entries()
                 "Logic page: DO 'Shake the screen'. Pick how far it moves side to side (X) and up and down (Y), and for how long. In a tile world or a scrolling game the HUD stays still.",
                 "Backdrop page: a Cycling tab. Pick a run of colours and they move round by themselves, so water flows, lava glows and lights chase, on the backdrop and on tiles. Up to 4 runs, each with its own speed.",
                 "Home page: 'High scores'. After each game the five best scores are shown, and a player who gets in enters three letters. They last until the Amiga is switched off.",
+                "Home page: 'Actors stay out of the HUD'. Bouncers, patrols, chasers and the player turn round or stop at the edge of the score panel instead of going over it. It is on for new games; switch it on in the games you already have.",
                 "Build page: 'P pauses the game'. The game, its music and its sounds stop until P is pressed again. It is on for new games; switch it on in the games you already have.",
                 "Fixed: on the Amiga 1200, a palette fade in a game with a copper sky made the whole picture jump down.",
                 "Fixed: in tile worlds and scrolling games, sprites at the top were drawn over the score. They now go behind it.",

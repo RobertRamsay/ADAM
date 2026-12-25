@@ -638,6 +638,7 @@ def star_catcher():
         bars("",4,"Arp up",2,"Arp down",2,"Arp up",2,"Arp down",2,"Arp up",2,"Arp down",2)])
     p=make_project("Star Catcher",pal,im,sprites,actors,rules,[0x000000,0x1a0838,0x0a1840,140],msg_col=14,
                         win="GALAXY SAVED! - PRESS FIRE",over="SHIP LOST - PRESS FIRE",songs=[tune])
+    p['hud_keep']=True                      # the asteroids turn round under the score
     S1=art.A["ship"]; S2=art.A["ship2"]; RK=art.A["rock"]; RK2=art.A["rock2"]; U=art.A['ufo']; T2=art.A['star2']
     fl=("Rocket flicker",tf_flip_from(S2,16)); burn=[4,fl,("Rocket burn",tf_shift(S2,dy=-1))]
     # the rocket uses the 8 directions: it veers to the side and holds the lean (Once);
@@ -697,6 +698,7 @@ def dodge_ball():
         bars("",8,"Trill",2,"Hook two",2,"Trill",2,"Hook two",2)])
     p=make_project("Dodge Ball",pal,im,sprites,actors,rules,[0x300050,0xb02090,0xffa040,118],msg_col=14,
                         win="CHAMPION! - PRESS FIRE",over="KNOCKED OUT - PRESS FIRE",songs=[tune])
+    p['hud_keep']=True                      # the balls turn round under the score
     B=art.A['blob']; BA=art.A['ball']; BA2=art.A['ball2']; G2=art.A['gem2']
     # a ball's spin animation: its two frames, then both turned round
     def ball(si,s2,nm): return dict(anims={0:([si,s2,(nm+" 3",tf_hflip(BA)),(nm+" 4",tf_hflip(BA2))],8,0)})
@@ -773,6 +775,7 @@ def firefly_night():
     p=make_project("Firefly Night",pal,im,sprites,actors,rules,[0x02030c,0x101a48,0x34305e,165],hud_col=1,msg_col=14,sfx=sfx,
                    win="THE JAR IS FULL! - PRESS FIRE",over="THE BATS WIN - PRESS FIRE",songs=[tune])
     p.update(title_on=True,title1="FIREFLY NIGHT",title2="PRESS FIRE TO START")
+    p['hud_keep']=True                      # the fireflies turn round under the wooden panel
     # ADAM Pro: a carved wooden HUD panel, italic amber lettering with a dark shadow
     dress_ui(p,"Wood",3,2,[(1,"SCORE ",2,0,0xffd060,0x301808,5),(2,"LIVES ",29,0,0xffd060,0x301808,1),
                          (0,"FIREFLY NIGHT",14,1,0xf0e0b0,0x301808,0)])
@@ -1214,6 +1217,7 @@ def to_builder(p):
     bp['cycles']=cycles_used(p)                                # version 33: colour cycling
     import ui_ref
     ui_ref.CYCLING=cycling(p)                                  # (the custom HUD's frame keeps off them)
+    if p.get('hud_keep'): bp['hudkeep']=True                   # H_FLAGS bit 7: actors keep out of the HUD
     if p.get('hiscore_on'): bp['hiscore']=True                 # H_FLAGS bit 6: the high scores
     if p.get('pause_on') and 0x19 not in p.get('keys',[]): bp['pause']=True   # H_FLAGS bit 5: P pauses the game
     if p.get('disk2_music'):
