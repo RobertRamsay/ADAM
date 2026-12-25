@@ -169,6 +169,7 @@ function find_build_static()
     find_put(_l, "God mode", "test without losing lives", WS_BUILD, "", 0, "build_god", "cheat invincible test skip level");
     find_put(_l, "Keyboard keys", "which keys move and fire", WS_BUILD, "", 0, "build_keys_reset", "controls keys wasd cursor joystick remap");
     find_put(_l, "Joystick or pad", "", WS_BUILD, "", 0, "build_pad", "controller gamepad cd32");
+    find_put(_l, "P pauses the game", "", WS_BUILD, "", 0, "build_pause", "pause stop freeze wait break key");
     find_put(_l, "A steady 25 frames a second", "", WS_BUILD, "", 0, "build_steady25", "slow fps speed smooth frame rate");
     find_put(_l, "Level music on a second disk", "", WS_BUILD, "", 0, "build_disk2", "two disks disk 2 memory space");
     find_put(_l, "What's new", "the changes in this ADAM", -3, "", 0, "", "changelog release notes version update news");

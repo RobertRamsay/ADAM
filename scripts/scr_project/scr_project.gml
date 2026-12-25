@@ -1059,6 +1059,7 @@ function project_new()
         recipes : [],                            // item + item makes an item: recipe_new
         disk2_music : false,                     // the songs levels start with, and the levels' own maps, go on disk 2 (Build page)
         keys : keys_default(),                   // keyboard: Amiga raw key codes for up, down, left, right, fire (two each, 255 = none; Build page, LG_KEYS)
+        pause_on : true,                         // P pauses the game (Build page; H_FLAGS bit 5); files without it: off
         steady25 : false,                        // every frame takes two screen frames: an even 25 a second for a busy game (Build page; H_FLAGS bit 3)
         tiles_on : false,                        // play on the tile map (Tiles page) instead of the backdrop
         tile_size : 16,                          // 8, 16, 32 or 64 pixels: every tile in the game
@@ -1482,6 +1483,7 @@ function project_from_loaded(_raw)
     _p.level_pal = _lpv;
     _p.disk2_music = (_raw[$ "disk2_music"] == true);
     _p.steady25 = (_raw[$ "steady25"] == true);
+    _p.pause_on = (_raw[$ "pause_on"] == true);     // (a game from before 1.6.0 stays as it was)
     // keyboard keys (version 21; older files get the defaults)
     _p.keys = keys_default();
     var _kr = _raw[$ "keys"];

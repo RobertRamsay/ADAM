@@ -517,6 +517,7 @@ function vars_init()
     var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
     var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
     var_test_shake = false;     // -adam_vartest 6: shake_test_steps
+    var_test_pause = false;     // -adam_vartest 7: pause_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -779,6 +780,35 @@ function find_test_steps()
     ];
 }
 
+/// Flags byte of the disk _p makes: is P (H_FLAGS bit 5) on?
+function pause_on_disk(_p)
+{
+    var _r = adam_data_block(_p);
+    var _on = ((buffer_peek(_r.buf, 7, buffer_u8) & 32) != 0);
+    buffer_delete(_r.buf);
+    return _on;
+}
+
+/// The steps of -adam_vartest 7: Build page 'P pauses the game' (in.adam: a file from before it)
+function pause_test_steps()
+{
+    return [
+        ["check", "an older game: off", function() { return !proj.pause_on && !pause_on_disk(proj); }],
+        ["check", "a new game: on", function() { return project_new().pause_on; }],
+        ["do", function() { shot_pages[0].ws = WS_BUILD; }],
+        ["click", "build_pause"],
+        ["check", "switched on, and on the disk", function() { return proj.pause_on && pause_on_disk(proj); }],
+        ["do", function() { var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return proj.pause_on; }],
+        ["do", function() { var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "saved again: the same file", function() { return project_to_json(proj) == var_test_keep; }],
+        ["do", function() { proj.keys[9] = 0x19; }],
+        ["check", "P is a fire key: not on the disk", function() { return !pause_on_disk(proj); }],
+        ["do", function() { proj.keys[9] = 0x60; find_q = "pause"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("P pauses the game"); }]
+    ];
+}
+
 /// The steps of -adam_vartest 6: DO 51 'Shake the screen' (in.adam as for 1)
 function shake_test_steps()
 {
@@ -912,6 +942,7 @@ function var_test_frame()
     else if (var_test_spr) { _steps = spr16_test_steps(); }
     else if (var_test_btn) { _steps = btn2_test_steps(); }
     else if (var_test_shake) { _steps = shake_test_steps(); }
+    else if (var_test_pause) { _steps = pause_test_steps(); }
     else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {

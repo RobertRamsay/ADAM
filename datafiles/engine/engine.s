@@ -84,7 +84,8 @@ H_VERSION   equ 4
 H_FLAGS     equ 6          ; bit 0 = AGA machine; test copies (God mode, Test a level): bit 1 lives never
                            ; run out, bit 2 F8 ends the level; high byte = the level to start on (0 = title, level 1);
                            ; bit 3 = a steady 25 frames a second (mainloop: every frame takes two);
-                           ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more
+                           ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more;
+                           ; bit 5 = P pauses the game (pause_tick)
 H_DEPTH     equ 8          ; backdrop bitplanes 1..8
 H_NACT      equ 10
 H_NRULE     equ 12
@@ -864,6 +865,9 @@ v_bossoff   rs.w 1         ;   frames until its bar goes when it is out of view
 v_bossmet   rs.l 1         ; bit per boss: it has been on the screen and is still shown (the fight is on)
 v_bossmus   rs.w 1         ; the boss song that was started, -1 = none
 v_bossrul   rs.w 1         ;   1 = a rule has played or stopped music since: its choice stays
+v_paused    rs.w 1         ; 1 = the game is paused (pause_tick)
+v_pmus      rs.w 1         ;   1 = pausing stopped the music (it was not paused by a rule already)
+v_paud      rs.w 1         ;   the audio channels that were playing (DMACON bits 0..3)
 v_shake     rs.w 1         ; DO 51 shake the screen: frames left, 0 = still
 v_shlen     rs.w 1         ;   frames it lasts
 v_shampx    rs.w 1         ;   pixels it moves across at first (SHAKE_MAX at most)
@@ -1981,7 +1985,9 @@ frame:
             beq.s   .nof8
             cmp.w   #$157,v_key(a5)
             beq     level_skip
-.nof8       bsr     tool_menu               ; space bar: the tool menu - the game waits while it is open
+.nof8       bsr     pause_tick              ; P: the game waits, silent, until P again
+            bne     .wait
+            bsr     tool_menu               ; space bar: the tool menu - the game waits while it is open
             bne     .wait
             move.w  v_igot(a5),v_igotp(a5)  ; items got last frame: WHEN 17 sees them now
             move.w  #0,v_igot(a5)
@@ -5985,6 +5991,68 @@ bgo:        move.w  #$0040,$9c(a6)          ; INTREQ: clear BLIT
             rts
 
 ; ----------------------------------------------------------------------------
+; Pause (H_FLAGS bit 5, Build page): P stops the game and P again lets it go on. Called by
+; frame after the keys are read: Z clear = paused, and frame does nothing more. The clock
+; the animations run by stands still too. "PAUSED" is written over the HUD's first row (as
+; the space bar menu, which it waits for: no pausing while that is open). A message box and
+; the level cards wait for fire anyway and do not look at P.
+; Sound: the music waits where it is, as DO 39, and every channel's DMA is off, so a looped
+; sound is silent too and goes on afterwards; a sound cut short is over. Changes d0
+; ----------------------------------------------------------------------------
+PAUSE_KEY   equ $119                        ; v_key: P (raw $19)
+pause_tick: btst    #5,H_FLAGS+1(a4)
+            beq     .no
+            tst.w   v_paused(a5)
+            bne.s   .on
+            cmp.w   #PAUSE_KEY,v_key(a5)
+            bne     .no
+            tst.w   v_menu(a5)
+            bne     .no
+            move.w  #1,v_paused(a5)
+            move.w  #0,v_paud(a5)
+            move.w  #0,v_pmus(a5)
+            movem.l d1-d3/a0,-(sp)
+            tst.w   v_song(a5)
+            bmi.s   .nomus
+            lea     start(pc),a0            ; (_mt_Enable is too far for a PC-relative lea)
+            add.l   #_mt_Enable-start,a0
+            tst.b   (a0)
+            beq.s   .nomus
+            move.w  #1,v_pmus(a5)
+            bsr     act_pause
+.nomus      bsr     menu_clear
+            lea     str_paused(pc),a0
+            moveq   #17,d1
+            move.w  v_hudrow(a5),d2
+            move.w  H_MSGCOL(a4),d3
+            move.w  #-1,v_shadow(a5)
+            bsr     draw_text
+            movem.l (sp)+,d1-d3/a0
+            bra.s   .stay
+.on         cmp.w   #PAUSE_KEY,v_key(a5)
+            bne.s   .stay
+            move.w  #0,v_paused(a5)
+            bsr     menu_clear
+            bsr     draw_hud
+            move.w  v_paud(a5),d0           ; the sounds
+            or.w    #$8000,d0
+            move.w  d0,$96(a6)
+            tst.w   v_pmus(a5)
+            beq.s   .one
+            bsr     act_resume
+            bra.s   .one
+.stay       move.w  $02(a6),d0              ; DMACONR: also a sound that was only just starting
+            and.w   #$000f,d0
+            or.w    d0,v_paud(a5)
+            move.w  #$000f,$96(a6)
+.one        subq.w  #1,v_anim(a5)           ; (frame has counted this one)
+            move.w  v_joy(a5),v_joyprev(a5)
+            moveq   #1,d0
+            rts
+.no         moveq   #0,d0
+            rts
+
+; ----------------------------------------------------------------------------
 ; Shaking the screen (DO 51): X and Y, 0..SHAKE_MAX pixels each. Nothing is drawn: the display
 ; itself is moved, v_shy lines down and v_shx pixels right of its place.
 ;   normal display:  the whole screen, HUD too - the copper moves the display window (cop_diw)
@@ -6003,6 +6071,8 @@ bgo:        move.w  #$0040,$9c(a6)          ; INTREQ: clear BLIT
 ; Each frame, after bob_flip: the next step. It waits while the space bar menu is open, as
 ; the sprites do. Changes nothing
 shake_tick: tst.w   v_menu(a5)
+            bne     .r
+            tst.w   v_paused(a5)
             bne     .r
             tst.w   v_shake(a5)
             bne.s   .on
@@ -10259,6 +10329,7 @@ str_disk2:  dc.b    "PLEASE INSERT DISK 2",0 ; disk2_find
 str_loading: dc.b   "LOADING",0             ; song_fetch, map_fetch
 str_d2err:  dc.b    "DISK 2 ERROR - PRESS FIRE",0 ; song_fetch, map_fetch
 str_use:    dc.b    "USE ",0                ; menu_entry: '< USE KEY 2 >'
+str_paused: dc.b    "PAUSED",0              ; pause_tick
 str_make:   dc.b    "MAKE ",0               ; menu_entry: '< MAKE TORCH >'
             even
 
