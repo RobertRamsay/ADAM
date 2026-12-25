@@ -633,13 +633,15 @@ def build(proj, aga):
     blob.extend(struct.pack('>H',max(0,min(99,proj.get('health',0))))+struct.pack('>10H',*[max(0,min(999,v)) for v in lt])+bytes([k if 0<=k<=127 else 255 for k in keys])+struct.pack('>10H',*lg))
     # version 24: LG_POS = offset of the level places table (engine.s LP_SIZE: per actor 10 x (x, y)),
     # 0 = every actor starts at A_X / A_Y on every level
-    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or hud30)+4*hud30) if lvown else 0))
+    # (the engine goes by the version: every block from 30 on has LG_VARS and LG_BOSS, so 31 too)
+    full=bool(hud30 or proj.get('pal16'))
+    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or full)+4*full) if lvown else 0))
     lgspd=len(blob); blob.extend(struct.pack('>L',0))
     # version 29: LG_VARS = each variable's start value (8 words), only with a rule that uses one
     # (version 30 always has them), then LG_BOSS = offset of the boss table (engine.s BO_*), 0 = none
-    if uses_vars or hud30: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj.get('vars',[]))+[0]*8)[:8]]))
+    if uses_vars or full: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj.get('vars',[]))+[0]*8)[:8]]))
     lgboss=len(blob)
-    if hud30: blob.extend(struct.pack('>L',0))
+    if full: blob.extend(struct.pack('>L',0))
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
     # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
     # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level

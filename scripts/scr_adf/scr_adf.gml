@@ -1928,7 +1928,10 @@ function adam_data_block_raw(_p, _measure = false)
     // version 29: LG_VARS = the value each variable starts a new game with (VAR_MAX words). Only
     // with a rule that uses one: every other game's data is as it was, and still version 28
     // (a version 30 block always has them - a HUD field may show one - and then LG_BOSS)
-    var _uses_vars = _hud30;
+    // The engine goes by the version number, so every block from version 29 on has LG_VARS, and
+    // from version 30 on LG_BOSS: also a version 31 one (16-colour sprites) that uses neither
+    var _full = (_hud30 || _any16);
+    var _uses_vars = _full;
     for (var uv = 0; uv < _nr; uv++)
     {
         if (rule_uses_vars(_rules[uv])) { _uses_vars = true; }
@@ -1941,7 +1944,7 @@ function adam_data_block_raw(_p, _measure = false)
     }
     // version 30: LG_BOSS = offset of the boss table (BO_*), 0 = none
     var _lg_boss = buffer_tell(_b);
-    if (_hud30) { be32(_b, 0); }
+    if (_full) { be32(_b, 0); }
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
