@@ -27,7 +27,7 @@
 function project_defs_init()
 {
     global.ROLE_NAMES = ["Player (joystick)", "Bouncer (diagonal)", "Patrol left-right", "Patrol up-down", "Chaser (follows player)", "Still (does not move)", "Platform player (walks + jumps)", "Hopper (jumps left and right)", "Faller (drops onto the ground)", "Shot (fired by a Shoot rule)", "Flyer (shoot 'em up enemy)", "Option (flies behind the player)", "Effect (explosion, sparkle)"];
-    global.WHEN_NAMES = ["Actor touches actor", "Fire button is pressed", "Every few seconds", "Score reaches", "Lives run out", "The game starts", "Actor jumps", "A level starts", "Fire is held (stick still)", "Actor is in view", "Player strikes actor", "Thrown or shot actor hits", "Player picks up actor", "Seconds into the level", "Fire is held (auto-fire)", "The map reaches its end", "An animation ends", "Player gets an item", "Player uses an item on", "Actor reaches an edge", "Actor hits the scenery", "The counter reaches", "The time runs out", "Fire pressed, stick held", "The level's goal is reached", "A variable becomes"];
+    global.WHEN_NAMES = ["Actor touches actor", "Fire button is pressed", "Every few seconds", "Score reaches", "Lives run out", "The game starts", "Actor jumps", "A level starts", "Fire is held (stick still)", "Actor is in view", "Player strikes actor", "Thrown or shot actor hits", "Player picks up actor", "Seconds into the level", "Fire is held (auto-fire)", "The map reaches its end", "An animation ends", "Player gets an item", "Player uses an item on", "Actor reaches an edge", "Actor hits the scenery", "The counter reaches", "The time runs out", "Fire pressed, stick held", "The level's goal is reached", "A variable becomes", "Second button is pressed"];
     global.DO_NAMES   = ["Add to score", "Lose a life", "Play a sound", "Flash the player", "Send actor back to start",
                          "Move actor to a random spot", "Hide actor", "Show actor", "Change background colour",
                          "Game over", "You win!", "Speed up actor", "Slow down actor", "Add a life", "Move actor to another actor",
@@ -231,6 +231,7 @@ function actor_new(_name)
         role : 5,
         speed : 2,
         jump_strength : 5,      // platform player's jump, on a scale from 1 to 15
+        jump_btn : 0,           // it jumps with: 0 fire or up, 1 the second button or up
         x : 152,
         y : 116,
         visible : true,
@@ -785,13 +786,13 @@ function actor_preview_sprite(_ac)
 
 #macro RULE_DOS_MAX 5           // DO lines on one rule card: the DO and up to 4 AND DO lines
 #macro HEALTH_MAX 99            // health a life can start with (proj.health)
-#macro KEYS_COUNT 10            // keyboard keys in a game: up, down, left, right, fire - two each (proj.keys, LG_KEYS)
+#macro KEYS_COUNT 12            // keyboard keys in a game: up, down, left, right, fire (LG_KEYS), second button (LG_KEY2) - two each (proj.keys)
 
 /// The keys a new game starts with, as Amiga raw key codes (255 = none): cursor keys + WASD,
-/// space + left shift. (adf_reference.KEYS_DEFAULT)
+/// space + left shift, second button X + Return. (adf_reference.KEYS_DEFAULT)
 function keys_default()
 {
-    return [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x40, 0x60];
+    return [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x40, 0x60, 0x32, 0x44];
 }
 #macro TIME_LIMIT_MAX 999       // seconds a level's time limit can be (proj.level_time)
 #macro IF_POS_MARGIN_MAX 64     // an IF position line's margin, in pixels
@@ -1269,6 +1270,8 @@ function project_from_loaded(_raw)
             }
             if (!is_numeric(_lact.jump_strength)) { _lact.jump_strength = 5; }
             _lact.jump_strength = clamp(floor(_lact.jump_strength), 1, 15);
+            if (!is_numeric(_lact.jump_btn)) { _lact.jump_btn = 0; }
+            _lact.jump_btn = clamp(floor(_lact.jump_btn), 0, 1);
             if (!is_numeric(_lact.from_level)) { _lact.from_level = 1; }
             _lact.from_level = clamp(floor(_lact.from_level), 1, LEVEL_MAX);
             if (!is_numeric(_lact.to_level)) { _lact.to_level = LEVEL_MAX; }
@@ -1486,6 +1489,14 @@ function project_from_loaded(_raw)
             {
                 _p.keys[_ki] = clamp(floor(_kr[_ki]), 0, 255);
                 if (_p.keys[_ki] > 127) { _p.keys[_ki] = 255; }
+            }
+        }
+        // a file from before the second button: its default keys, unless the game uses them already
+        for (var _k2 = array_length(_kr); _k2 < KEYS_COUNT; _k2++)
+        {
+            for (var _k3 = 0; _k3 < _k2; _k3++)
+            {
+                if (_p.keys[_k3] == _p.keys[_k2]) { _p.keys[_k2] = 255; }
             }
         }
     }

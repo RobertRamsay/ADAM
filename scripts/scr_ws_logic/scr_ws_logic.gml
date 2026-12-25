@@ -219,6 +219,7 @@ function logic_sentence(_r)
         case 22: _s += "the level's time runs out"; break;
         case 23: _s += "fire is pressed with the stick held " + global.STICK_NAMES[clamp(_r.n, 0, 3)]; break;
         case 25: _s += var_name(_r.wvr) + " becomes " + var_becomes_text(_r.wcond, _r.n); break;
+        case 26: _s += "the second button is pressed"; break;
         case 24: _s += "the level's goal is reached (" + string_lower(proj.goal_label) + " all collected)"; break;
     }
     for (var f = 0; f < array_length(_r.ifs); f++)
@@ -1013,6 +1014,9 @@ function logic_rule_card(_r, i, _cx, _cy, _cw, _anames, _snames, _gnames)
             set_val(_r, "n", ui_dropdown(_rid + "_stick", _wx, _wy, 110, 30, global.STICK_NAMES, clamp(_r.n, 0, 3), "Stick held|Fires once each time fire is pressed while the stick is held this way - down + fire to try a level again, up + fire to use a door. 'Fire button is pressed' rules fire as well."), _rid + "n");
             break;
         case 25: var_when_row(_r, _rid, _wx, _wy); break;
+        case 26:
+            logic_word(_wx, _wy, "(blue on a CD32 pad; keys on the Build page)");
+            break;
         case 24:
             logic_word(_wx, _wy, "(then the level waits for a Go to the next level)");
             break;

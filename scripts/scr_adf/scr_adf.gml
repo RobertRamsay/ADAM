@@ -7,7 +7,7 @@
 
 #macro ADF_SIZE 901120
 #macro ADF_HDR 124
-#macro WHEN_DISK_MAX 25         // the last WHEN the engine knows (run_rules' jump table)
+#macro WHEN_DISK_MAX 26         // the last WHEN the engine knows (run_rules' jump table)
 #macro DO_DISK_MAX 50           // the last DO the engine knows (acttab)
 #macro COUNTER_MAX 9999         // the counter (DO 32 / WHEN 21) stops here
 #macro D2_TRACK 5632            // disk 2: songs start on a track (11 sectors of 512)
@@ -1128,6 +1128,7 @@ function adam_data_block_raw(_p, _measure = false)
         if (_ac.column && !_p.tiles_on) { _carry |= 8; }    // bit 3 a column (CARRY_COL): reaches the floor
         if (_ac.ease && _ac.role >= 1 && _ac.role <= 3 && !_ac.diagonal) { _carry |= 16; }   // bit 4 eases at its ends (CARRY_EASE)
         if (_ac.solid && _ac.role != 0 && _ac.role != 6 && _ac.role != 9) { _carry |= 32; }   // bit 5 a wall to the player (CARRY_SOLID)
+        if (_ac.role == 6 && _ac.jump_btn == 1) { _carry |= 64; }    // bit 6 jumps with the second button (CARRY_JUMP2)
         _carry |= clamp(_ac.patrol, 0, PATROL_MAX) << 8;
         be16(_b, _carry);
         var _am = 0;                     // A_AMODE: bit 0 = 8 directions, bit 1 = Fire animations, bit 2 = Hit / Die
@@ -1901,7 +1902,7 @@ function adam_data_block_raw(_p, _measure = false)
         if (lq2 == 0 || _p.levels_on) { _lt = clamp(_p.level_time[lq2], 0, TIME_LIMIT_MAX); }   // no levels: level 1's
         be16(_b, _lt);
     }
-    for (var kq = 0; kq < KEYS_COUNT; kq++)
+    for (var kq = 0; kq < KEYS_COUNT - 2; kq++)     // (the second button's two are LG_KEY2, below)
     {
         var _kc = _p.keys[kq];
         if (_kc < 0 || _kc > 127) { _kc = 255; }
@@ -1930,7 +1931,17 @@ function adam_data_block_raw(_p, _measure = false)
     // (a version 30 block always has them - a HUD field may show one - and then LG_BOSS)
     // The engine goes by the version number, so every block from version 29 on has LG_VARS, and
     // from version 30 on LG_BOSS: also a version 31 one (16-colour sprites) that uses neither
-    var _full = (_hud30 || _any16);
+    // the second button (version 32): a rule or a platform player that uses it
+    var _btn2 = false;
+    for (var b2 = 0; b2 < _nr; b2++)
+    {
+        if (_rules[b2].when == 26) { _btn2 = true; }
+    }
+    for (var b3 = 0; b3 < _na; b3++)
+    {
+        if (_acts[b3].role == 6 && _acts[b3].jump_btn == 1) { _btn2 = true; }
+    }
+    var _full = (_hud30 || _any16 || _btn2);
     var _uses_vars = _full;
     for (var uv = 0; uv < _nr; uv++)
     {
@@ -1945,6 +1956,17 @@ function adam_data_block_raw(_p, _measure = false)
     // version 30: LG_BOSS = offset of the boss table (BO_*), 0 = none
     var _lg_boss = buffer_tell(_b);
     if (_full) { be32(_b, 0); }
+    // version 32: LG_KEY2 = the second button's two keys (raw codes, 255 = none), 2 bytes 0
+    if (_btn2)
+    {
+        for (var kq2 = KEYS_COUNT - 2; kq2 < KEYS_COUNT; kq2++)
+        {
+            var _kc2 = _p.keys[kq2];
+            if (_kc2 < 0 || _kc2 > 127) { _kc2 = 255; }
+            buffer_write(_b, buffer_u8, _kc2);
+        }
+        be16(_b, 0);
+    }
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
@@ -2092,6 +2114,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_uses_vars) { poke16(_b, 4, 29); }      // 29: LG_VARS, WHEN 25, DO 47..50, IF variable lines, DR_VAR
     if (_hud30) { poke16(_b, 4, 30); }          // 30: HUD fields 11 and 12, bars (F_BAR), UI_FLAGS bit 2, LG_BOSS
     if (_any16) { poke16(_b, 4, 31); }          // 31: 16-colour hardware sprites (A_CHAN bit 3, H_FLAGS bit 4)
+    if (_btn2) { poke16(_b, 4, 32); }           // 32: the second button (LG_KEY2, WHEN 26, A_CARRY bit 6)
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2789,6 +2812,11 @@ function dev_cli_shots()
                     shot_pages = [{ ws : WS_UI, panel : 0, name : "ui_hud" }, { ws : WS_ACTORS, panel : 0, name : "actors_boss" }];
                 }
                 if (real(parameter_string(q2 + 1)) == 3) { var_test_find = true; }     // the finder and undo one
+                if (real(parameter_string(q2 + 1)) == 5)        // the second button
+                {
+                    var_test_btn = true;
+                    shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_btn2" }, { ws : WS_BUILD, panel : 0, name : "build_btn2" }, { ws : WS_ACTORS, panel : 0, name : "actors_btn2" }];
+                }
                 if (real(parameter_string(q2 + 1)) == 4)        // 16-colour sprites
                 {
                     var_test_spr = true;

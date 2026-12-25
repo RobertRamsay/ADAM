@@ -130,6 +130,7 @@ LG_POS      equ 52         ; long (version 24): offset of the level places table
 LG_VARS     equ 60         ; VAR_MAX words (version 29, only then): the value each variable starts a new game with
 LG_SPD      equ 56         ; long (version 26): offset of the level speeds table (LSP_*), 0 = every level uses A_SPD
 LG_BOSS     equ 76         ; long (version 30): offset of the boss table (BO_*), 0 = no bosses
+LG_KEY2     equ 80         ; 2 raw key codes (version 32, only then): the second button's keys; $ff = none
 LG_SIZE     equ 60
 ; boss table: a word (how many, up to MAX_ACT), then for each, in actor order:
 BO_ACT      equ 0          ; word: the actor
@@ -475,6 +476,7 @@ CHAN_ATT    equ 3          ; bit in A_CHAN + 1: a 16-colour sprite (two attached
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
 CARRY_EASE  equ 4          ; bit in A_CARRY + 1: a patrol eases in and out at its ends (ease_step)
+CARRY_JUMP2 equ 6          ; bit in A_CARRY + 1: the platform player jumps with the second button, not fire (version 32)
 CARRY_SOLID equ 5          ; bit in A_CARRY + 1: a wall the player stops against (solid_walls)
 
 ; animation table (data block version 8; version 5 introduced animations): 4 entries - 0 Idle (standing still),
@@ -725,7 +727,8 @@ v_digt      rs.w 1         ; frames spent digging v_digc
 v_digc      rs.l 1         ; map cell being dug, -1 = none
 v_inv       rs.w 512       ; tiles the player carries
 v_key       rs.w 1         ; key pressed this frame: $100 + raw key code, 0 = none
-v_kslots    rs.w 1         ; bit i = the key LG_KEYS[i] is down (read_key / key_note)
+v_kslots    rs.w 1         ; bit i = the key LG_KEYS[i] is down (read_key / key_note); 10, 11 = LG_KEY2
+v_btn2      rs.w 1         ; 1 = the game uses the second button (version 32)
 v_tool      rs.w 1         ; tool in use (T_NTOOL > 0)
 v_menu      rs.w 1         ; 1 while the tool menu is open (the game waits)
 v_msel      rs.w 1         ; tool picked in the menu
@@ -1102,7 +1105,12 @@ init_display:
 .nolg       move.l  d0,v_logic(a5)
             bsr     boss_reset              ; no boss on the HUD
             move.l  #0,v_bosstab(a5)
-            cmp.w   #30,H_VERSION(a4)
+            move.w  #0,v_btn2(a5)
+            cmp.w   #32,H_VERSION(a4)
+            blo.s   .nob2
+            move.w  #1,v_btn2(a5)
+            move.w  #$ff00,$34(a6)          ; POTGO: the button lines pulled high (a press pulls one low)
+.nob2       cmp.w   #30,H_VERSION(a4)
             blo.s   .nobos
             move.l  d0,a0
             move.l  LG_BOSS(a0),d1
@@ -2057,11 +2065,27 @@ key_note:   movem.l d0-d5/a0,-(sp)
 .ns         addq.w  #1,d1
             cmp.w   #10,d1
             blt.s   .sl
-            move.w  d5,v_kslots(a5)
+            tst.w   v_btn2(a5)              ; the second button's two keys: bits 10 and 11
+            beq.s   .nb2
+            move.l  v_logic(a5),a0
+            lea     LG_KEY2(a0),a0
+            moveq   #0,d1
+.s2         cmp.b   0(a0,d1.w),d0
+            bne.s   .n2
+            moveq   #10,d2
+            add.w   d1,d2
+            bset    d2,d5
+            tst.w   d4
+            beq.s   .n2
+            bclr    d2,d5
+.n2         addq.w  #1,d1
+            cmp.w   #2,d1
+            blt.s   .s2
+.nb2        move.w  d5,v_kslots(a5)
 .out        movem.l (sp)+,d0-d5/a0
             rts
 
-; the keys down -> v_joy bits (0 up, 1 down, 2 left, 3 right, 4 fire): called after read_key
+; the keys down -> v_joy bits (0 up, 1 down, 2 left, 3 right, 4 fire, 5 second button): called after read_key
 key_joy:    movem.l d0-d3,-(sp)
             move.w  v_kslots(a5),d0
             beq.s   .r
@@ -2073,7 +2097,7 @@ key_joy:    movem.l d0-d3,-(sp)
             bset    d2,d1
 .n          lsr.w   #2,d0
             addq.w  #1,d2
-            cmp.w   #5,d2
+            cmp.w   #6,d2
             blt.s   .l
             or.w    d1,v_joy(a5)
 .r          movem.l (sp)+,d0-d3
@@ -2409,9 +2433,11 @@ tool_rec:   move.w  T_NT(a0),d4
             add.l   d4,a1
             rts
 
-; The joystick in port 2 -> v_joy: bit 0 up, 1 down, 2 left, 3 right, 4 fire.
+; The joystick in port 2 -> v_joy: bit 0 up, 1 down, 2 left, 3 right, 4 fire, 5 second button.
 ; JOY1DAT: bit 1 = right, bit 9 = left; down = bit 1 xor bit 0, up = bit 9 xor
-; bit 8 (the counter bits). Fire = CIA-A PRA ($bfe001) bit 7, 0 when pressed.
+; bit 8 (the counter bits). Fire = CIA-A PRA ($bfe001) bit 7, 0 when pressed. The second
+; button (a CD32 pad's blue one) = POTGOR bit 14 (pin 9), 0 when pressed; only looked at in a
+; game that uses it (v_btn2), and a one-button joystick leaves the line high.
 ; Changes d0-d2. Called by frame.
 read_joy:
             move.w  $0c(a6),d0              ; JOY1DAT (port 2)
@@ -2434,7 +2460,13 @@ read_joy:
 .nu         btst    #7,$bfe001
             bne.s   .nf
             or.w    #16,d2                  ; fire (port 2)
-.nf         move.w  d2,v_joy(a5)
+.nf         tst.w   v_btn2(a5)
+            beq.s   .n2
+            move.w  $16(a6),d0              ; POTGOR
+            btst    #14,d0
+            bne.s   .n2
+            or.w    #32,d2                  ; the second button
+.n2         move.w  d2,v_joy(a5)
             rts
 
 ; ============================================================================
@@ -2766,7 +2798,10 @@ move_actors:
             btst    #0,T_FLAGS+1(a0)
             beq.s   .jk
             moveq   #1,d3
-.jk         and.w   d3,d0
+.jk         btst    #CARRY_JUMP2,A_CARRY+1(a2)
+            beq.s   .jk1
+            moveq   #33,d3                  ; 'Jumps with' the second button: that or up, not fire
+.jk1        and.w   d3,d0
             beq.s   .pphys
             move.w  A_JUMP(a2),d0
             neg.w   d0
@@ -6756,7 +6791,7 @@ run_rules:
             add.w   d5,a2                   ; a2 = this rule's latch
             move.l  #-1,v_cta(a5)           ; no copies matched yet (v_cta and v_ctb)
             move.w  R_WHEN(a3),d0
-            cmp.w   #25,d0
+            cmp.w   #26,d0
             bhi     .next
             add.w   d0,d0
             move.w  .jt(pc,d0.w),d0
@@ -6764,7 +6799,15 @@ run_rules:
 .jt         dc.w    .touch-.jt,.fire-.jt,.timer-.jt,.score-.jt,.lives-.jt,.next-.jt,.jump-.jt,.next-.jt
             dc.w    .hold-.jt,.inview-.jt,.strike-.jt,.thrown-.jt,.pickup-.jt,.ltime-.jt,.auto-.jt,.mapend-.jt
             dc.w    .aend-.jt,.iget-.jt,.iuse-.jt,.atedge-.jt,.scen-.jt,.count-.jt,.tout-.jt,.firedir-.jt
-            dc.w    .gdone-.jt,.varis-.jt
+            dc.w    .gdone-.jt,.varis-.jt,.fire2-.jt
+
+.fire2      btst    #5,v_joy+1(a5)          ; the second button pressed: once a press, like WHEN 1
+            beq     .clear
+            tst.w   (a2)
+            bne     .next
+            move.w  #1,(a2)
+            bsr     fire_action
+            bra     .next
 
 .varis      bsr     var_true                ; a variable has become ... n: one chance, as it turns true,
             beq.s   .vno                    ; and again only after it has not been so (var_set clears the

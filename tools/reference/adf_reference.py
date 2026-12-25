@@ -7,7 +7,7 @@ import os
 HERE=os.path.dirname(os.path.abspath(__file__))
 REPO=os.path.abspath(os.path.join(HERE,'..','..'))
 ENGINE_DIR=os.path.join(REPO,'datafiles','engine')
-KEYS_DEFAULT=[0x4c,0x11,0x4d,0x21,0x4f,0x20,0x4e,0x22,0x40,0x60]   # up (cursor, W), down (cursor, S), left (cursor, A), right (cursor, D), fire (space, left shift)
+KEYS_DEFAULT=[0x4c,0x11,0x4d,0x21,0x4f,0x20,0x4e,0x22,0x40,0x60,0x32,0x44]   # up (cursor, W), down (cursor, S), left (cursor, A), right (cursor, D), fire (space, left shift), second button (X, Return)
 ENGINE=open(os.path.join(ENGINE_DIR,'engine.bin'),'rb').read()
 BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 
@@ -217,7 +217,7 @@ def build(proj, aga):
         if plans[i] and dirs_on(a) and nmain>=12: aflags|=1
         if plans[i] and nmain>12: aflags|=2
         if plans[i] and hd_used(a): aflags|=4
-        blob+=struct.pack('>HLHHHHHHHH',a.get('chan',i)|(8 if a.get('att') else 0),spr2_offs[i],(1 if a.get('carry') else 0)|(2 if a.get('stand_on') or a.get('solid') else 0)|(4 if a.get('diagonal') and a.get('role') in (2,3) else 0)|(8 if a.get('column') and not proj.get('tiles') else 0)|(16 if a.get('ease') and a.get('role') in (1,2,3) and not a.get('diagonal') else 0)|(32 if a.get('solid') and a.get('role') not in (0,6,9) else 0)|(min(255,a.get('patrol',0))<<8),aflags,a.get('from',1),a.get('fast',0),
+        blob+=struct.pack('>HLHHHHHHHH',a.get('chan',i)|(8 if a.get('att') else 0),spr2_offs[i],(1 if a.get('carry') else 0)|(2 if a.get('stand_on') or a.get('solid') else 0)|(4 if a.get('diagonal') and a.get('role') in (2,3) else 0)|(8 if a.get('column') and not proj.get('tiles') else 0)|(16 if a.get('ease') and a.get('role') in (1,2,3) and not a.get('diagonal') else 0)|(32 if a.get('solid') and a.get('role') not in (0,6,9) else 0)|(64 if a.get('jump_btn') and a.get('role')==6 else 0)|(min(255,a.get('patrol',0))<<8),aflags,a.get('from',1),a.get('fast',0),
                           1 if a.get('bob') else 0,ww-bw,wh-bhy,bsize)
         blob+=struct.pack('>L',anim_offs[i])
         # shoot 'em up (version 9): A_PAT, A_ENTER (byte: comes back, byte: edge 0 top 1 right
@@ -634,14 +634,17 @@ def build(proj, aga):
     # version 24: LG_POS = offset of the level places table (engine.s LP_SIZE: per actor 10 x (x, y)),
     # 0 = every actor starts at A_X / A_Y on every level
     # (the engine goes by the version: every block from 30 on has LG_VARS and LG_BOSS, so 31 too)
-    full=bool(hud30 or proj.get('pal16'))
-    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or full)+4*full) if lvown else 0))
+    # version 32: + LG_KEY2 (2 key codes, 2 bytes 0) when a rule (WHEN 26) or a platform player uses the second button
+    btn2=any(r['when']==26 for r in rules) or any(a['role']==6 and a.get('jump_btn') for a in actors)
+    full=bool(hud30 or proj.get('pal16') or btn2)
+    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or full)+4*full+4*btn2) if lvown else 0))
     lgspd=len(blob); blob.extend(struct.pack('>L',0))
     # version 29: LG_VARS = each variable's start value (8 words), only with a rule that uses one
     # (version 30 always has them), then LG_BOSS = offset of the boss table (engine.s BO_*), 0 = none
     if uses_vars or full: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj.get('vars',[]))+[0]*8)[:8]]))
     lgboss=len(blob)
     if full: blob.extend(struct.pack('>L',0))
+    if btn2: blob.extend(bytes([k if 0<=k<=127 else 255 for k in (list(proj.get('keys',KEYS_DEFAULT))+[255]*12)[10:12]])+b'\0\0')
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
     # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
     # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level
@@ -757,7 +760,7 @@ def build(proj, aga):
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
     flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)|(16 if proj.get('pal16') else 0)      # bit 3: a steady 25 frames a second, bit 4: 16-colour sprites
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',31 if proj.get('pal16') else 30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',32 if btn2 else 31 if proj.get('pal16') else 30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)

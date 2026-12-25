@@ -515,6 +515,7 @@ function vars_init()
     var_test_hud = false;       // -adam_vartest 2: hud_test_steps
     var_test_find = false;      // -adam_vartest 3: find_test_steps
     var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
+    var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -777,6 +778,28 @@ function find_test_steps()
     ];
 }
 
+/// The steps of -adam_vartest 5: the second button (in.adam as for 1; actor 1 is a platform player)
+function btn2_test_steps()
+{
+    return [
+        ["pick", "rule_0_when", "Second button is pressed"],
+        ["check", "WHEN 26", function() { return proj.rules[0].when == 26 && string_pos("second button", logic_sentence(proj.rules[0])) > 0; }],
+        ["do", function() { sel_actor = 0; shot_pages[0].ws = WS_ACTORS; }],
+        ["pick", "act_jumpbtn", "Button 2"],
+        ["check", "Jumps with button 2", function() { return proj.actors[0].jump_btn == 1; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return proj.actors[0].jump_btn == 0; }],
+        ["do", function() { redo_do(); var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return project_to_json(proj) == var_test_keep && proj.actors[0].jump_btn == 1; }],
+        ["do", function() { shot_pages[0].ws = WS_BUILD; }],
+        ["check", "default keys X and Return", function() { return key_name(proj.keys[10]) == "X" && key_name(proj.keys[11]) == "Return"; }],
+        ["do", function() { var _j = project_unpack(json_parse(var_test_keep)); _j.keys = [0x4c, 0x11, 0x4d, 0x21, 0x4f, 0x20, 0x4e, 0x22, 0x32, 0x60]; proj = project_from_loaded(_j); project_after_change(); }],
+        ["check", "an older game that fires with X keeps X for fire only", function() { return array_length(proj.keys) == KEYS_COUNT && proj.keys[8] == 0x32 && proj.keys[10] == 255 && proj.keys[11] == 0x44; }],
+        ["do", function() { find_q = "second button"; find_refresh(); find_jump(find_res[0]); }],
+        ["check", "Find leads there", function() { return find_test_has("Jumps with the second button") && find_test_has("Second button is pressed"); }]
+    ];
+}
+
 /// The steps of -adam_vartest 4: 16-colour sprites (Sprites page, the import, how many fit on
 /// the hardware sprites). in.adam: Gem Hunter; needs spr16_rgb.png and spr16_ix.png beside the
 /// project (two 16 x 24 cells of 15 colours; the second's numbers are 17-31)
@@ -860,6 +883,7 @@ function var_test_frame()
     if (var_test_hud) { _steps = hud_test_steps(); }
     else if (var_test_find) { _steps = find_test_steps(); }
     else if (var_test_spr) { _steps = spr16_test_steps(); }
+    else if (var_test_btn) { _steps = btn2_test_steps(); }
     else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {

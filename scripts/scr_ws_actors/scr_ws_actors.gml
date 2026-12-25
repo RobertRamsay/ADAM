@@ -1492,6 +1492,8 @@ function ws_actors_draw(_x1, _y1, _x2, _y2)
     {
         ui_heading(_fx2, _y, "Jump strength");
         set_val(_s, "jump_strength", ui_stepper("act_jump", _fx2, _y + 18, _half, _s.jump_strength, 1, 15, "Jump strength|How high the platform player jumps. 1 is lowest, 5 is the usual jump, and 15 is highest."), "actjump");
+        ui_heading(_fx2 + _half + 12, _y, "Jumps with");
+        set_val(_s, "jump_btn", ui_dropdown("act_jumpbtn", _fx2 + _half + 12, _y + 18, _half, 32, ["Fire", "Button 2"], _s.jump_btn, "Jumps with|Up always jumps too. Fire: one button does everything. Button 2: the joystick's second button jumps, so fire is free for shooting, a sword or digging. Button 2 is the blue button of a CD32 pad, or X and Return on the keyboard (change them on the Build page, Keys). Players with a one-button joystick can still jump with up."), "actjumpbtn");
         _y += 62;
     }
     // a diagonal patrol uses both start directions: they pick which diagonal it moves along

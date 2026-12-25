@@ -598,7 +598,7 @@ function key_name(_raw)
     return "-";
 }
 
-/// The Keys panel of the Build page: up, down, left, right and fire, two keys each. Click a
+/// The Keys panel of the Build page: up, down, left, right, fire and button 2, two keys each. Click a
 /// key, press the new one (Escape cancels, Backspace / Delete or a right-click clears it).
 /// Returns the height used.
 function keys_panel(_fx, _y, _fw)
@@ -634,8 +634,8 @@ function keys_panel(_fx, _y, _fw)
             if (key_cap < 0) { ui_focus = ""; }
         }
     }
-    var _bw = floor((_fw - 70) / 2) - 4;
-    for (var _r = 0; _r < 5; _r++)
+    var _bw = floor((_fw - 82) / 2) - 4;
+    for (var _r = 0; _r < KEYS_COUNT / 2; _r++)
     {
         ui_text(_fx, _y + 15, global.KEY_ROWS[_r], global.TH.text, fa_left, fa_middle, global.f_body, 1);
         for (var _k = 0; _k < 2; _k++)
@@ -645,7 +645,7 @@ function keys_panel(_fx, _y, _fw)
             var _st = BTN_NORMAL;
             if (key_cap == _slot) { _lab = "press a key..."; _st = BTN_ACCENT; }
             var _bid = "build_key" + string(_slot);
-            if (ui_button(_bid, _fx + 70 + _k * (_bw + 8), _y, _bw, 30, _lab, "Key|Click, then press the key you want for " + global.KEY_ROWS[_r] + ". Escape cancels, Backspace, Delete or a right-click leaves it empty. The game reads the Amiga keyboard itself, so this works the same on a real Amiga, in FS-UAE and in AMULET. In a game with a space bar menu (tools or items) Space opens the menu, so use another key for fire.", _st))
+            if (ui_button(_bid, _fx + 82 + _k * (_bw + 8), _y, _bw, 30, _lab, "Key|Click, then press the key you want for " + global.KEY_ROWS[_r] + ". Escape cancels, Backspace, Delete or a right-click leaves it empty. The game reads the Amiga keyboard itself, so this works the same on a real Amiga, in FS-UAE and in AMULET. In a game with a space bar menu (tools or items) Space opens the menu, so use another key for fire. Button 2 is the joystick's second button (blue on a CD32 pad), for games that use it: a 'Second button is pressed' rule, or 'Jumps with' on the Actors page.", _st))
             {
                 key_cap = _slot;
                 ui_focus = "key_cap";
@@ -658,7 +658,7 @@ function keys_panel(_fx, _y, _fw)
         }
         _y += 32;
     }
-    if (ui_button("build_keys_reset", _fx, _y, 150, 28, "Default keys", "Default keys|Cursor keys or W A S D to move, Space or left shift to fire.", BTN_NORMAL))
+    if (ui_button("build_keys_reset", _fx, _y, 150, 28, "Default keys", "Default keys|Cursor keys or W A S D to move, Space or left shift to fire, X or Return for button 2.", BTN_NORMAL))
     {
         proj.keys = keys_default();
         proj_dirty = true;
