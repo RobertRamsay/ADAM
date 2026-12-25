@@ -83,7 +83,8 @@ H_MAGIC     equ 0
 H_VERSION   equ 4
 H_FLAGS     equ 6          ; bit 0 = AGA machine; test copies (God mode, Test a level): bit 1 lives never
                            ; run out, bit 2 F8 ends the level; high byte = the level to start on (0 = title, level 1);
-                           ; bit 3 = a steady 25 frames a second (mainloop: every frame takes two)
+                           ; bit 3 = a steady 25 frames a second (mainloop: every frame takes two);
+                           ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more
 H_DEPTH     equ 8          ; backdrop bitplanes 1..8
 H_NACT      equ 10
 H_NRULE     equ 12
@@ -102,7 +103,7 @@ H_RULES     equ 44         ; offset: rule records
 H_SFX       equ 48         ; offset: sound entries (one per sound, up to 64; length 0 = not on the disk)
 H_TOVER     equ 52         ; offset: game over text (0 terminated)
 H_TWIN      equ 56         ; offset: win text (0 terminated)
-H_SPRCOL    equ 60         ; offset: 4 sprite pairs x 3 longs $00RRGGBB
+H_SPRCOL    equ 60         ; offset: 4 sprite pairs x 3 longs $00RRGGBB (H_FLAGS bit 4: then colours 20, 24, 28)
 H_DISP      equ 64         ; offset: display bitplanes (depth * 10240 bytes)
 H_GRAD      equ 68         ; offset: 256 copper sky colours ($0RGB words), 0 = none; AGA: + 256 words of low nibbles
 H_GROUND    equ 72         ; offset: 320 ground heights (words), 0 = none
@@ -431,7 +432,9 @@ A_BY0       equ 16
 A_BX1       equ 18
 A_BY1       equ 20
 A_SPR       equ 22         ; long offset of this actor's hardware sprite block
-A_CHAN      equ 26         ; hardware sprite channel 0..7 (colour pair = channel / 2)
+A_CHAN      equ 26         ; hardware sprite channel 0..7 (colour pair = channel / 2); bit 3 (CHAN_ATT, version 31) =
+                           ; a 16-colour sprite: two attached sprites, this even channel and the next; every
+                           ; image is then two sprite blocks, the odd sprite's ATT_OFF bytes after the even one's
 A_SPR2      equ 28         ; long offset of a hopper's crouch frame, 0 = none
 A_CARRY     equ 32         ; bit 0 = the player can pick it up (fire) and throw it (fire again);
                            ; bit 1 = it can be stood on (a moving platform, plat_stand);
@@ -468,6 +471,7 @@ A_LAST      equ 70         ; last level this actor appears on (A_FROM..10; v21),
 A_OFF       equ 72         ; set by init_actors at each level start: 1 = not on this level
                            ; (before A_FROM or after A_LAST, or its bit clear), 0 = on it. Written as 0.
 ACT_SIZE    equ 74
+CHAN_ATT    equ 3          ; bit in A_CHAN + 1: a 16-colour sprite (two attached hardware sprites)
 CARRY_DIAG  equ 2          ; bit in A_CARRY + 1 (the low byte): a diagonal patrol
 CARRY_COL   equ 3          ; bit in A_CARRY + 1: a column - a BOB that reaches the floor (col_*)
 CARRY_EASE  equ 4          ; bit in A_CARRY + 1: a patrol eases in and out at its ends (ease_step)
@@ -521,6 +525,7 @@ G_HEIGHTS   equ 120        ; nlevels x 320 words
 
 PLANE_SIZE  equ 10240      ; 320 x 256 / 8
 SPR_H       equ 24
+ATT_OFF     equ SPR_H*4+8  ; from an attached pair's even sprite block to its odd one
 SFX_PERIOD  equ 322        ; ~11015 Hz on PAL
 SCORE_MAX   equ 99999
 ; v_hudq: which HUD fields changed (bit = custom HUD field type); hud_q redraws only their digits
@@ -910,7 +915,7 @@ in_super:   move.w  #$2700,sr               ; mask all CPU interrupts while taki
 game_restart:
             lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far for a PC-relative lea)
             add.l   #stack_top-V,a7
-            bsr     music_stop              ; silence: music and effects
+            bsr     music_stopn             ; silence: music and effects
             move.w  #1,v_level(a5)
             bsr     init_palette
             bsr     clear_state
@@ -1308,6 +1313,13 @@ init_display:
             move.w  d0,2(a0)
             swap    d0
             move.w  d0,6(a0)
+            btst    #CHAN_ATT,A_CHAN+1(a2)  ; 16 colours: the odd sprite of the pair too
+            beq.s   .sprnx
+            add.l   #ATT_OFF,d0
+            swap    d0
+            move.w  d0,10(a0)
+            swap    d0
+            move.w  d0,14(a0)
 .sprnx      lea     ACT_SIZE(a2),a2
             dbf     d6,.spr
 .sprdone
@@ -1573,7 +1585,16 @@ init_palette:
             dbf     d5,.pc
             addq.w  #4,d4
             dbf     d6,.pair
-            rts
+            btst    #4,H_FLAGS+1(a4)        ; 16-colour sprites: the colours between the pairs' too
+            beq.s   .r
+            sub.w   #12,d4                  ; (20, 24, 28; AGA 244, 248, 252)
+            moveq   #2,d5
+.mid        move.w  d4,d0
+            move.l  (a2)+,d1
+            bsr     setcol
+            addq.w  #4,d4
+            dbf     d5,.mid
+.r          rts
 
 ; A_OFF of every actor for v_level (1 = not on it: before A_FROM or after A_LAST, 0 = on it).
 ; init_actors sets it at each level start; game_restart calls this first, so WHEN 5 'game
@@ -3287,7 +3308,14 @@ place_sprites:
             move.w  d0,2(a1)
             swap    d0
             move.w  d0,6(a1)
-            tst.w   v_vis(a5,d5.w)
+            btst    #CHAN_ATT,A_CHAN+1(a2)  ; 16 colours: the next channel shows the odd sprite
+            beq.s   .natt
+            add.l   #ATT_OFF,d0
+            swap    d0
+            move.w  d0,10(a1)
+            swap    d0
+            move.w  d0,14(a1)
+.natt       tst.w   v_vis(a5,d5.w)
             beq.s   .hid
             tst.w   v_hitf(a5,d5.w)         ; hit by a shot: it blinks
             beq.s   .nhf
@@ -3298,6 +3326,9 @@ place_sprites:
             btst    #2,v_anim+1(a5)
             beq.s   .show
 .hid        move.l  #0,(a0)
+            btst    #CHAN_ATT,A_CHAN+1(a2)
+            beq     .next
+            move.l  #0,ATT_OFF(a0)
             bra     .next
 .show       move.w  v_ay(a5,d5.w),d0
             move.w  v_ax(a5,d5.w),d1
@@ -3337,6 +3368,11 @@ place_sprites:
             beq.s   .c3
             or.w    #1,d3
 .c3         move.w  d3,2(a0)                ; SPRxCTL
+            btst    #CHAN_ATT,A_CHAN+1(a2)
+            beq.s   .next
+            move.w  (a0),ATT_OFF(a0)        ; the odd sprite in the same place, its ATTACH bit set
+            or.w    #$80,d3
+            move.w  d3,ATT_OFF+2(a0)
 .next       lea     ACT_SIZE(a2),a2
             addq.w  #1,d7
             cmp.w   d6,d7
@@ -5807,12 +5843,10 @@ hide_sprites:
 .h          tst.w   A_BOB(a2)               ; BOBs go with the backdrop
             bne.s   .h2
             move.l  A_SPR(a2),d0
-            lea     0(a4,d0.l),a0
-            move.l  #0,(a0)
+            bsr.s   .hide1
             move.l  A_SPR2(a2),d0
             beq.s   .h1
-            lea     0(a4,d0.l),a0
-            move.l  #0,(a0)
+            bsr.s   .hide1
 .h1         move.l  A_ANIM(a2),d0           ; and every animation frame
             beq.s   .h2
             lea     0(a4,d0.l),a1
@@ -5830,8 +5864,7 @@ hide_sprites:
 .ha         lea     AN_RIGHT(a1),a3
             moveq   #31,d1                  ; 16 right + 16 left
 .hf         move.l  (a3)+,d0
-            lea     0(a4,d0.l),a0
-            move.l  #0,(a0)
+            bsr.s   .hide1
             dbf     d1,.hf
             lea     ANIM_SIZE(a1),a1
             dbf     d2,.ha
@@ -5839,6 +5872,18 @@ hide_sprites:
             lea     ACT_SIZE(a2),a2
             dbf     d6,.h
 .done       rts
+; the sprite image at data offset d0.l (of actor record a2): its control words, and the odd
+; sprite's of a 16-colour one
+.hide1      lea     0(a4,d0.l),a0
+            move.l  #0,(a0)
+            btst    #CHAN_ATT,A_CHAN+1(a2)
+            beq.s   .h1r
+            move.l  #0,ATT_OFF(a0)
+.h1r        rts
+
+; music_stop is just out of bsr range (32 KB) from game_restart: a step on the way
+music_stopn:
+            bra     music_stop
 
 ; ============================================================================
 ;  BOBs (blitter objects, ADAM Pro)

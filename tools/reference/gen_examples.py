@@ -790,13 +790,62 @@ def firefly_night():
 def bob_flags(p):
     # as actors_bob_flags in scr_ws_actors (ADAM Pro): set to BOB, a sprite bigger than 16 x 24,
     # or a sprite actor after the 8th (the 7th when the backdrop scrolls across)
-    out=[]; spr=0; nspr=7 if scroll_across(p) else 8
+    # (a 16-colour one takes a whole pair: hw_new / hw_add)
+    out=[]; h=hw_new(scroll_across(p))
     for a in p['actors'][:32]:
         s=p['sprites'][a['sprite']]
-        b=bool(a.get('bob')) or bool(a.get('column')) or spr>=nspr or s.get('w',16)>16 or s.get('h',24)>24
-        if not b: spr+=1
+        b=bool(a.get('bob')) or bool(a.get('column')) or s.get('w',16)>16 or s.get('h',24)>24
+        if not b and not p.get('tiles_on'): b=not hw_add(h,len(s['cols'])>3)
         out.append(b)
     return out
+
+# the hardware sprites actors are counted onto (scr_ws_actors hw_sprites_new / hw_sprites_add):
+# [whole pairs, sprites, 16-colour actors, 3-colour actors]
+def hw_new(single): return [3,7,0,0] if single else [4,8,0,0]
+def hw_add(h,is16):
+    a=h[2]+(1 if is16 else 0); b=h[3]+(0 if is16 else 1)
+    if a>h[0] or a*2+b>h[1]: return False
+    h[2]=a; h[3]=b; return True
+
+def is16(p,a): return len(p['sprites'][a['sprite']]['cols'])>3
+
+def cols_used(p,a):
+    # actor_cols_used: the machine's colours actor a's pictures use, each once
+    m=(lambda c:c) if p.get('machine')=='A1200' else q
+    sl=[a['sprite']]
+    if 0<=a.get('anim_sprite',-1)<len(p['sprites']) and a['anim_sprite'] not in sl: sl.append(a['anim_sprite'])
+    for an in a.get('anims',[]):
+        for f in an['frames']:
+            if f not in sl: sl.append(f)
+    out=[]
+    for si in sl:
+        s=p['sprites'][si]
+        for v in sorted(set(s['px'])-{0}):
+            c=m(s['cols'][v-1])
+            if c not in out: out.append(c)
+    return out
+
+def spr16_palette(p,att,owner):
+    # spr16_palette in scr_ws_actors: the 15 colours all 16-colour hardware sprites share; the
+    # pairs with ordinary sprites on them pick their 3 places first
+    from adf_reference import nearest_in
+    m=(lambda c:c) if p.get('machine')=='A1200' else q
+    want=[]
+    for i,t in enumerate(att):
+        if t:
+            for c in cols_used(p,p['actors'][i]):
+                if len(want)<15 and c not in want: want.append(c)
+    free=15-len(want); pal=[-1]*15
+    for pr in range(4):
+        if owner[pr]<0 or att[owner[pr]]: continue
+        for k,c in enumerate(p['sprites'][p['actors'][owner[pr]]['sprite']]['cols']):
+            c=m(c)
+            if c not in want and free>0: free-=1; pal[pr*4+k]=c; continue
+            at=want.index(c) if c in want else nearest_in(want,c)
+            pal[pr*4+k]=want.pop(at)
+    for s in range(15):
+        if pal[s]<0: pal[s]=want.pop(0) if want else 0
+    return pal
 
 def pal_nearest(p,rgb):
     # as pal_nearest in scr_adf: nearest backdrop colour, never colour 0
@@ -819,11 +868,28 @@ def alloc(p):
     acts=p['actors']; bob=bob_flags(p)
     cap=[2,2,2,1] if (p.get('tiles_on') or scroll_across(p)) else [2,2,2,2]     # a tile world loses sprite 7 (DDFSTRT $30)
     n=len(acts[:7] if p.get('tiles_on') else acts[:32])
-    keys=['' if bob[i] else str([q(c) for c in p['sprites'][acts[i]['sprite']]['cols']]) for i in range(n)]
-    r=alloc_greedy(n,bob,keys,cap)
+    # 16-colour actors first: a whole pair each, the first pairs; p['_att'], p['_pal16'] say so
+    att=[False]*n; skip=[bool(b) for b in bob[:n]]; apair={}
+    h=hw_new(cap[3]==1)
+    for i in range(n):
+        if bob[i]: continue
+        if not hw_add(h,is16(p,acts[i])): skip[i]=True
+        elif is16(p,acts[i]): att[i]=skip[i]=True; apair[i]=len(apair)
+    for k in range(len(apair)): cap[k]=0
+    keys=['' if skip[i] else str([q(c) for c in p['sprites'][acts[i]['sprite']]['cols']]) for i in range(n)]
+    r=alloc_greedy(n,skip,keys,cap)
     if sum(r[1])>0:
-        r2=alloc_planned(n,bob,keys,cap,[p['sprites'][acts[i]['sprite']]['cols'] for i in range(n)])
+        r2=alloc_planned(n,skip,keys,cap,[p['sprites'][acts[i]['sprite']]['cols'] for i in range(n)])
         if sum(r2[1])<sum(r[1]): r=r2
+    p['_att']=att; p['_pal16']=[]
+    if apair:
+        chan,conf,owner=r
+        for i,k in apair.items(): chan[i]=k*2; owner[k]=i
+        pal=p['_pal16']=spr16_palette(p,att,owner)
+        m=(lambda c:c) if p.get('machine')=='A1200' else q
+        for i in range(n):
+            if att[i]: conf[i]=any(c not in pal for c in cols_used(p,acts[i]))
+            elif chan[i]>=0: conf[i]=[m(c) for c in p['sprites'][acts[i]['sprite']]['cols']]!=pal[chan[i]//2*4:chan[i]//2*4+3]
     return r
 
 def alloc_greedy(n,bob,keys,cap):
@@ -836,7 +902,7 @@ def alloc_greedy(n,bob,keys,cap):
         for j in range(4):
             if pp<0 and used[j]==1 and cap[j]>1 and key[j]==k: pp=j
         for j in range(4):
-            if pp<0 and used[j]==0: pp=j
+            if pp<0 and used[j]==0 and cap[j]>0: pp=j
         for j in range(4):
             if pp<0 and used[j]<cap[j]: pp=j; cf=True
         if pp<0: chan.append(-1); conf.append(False); continue
@@ -855,7 +921,7 @@ def alloc_planned(n,bob,keys,cap,cols):
         for s in sets:
             if s[0]==keys[i]: s[1].append(i); break
         else: sets.append((keys[i],[i]))
-    c2=sum(1 for c in cap if c==2); c1=4-c2
+    c2=sum(1 for c in cap if c==2); c1=sum(1 for c in cap if c==1)
     while True:
         whole=sum(len(s[1])//2 for s in sets); odd=sum(len(s[1])%2 for s in sets)
         if whole<=c2 and whole+odd<=c2+c1: break
@@ -878,7 +944,7 @@ def alloc_planned(n,bob,keys,cap,cols):
             for j in range(4):
                 if pp<0 and used[j]==0 and cap[j]==1: pp=j
             for j in range(4):
-                if pp<0 and used[j]==0: pp=j
+                if pp<0 and used[j]==0 and cap[j]>0: pp=j
             if pp<0: break
             owner[pp]=acts[ai]
             while ai<len(acts) and used[pp]<cap[pp]:
@@ -972,11 +1038,12 @@ def disk_actors(p):
     # explosions at once). -> [(actor index, disk index of its type)], and each actor's first
     # disk index (-1: not on the disk)
     lim=7 if p.get('tiles_on') else 32
+    hw=hw_new(True)                         # a tile world's hardware sprites: a 16-colour one takes two
     out=[]; first=[]
     acts=p['actors']
     for i,a in enumerate(acts):
         head=len(out)
-        if head>=lim:
+        if head>=lim or (p.get('tiles_on') and not hw_add(hw,is16(p,a))):
             first.append(-1); continue
         typ=head
         if i>0 and first[i-1]>=0:
@@ -987,6 +1054,7 @@ def disk_actors(p):
         first.append(head)
         for k in range(max(1,min(16,a.get('copies',1)))):
             if len(out)>=lim: break
+            if p.get('tiles_on') and k>0 and not hw_add(hw,is16(p,a)): break
             out.append((i,typ))
     return out,first
 
@@ -1118,10 +1186,13 @@ def to_builder(p):
         if a.get('lvl_spd_d'): d['lvl_spd']=a['lvl_spd_d']   # version 26: its speed on each level (disk_project)
         if chan[i]<0:
             d['bob']=1; d['bobmap']=[pal_nearest(p,c) for c in p['sprites'][a['sprite']]['cols']]
+            d['near']=lambda c: pal_nearest(p,c)
+        if p['_att'][i]: d['att']=1
         acts.append(d)
     bp=dict(depth=p['depth'],pal=[qm(c) for c in p['pal']],pixels=p['pixels'],sprites=spr,actors=acts,rules=p['rules'],
                 sfx=[s for s in p['sfx']],lives=p['lives'],show_score=1,show_lives=1,hud_row=p.get('hud_row',0),hud_col=p['hud_colour'],msg_col=p['msg_colour'],
                 over=p['over_text'],win=p['win_text'],grad=sky_table(p,aga),ground=ground_table(p),game=game_block(p))
+    if p['_pal16']: bp['pal16']=p['_pal16']                     # version 31: the 16-colour hardware sprites' 15 colours
     # health and time limits (version 18; scr_adf writes level 1's limit only when levels are off)
     lt=list(p.get('level_time',[0]*10))[:10]
     if not p.get('levels_on'): lt=[lt[0] if lt else 0]+[0]*9
@@ -1212,6 +1283,10 @@ def shot(p):
     for i,a in enumerate(p['actors'][:32]):
         s=p['sprites'][a['sprite']]
         if chan[i]<0: oc=[pal[pal_nearest(p,c)] for c in s['cols']]        # BOB: nearest backdrop colours
+        elif p['_att'][i]:
+            from adf_reference import nearest_in
+            oc=[p['_pal16'][nearest_in(p['_pal16'],q(c) if not aga else c)] for c in s['cols']]
+        elif p['_pal16']: oc=p['_pal16'][chan[i]//2*4:chan[i]//2*4+3]
         else: oc=p['sprites'][p['actors'][owner[chan[i]//2]]['sprite']]['cols']
         if not a.get('visible',True): continue
         sw=s.get('w',16); sh=s.get('h',24); ax=a['x']+dx; ay=a['y']+dy

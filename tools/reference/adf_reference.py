@@ -11,6 +11,11 @@ KEYS_DEFAULT=[0x4c,0x11,0x4d,0x21,0x4f,0x20,0x4e,0x22,0x40,0x60]   # up (cursor,
 ENGINE=open(os.path.join(ENGINE_DIR,'engine.bin'),'rb').read()
 BOOT=open(os.path.join(ENGINE_DIR,'boot.bin'),'rb').read()
 
+# the place in list cols of the colour nearest to rgb, the first on a tie (scr_gfx rgb_nearest_in)
+def nearest_in(cols,rgb):
+    d=lambda c: sum(w*(((c>>s)&255)-((rgb>>s)&255))**2 for s,w in ((16,3),(8,4),(0,2)))
+    return min(range(len(cols)),key=lambda i:d(cols[i]))
+
 # build(proj, aga) -> the data block (bytes) that goes right after engine.bin; the twin of
 # scr_adf.gml adam_data_block / adam_data_block_raw. proj is the flat 'builder' dict that
 # gen_examples.to_builder makes (actors already expanded into disk actors), not an .adam file.
@@ -57,19 +62,25 @@ def build(proj, aga):
     # sprite dicts: px is w x h (default 16 x 24); pixel (x, y), 0 outside
     def sw(s): return s.get('w',16)
     def sh(s): return s.get('h',24)
-    # colour number 0..3 of sprite s at (x, y), 0 outside it
+    # colour number 0..3 (0..15 in a 16-colour sprite) of sprite s at (x, y), 0 outside it
     def pix(s,x,y):
         if x<0 or y<0 or x>=sw(s) or y>=sh(s): return 0
         return s['px'][y*sw(s)+x]
     # a hardware sprite block (scr_adf adf_sprite_block): 2 control words, 24 lines of 2 plane words, 2 end words
-    def sblock(s):
-        # hardware sprite: the top-left 16 x 24 pixels
+    def sblock(s,cmap,att):
+        # hardware sprite: the top-left 16 x 24 pixels, pen v in colour cmap[v-1]; a 16-colour
+        # one (att) is two blocks: colour bits 0-1 for the even sprite, bits 2-3 for the odd one
+        o=shalf(s,cmap,0)
+        if att: shalf(s,cmap,2)
+        return o
+    def shalf(s,cmap,sft):
         align(8); o=len(blob)
         blob.extend(b'\0\0\0\0')
         for y in range(24):
             w0=w1=0
             for x in range(16):
                 v=pix(s,x,y)
+                if v: v=cmap[v-1]>>sft
                 if v&1: w0|=0x8000>>x
                 if v&2: w1|=0x8000>>x
             blob.extend(struct.pack('>HH',w0,w1))
@@ -117,11 +128,23 @@ def build(proj, aga):
     def flipped(s):
         w,h=sw(s),sh(s)
         return dict(s,px=[s['px'][y*w+(w-1-x)] for y in range(h) for x in range(w)])
+    # the colour number each pen of sprite s is drawn as, for actor a (scr_adf adf_pen_map).
+    # proj['pal16'] = the 15 colours the 16-colour hardware sprites share; a['att'] = one of them;
+    # a['near'] = the nearest backdrop colour of a $RRGGBB (a 16-colour BOB)
+    def pen_map(s,a):
+        own=proj['sprites'][a['sprite']]['cols']; c=s['cols']
+        three=len(own)==3 and len(c)==3
+        if a.get('bob') and (three or list(c)==list(own)): return a['bobmap']
+        if three and not a.get('att'): return [1,2,3]
+        if a.get('att'): return [nearest_in(proj['pal16'],v)+1 for v in c]
+        if a.get('bob') and len(own)>3: return [a['near'](v) for v in c]
+        if a.get('bob'): return [a['bobmap'][nearest_in(own,v)] for v in c]
+        return [nearest_in(own,v)+1 for v in c]
     plans=[]
     for a in actors:
         bw,bh=asize(a)
-        if a.get('bob'): mk=lambda s,a=a,bw=bw,bh=bh: bimg(s,a['bobmap'],bw,bh)
-        else: mk=sblock
+        if a.get('bob'): mk=lambda s,a=a,bw=bw,bh=bh: bimg(s,pen_map(s,a),bw,bh)
+        else: mk=lambda s,a=a: sblock(s,pen_map(s,a),a.get('att'))
         spr_offs.append(mk(proj['sprites'][a['sprite']]))
         # a hopper's crouch frame (two-frame animation of version 4)
         if a['role']==7 and a.get('anim',-1)>=0: spr2_offs.append(mk(proj['sprites'][a['anim']]))
@@ -194,7 +217,7 @@ def build(proj, aga):
         if plans[i] and dirs_on(a) and nmain>=12: aflags|=1
         if plans[i] and nmain>12: aflags|=2
         if plans[i] and hd_used(a): aflags|=4
-        blob+=struct.pack('>HLHHHHHHHH',a.get('chan',i),spr2_offs[i],(1 if a.get('carry') else 0)|(2 if a.get('stand_on') or a.get('solid') else 0)|(4 if a.get('diagonal') and a.get('role') in (2,3) else 0)|(8 if a.get('column') and not proj.get('tiles') else 0)|(16 if a.get('ease') and a.get('role') in (1,2,3) and not a.get('diagonal') else 0)|(32 if a.get('solid') and a.get('role') not in (0,6,9) else 0)|(min(255,a.get('patrol',0))<<8),aflags,a.get('from',1),a.get('fast',0),
+        blob+=struct.pack('>HLHHHHHHHH',a.get('chan',i)|(8 if a.get('att') else 0),spr2_offs[i],(1 if a.get('carry') else 0)|(2 if a.get('stand_on') or a.get('solid') else 0)|(4 if a.get('diagonal') and a.get('role') in (2,3) else 0)|(8 if a.get('column') and not proj.get('tiles') else 0)|(16 if a.get('ease') and a.get('role') in (1,2,3) and not a.get('diagonal') else 0)|(32 if a.get('solid') and a.get('role') not in (0,6,9) else 0)|(min(255,a.get('patrol',0))<<8),aflags,a.get('from',1),a.get('fast',0),
                           1 if a.get('bob') else 0,ww-bw,wh-bhy,bsize)
         blob+=struct.pack('>L',anim_offs[i])
         # shoot 'em up (version 9): A_PAT, A_ENTER (byte: comes back, byte: edge 0 top 1 right
@@ -255,9 +278,12 @@ def build(proj, aga):
     for pair in range(4):
         cols=[0,0,0]
         for k,a in enumerate(actors):
-            if a.get('chan',k)//2==pair:
+            if not a.get('bob') and a.get('chan',k)//2==pair:      # (a BOB is on no pair)
                 cols=proj['sprites'][a['sprite']]['cols']; break
-        for c in cols: blob+=struct.pack('>L',c)
+        if proj.get('pal16'): cols=proj['pal16'][pair*4:pair*4+3]
+        for c in cols[:3]: blob+=struct.pack('>L',c)
+    if proj.get('pal16'):                   # version 31 (H_FLAGS bit 4): the colours between the pairs' too
+        for k in (3,7,11): blob+=struct.pack('>L',proj['pal16'][k])
     # a message (H_OVER 52 / H_WIN 56): upper case, up to 40 letters, 0 terminated (scr_adf buf_text)
     def text(s):
         o=len(blob); blob.extend(s.upper().encode('ascii','replace')[:40]+b'\0'); return o
@@ -728,8 +754,8 @@ def build(proj, aga):
         if a['role'] in (0,6): player=i; break
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
-    flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)      # bit 3: a steady 25 frames a second
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
+    flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)|(16 if proj.get('pal16') else 0)      # bit 3: a steady 25 frames a second, bit 4: 16-colour sprites
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',31 if proj.get('pal16') else 30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)
@@ -1045,8 +1071,9 @@ def ls_pics(l,sprites,pal,ncol):
         sp=sprites[q['spr']]; sw=sp.get('w',16); sh=sp.get('h',24)
         w=min(sw,320-q['x']); h=min(sh,256-q['y'])
         if w<1 or h<1: continue
-        m=[0]+[ls_nearest(pal,ncol,c,False) for c in sp['cols'][:3]]
-        px=[m[max(1,min(3,sp['px'][y*sw+x]))] if sp['px'][y*sw+x]>0 else 0 for y in range(h) for x in range(w)]
+        nc=len(sp['cols'])                  # 3, or 15
+        m=[0]+[ls_nearest(pal,ncol,c,False) for c in sp['cols']]
+        px=[m[max(1,min(nc,sp['px'][y*sw+x]))] if sp['px'][y*sw+x]>0 else 0 for y in range(h) for x in range(w)]
         out.append(((max(0,min(100,q['pct']))*1024)//100,i,q['x'],q['y'],w,h,px))
     out.sort(key=lambda e:(e[0],e[1]))
     return [(t,x,y,w,h,px) for t,i,x,y,w,h,px in out]

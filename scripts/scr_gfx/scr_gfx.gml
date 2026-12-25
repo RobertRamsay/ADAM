@@ -309,14 +309,24 @@ function backdrop_gfx_free()
 }
 
 // ---------------------------------------------------------------------------
-// Sprites: three white masks per sprite (one per colour), tinted when drawn
+// Sprites: a white mask per colour a sprite uses (3, or up to 15), tinted when drawn
 // ---------------------------------------------------------------------------
 
+/// Remakes sprite design _i's masks (spr_surf[_i][pen - 1]) when it changed, and notes the
+/// pens it uses in spr_used[_i] (bit pen). Pens it does not use have no mask.
 function spr_cache_update(_i)
 {
     var _s = proj.sprites[_i];
-    for (var c = 0; c < 3; c++)
+    if (spr_dirty[_i]) { spr_used[_i] = spr_pens_scan(_s); }
+    var _nc = array_length(_s.cols);
+    for (var c = 0; c < SPR16_COLS; c++)
     {
+        if (c >= _nc || ((spr_used[_i] >> (c + 1)) & 1) == 0)
+        {
+            if (surface_exists(spr_surf[_i][c])) { surface_free(spr_surf[_i][c]); }
+            spr_surf[_i][c] = -1;
+            continue;
+        }
         if (surface_exists(spr_surf[_i][c]))
         {
             if (surface_get_width(spr_surf[_i][c]) != _s.w || surface_get_height(spr_surf[_i][c]) != _s.h)
@@ -331,28 +341,74 @@ function spr_cache_update(_i)
         }
     }
     if (!spr_dirty[_i]) { return; }
+    // one pass over the pixels, whatever the number of colours
     var _n = _s.w * _s.h;
-    for (var k = 1; k <= 3; k++)
+    var _bufs = array_create(_nc, -1);
+    for (var k = 0; k < _nc; k++)
     {
-        var _mask = array_create(_n, 0);
-        for (var q = 0; q < _n; q++)
-        {
-            if (_s.px[q] == k) { _mask[q] = 1; }
-        }
-        mask_to_surface(spr_surf[_i][k - 1], _s.w, _s.h, _mask);
+        if (spr_surf[_i][k] == -1) { continue; }
+        _bufs[k] = buffer_create(_n * 4, buffer_fixed, 1);
+        buffer_fill(_bufs[k], 0, buffer_u32, 0, _n * 4);
+    }
+    for (var q = 0; q < _n; q++)
+    {
+        var _v = _s.px[q];
+        if (_v > 0 && _v <= _nc) { buffer_poke(_bufs[_v - 1], q * 4, buffer_u32, 0xffffffff); }
+    }
+    for (var m = 0; m < _nc; m++)
+    {
+        if (_bufs[m] == -1) { continue; }
+        buffer_set_surface(_bufs[m], spr_surf[_i][m], 0);
+        buffer_delete(_bufs[m]);
     }
     spr_dirty[_i] = false;
 }
 
-/// Draws sprite design _i with colour array _cols (3 x $RRGGBB)
+/// The colour each pen of sprite design _i is drawn in when it is shown in _cols: the same
+/// ones for a 3-colour sprite in 3 colours; with 16 colours on either side, the one of _cols
+/// nearest to the pen's own colour (as the disk writer picks them, adf_pen_map)
+function spr_cols_for(_i, _cols)
+{
+    var _own = proj.sprites[_i].cols;
+    if (array_length(_own) == 3 && array_length(_cols) == 3) { return _cols; }
+    if (array_equals(_own, _cols)) { return _cols; }
+    var _out = [];
+    for (var c = 0; c < array_length(_own); c++)
+    {
+        array_push(_out, _cols[rgb_nearest_in(_cols, rgb_machine(_own[c]))]);
+    }
+    return _out;
+}
+
+/// The place in colour list _cols of the colour nearest to _rgb (the first, on a tie)
+function rgb_nearest_in(_cols, _rgb)
+{
+    var _best = 0;
+    var _bd = -1;
+    for (var i = 0; i < array_length(_cols); i++)
+    {
+        if (_cols[i] == _rgb) { return i; }
+        var _d = rgb_dist(_cols[i], _rgb);
+        if (_bd < 0 || _d < _bd)
+        {
+            _bd = _d;
+            _best = i;
+        }
+    }
+    return _best;
+}
+
+/// Draws sprite design _i with colour array _cols (3 x $RRGGBB, or up to 15: spr_cols_for)
 function draw_sprite_amiga_cols(_i, _x, _y, _scale, _cols, _alpha)
 {
     if (_i < 0 || _i >= SPR_COUNT) { return; }
     spr_cache_update(_i);
+    var _dc = spr_cols_for(_i, _cols);
     gpu_set_texfilter(false);
-    for (var c = 0; c < 3; c++)
+    for (var c = 0; c < array_length(_dc); c++)
     {
-        draw_surface_ext(spr_surf[_i][c], _x, _y, _scale, _scale, 0, amiga_col(_cols[c]), _alpha);
+        if (spr_surf[_i][c] == -1) { continue; }
+        draw_surface_ext(spr_surf[_i][c], _x, _y, _scale, _scale, 0, amiga_col(_dc[c]), _alpha);
     }
     gpu_set_texfilter(true);
 }
@@ -363,11 +419,13 @@ function draw_sprite_column_cols(_i, _row, _x, _y, _scale, _rows, _cols, _alpha)
 {
     if (_i < 0 || _i >= SPR_COUNT || _rows <= 0) { return; }
     spr_cache_update(_i);
+    var _dc = spr_cols_for(_i, _cols);
     gpu_set_texfilter(false);
-    var _w = surface_get_width(spr_surf[_i][0]);
-    for (var c = 0; c < 3; c++)
+    var _w = proj.sprites[_i].w;
+    for (var c = 0; c < array_length(_dc); c++)
     {
-        draw_surface_part_ext(spr_surf[_i][c], 0, _row, _w, 1, _x, _y, _scale, _scale * _rows, amiga_col(_cols[c]), _alpha);
+        if (spr_surf[_i][c] == -1) { continue; }
+        draw_surface_part_ext(spr_surf[_i][c], 0, _row, _w, 1, _x, _y, _scale, _scale * _rows, amiga_col(_dc[c]), _alpha);
     }
     gpu_set_texfilter(true);
 }
@@ -379,13 +437,13 @@ function draw_sprite_amiga(_i, _x, _y, _scale, _alpha)
     draw_sprite_amiga_cols(_i, _x, _y, _scale, proj.sprites[_i].cols, _alpha);
 }
 
-/// Frees the three colour-mask surfaces of every sprite design (CleanUp event).
+/// Frees the colour-mask surfaces of every sprite design (CleanUp event).
 /// spr_cache_update remakes a missing one the next time the sprite is drawn.
 function spr_cache_free()
 {
     for (var i = 0; i < SPR_COUNT; i++)
     {
-        for (var c = 0; c < 3; c++)
+        for (var c = 0; c < SPR16_COLS; c++)
         {
             if (surface_exists(spr_surf[i][c])) { surface_free(spr_surf[i][c]); }
         }

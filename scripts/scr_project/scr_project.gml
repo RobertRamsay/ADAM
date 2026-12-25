@@ -102,6 +102,7 @@ function spr_bank_size()
 
 /// A blank sprite bank slot called _name: 16 x 24 (a hardware sprite), pixels
 /// 0 (clear) .. 3, and the three colours (as $RRGGBB) pixels 1-3 are drawn in
+/// (a 16-colour sprite has 15 colours in .cols and pixels 0 .. 15: spr_is16)
 function sprite_new(_name)
 {
     return {
@@ -111,6 +112,86 @@ function sprite_new(_name)
         px : array_create(SPR_W * SPR_H, 0),
         cols : [0xffdd33, 0xdd3322, 0xffffff]
     };
+}
+
+#macro SPR16_COLS 15        // colours of a 16-colour sprite (and see-through)
+
+/// True for a 16-colour sprite: .cols holds 15 colours, not 3. As a hardware sprite it is two
+/// attached sprites (a whole pair, engine A_CHAN bit 3); as a BOB each colour becomes the
+/// nearest backdrop colour.
+function spr_is16(_s)
+{
+    return array_length(_s.cols) > 3;
+}
+
+/// The pens sprite struct _s uses, as bits (bit 1 = pen 1 ..), by looking at every pixel
+function spr_pens_scan(_s)
+{
+    var _m = 0;
+    var _n = array_length(_s.px);
+    for (var i = 0; i < _n; i++) { _m = _m | (1 << _s.px[i]); }
+    return _m & ~1;
+}
+
+/// The pens sprite slot _i uses (spr_pens_scan, remembered by spr_cache_update)
+function spr_pens_used(_i)
+{
+    if (!spr_dirty[_i]) { return spr_used[_i]; }
+    return spr_pens_scan(proj.sprites[_i]);
+}
+
+/// Makes a sprite read from a file or the clipboard safe: 3 or 15 colours, no pen past them
+function spr_fix_cols(_s)
+{
+    if (!is_array(_s.cols) || (array_length(_s.cols) != 3 && array_length(_s.cols) != SPR16_COLS)) { _s.cols = [0xffdd33, 0xdd3322, 0xffffff]; }
+    var _nc = array_length(_s.cols);
+    for (var c = 0; c < _nc; c++)
+    {
+        if (is_numeric(_s.cols[c])) { _s.cols[c] = floor(_s.cols[c]) & 0xffffff; }
+        else { _s.cols[c] = 0; }
+    }
+    for (var i = 0; i < array_length(_s.px); i++)
+    {
+        var _v = _s.px[i];
+        if (!is_numeric(_v)) { _s.px[i] = 0; }
+        else if (_v < 0 || _v > _nc) { _s.px[i] = clamp(floor(_v), 0, _nc); }
+    }
+}
+
+/// Gives sprite _s 15 colours: its 3 stay pens 1-3, the others start as the backdrop's
+/// colours 4-15 (a BOB shows those exactly)
+function spr_make16(_s)
+{
+    if (spr_is16(_s)) { return; }
+    var _c = [_s.cols[0], _s.cols[1], _s.cols[2]];
+    for (var i = 4; i <= SPR16_COLS; i++) { array_push(_c, rgb_machine(proj.pal[i])); }
+    _s.cols = _c;
+}
+
+/// Takes 16-colour sprite _s back to 3 colours: the 3 used most, every other pixel in the
+/// nearest of them
+function spr_make3(_s)
+{
+    if (!spr_is16(_s)) { return; }
+    var _cnt = array_create(SPR16_COLS + 1, 0);
+    for (var i = 0; i < array_length(_s.px); i++) { _cnt[_s.px[i]] += 1; }
+    var _pens = [];
+    for (var k = 0; k < 3; k++)
+    {
+        var _best = -1;
+        for (var p = 1; p <= SPR16_COLS; p++)
+        {
+            if (array_contains(_pens, p)) { continue; }
+            if (_best < 0 || _cnt[p] > _cnt[_best]) { _best = p; }
+        }
+        array_push(_pens, _best);
+    }
+    array_sort(_pens, true);
+    var _cols = [_s.cols[_pens[0] - 1], _s.cols[_pens[1] - 1], _s.cols[_pens[2] - 1]];
+    var _map = array_create(SPR16_COLS + 1, 0);
+    for (var m = 1; m <= SPR16_COLS; m++) { _map[m] = rgb_nearest_in(_cols, _s.cols[m - 1]) + 1; }
+    for (var j = 0; j < array_length(_s.px); j++) { _s.px[j] = _map[_s.px[j]]; }
+    _s.cols = _cols;
 }
 
 /// Sprite sizes: 16 x 24 (a hardware sprite), and in ADAM Pro 16-64 wide in
@@ -124,7 +205,7 @@ function spr_size_ok(_w, _h)
     return true;
 }
 
-/// Pixel (0 = clear, 1-3) of sprite struct _s; 0 outside it
+/// Pixel (0 = clear, 1-3, or 1-15) of sprite struct _s; 0 outside it
 function spr_get(_s, _px, _py)
 {
     if (_px < 0 || _py < 0 || _px >= _s.w || _py >= _s.h) { return 0; }
@@ -1064,7 +1145,7 @@ function project_from_loaded(_raw)
         if (is_array(_ls) && i < array_length(_ls)) { struct_overlay(_s, _ls[i]); }
         if (!spr_size_ok(_s.w, _s.h)) { _s.w = SPR_W; _s.h = SPR_H; }
         if (!is_array(_s.px) || array_length(_s.px) != _s.w * _s.h) { _s.px = array_create(_s.w * _s.h, 0); }
-        if (!is_array(_s.cols) || array_length(_s.cols) != 3) { _s.cols = [0xffdd33, 0xdd3322, 0xffffff]; }
+        spr_fix_cols(_s);
         _sprites[i] = _s;
     }
     _p.sprites = _sprites;

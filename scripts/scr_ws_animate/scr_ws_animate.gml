@@ -86,10 +86,12 @@ function draw_sprite_amiga_flip(_i, _x, _y, _scale, _flip, _cols, _alpha)
     }
     spr_cache_update(_i);
     var _w = proj.sprites[_i].w;
+    var _dc = spr_cols_for(_i, _cols);
     gpu_set_texfilter(false);
-    for (var c = 0; c < 3; c++)
+    for (var c = 0; c < array_length(_dc); c++)
     {
-        draw_surface_ext(spr_surf[_i][c], _x + _w * _scale, _y, -_scale, _scale, 0, amiga_col(_cols[c]), _alpha);
+        if (spr_surf[_i][c] == -1) { continue; }
+        draw_surface_ext(spr_surf[_i][c], _x + _w * _scale, _y, -_scale, _scale, 0, amiga_col(_dc[c]), _alpha);
     }
     gpu_set_texfilter(true);
 }

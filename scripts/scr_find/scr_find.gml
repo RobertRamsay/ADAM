@@ -108,6 +108,7 @@ function find_build_static()
     find_put(_l, "Level palette", "the colours this level starts with", WS_LEVELS, "", 0, "lvl_pal", "night colours colors");
     find_put(_l, "Sprites page", "draw the pictures of actors", WS_SPRITES, "", 0, "spr_name", "pixel editor draw picture character bob onion skin");
     find_put(_l, "Import a sprite sheet", "PNG, GIF, BMP or IFF", WS_SPRITES, "", 0, "spr_import", "pictures sheet cells load image");
+    find_put(_l, "16-colour sprites", "15 colours and see-through, as a hardware sprite or a BOB", WS_SPRITES, "", 0, "spr_c16", "sixteen 16 color colours attached joined hardware sprite palette more colourful");
     find_put(_l, "Sprite size", "up to 32 x 32, 64 x 64 in Pro", WS_SPRITES, "", 0, "spr_w", "width height big large bob");
     find_put(_l, "Actors page", "place the player, enemies and pickups", WS_ACTORS, "", 0, "act_add", "characters cast objects things");
     find_put(_l, "Behaviour", "player, chaser, patrol, hopper, shot, flyer ...", WS_ACTORS, "", 0, "act_role", "role move enemy ai platform player joystick chase");

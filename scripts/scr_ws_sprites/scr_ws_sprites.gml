@@ -1,6 +1,6 @@
-/// ADAM - Sprites workspace (16 x 24 hardware sprites, 3 colours; ADAM Pro: up to 64 x 64, drawn as BOBs)
+/// ADAM - Sprites workspace (16 x 24 hardware sprites, 3 or 16 colours; ADAM Pro: up to 64 x 64, drawn as BOBs)
 
-/// Pen at pixel (_x, _y) of sprite _s: 0 = see-through, 1..3 = _s.cols[pen - 1].
+/// Pen at pixel (_x, _y) of sprite _s: 0 = see-through, 1..3 (or 1..15) = _s.cols[pen - 1].
 /// px is one row after another, _s.w pens a row.
 function spr_get_px(_s, _x, _y)
 {
@@ -164,6 +164,7 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
     var _bank = spr_bank_size();
     spr_sel = clamp(spr_sel, 0, _bank - 1);
     var _s = proj.sprites[spr_sel];
+    spr_pen = clamp(spr_pen, 1, array_length(_s.cols));     // (a 3-colour sprite after a 16-colour one)
 
     // ---------------- sprite bank ----------------
     ui_panel(_x1, _y1, _x1 + _lw, _y2, "Sprite bank (" + string(_bank) + ")");
@@ -225,12 +226,26 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
     ui_panel(_cx1, _y1, _cx2, _y2, "");
     // _ps = size of one sprite pixel on screen: the biggest whole number that fits (at least 4);
     // 120 leaves room below the canvas for the X / Y read-out and the onion skin dropdown
-    var _ps = floor(min((_cx2 - _cx1 - 40) / _s.w, (_y2 - _y1 - 120) / _s.h));
+    // _note_h: a 16-colour sprite's note above it (what 16 colours cost, always in sight)
+    var _note16 = "";
+    var _note_h = 0;
+    if (spr_is16(_s))
+    {
+        var _most = "4";
+        if (proj.tiles_on || scroll_across(proj)) { _most = "3"; }
+        _note16 = "16 colours: takes 2 hardware sprites, so at most " + _most + " such actors at once, sharing one set of 15 colours.";
+        if (!proj.tiles_on) { _note16 += " Drawn as a BOB there is no such limit, but it uses the backdrop's colours."; }
+        if (spr_is_big(_s)) { _note16 = "16 colours, bigger than 16 x 24: drawn as a BOB, each colour in the nearest of the backdrop's."; }
+        draw_set_font(global.f_small);
+        _note_h = ceil(ui_sh_ext(_note16, _cx2 - _cx1 - 32)) + 8;
+        ui_text_wrap(_cx1 + 16, _y1 + 12, _note16, global.TH.text_dim, _cx2 - _cx1 - 32, global.f_small, 1);
+    }
+    var _ps = floor(min((_cx2 - _cx1 - 40) / _s.w, (_y2 - _y1 - 120 - _note_h) / _s.h));
     _ps = max(4, _ps);
     var _gw = _s.w * _ps;
     var _gh = _s.h * _ps;
     var _gx = floor((_cx1 + _cx2 - _gw) / 2);
-    var _gy = floor(_y1 + 20 + ((_y2 - _y1 - 90) - _gh) / 2);
+    var _gy = floor(_y1 + 20 + _note_h + ((_y2 - _y1 - 90 - _note_h) - _gh) / 2);
     ui_rrect(_gx - 8, _gy - 8, _gx + _gw + 8, _gy + _gh + 8, 10, c_black, c_black, 0.35);
     draw_set_colour(pal_col(0));
     draw_rectangle(_gx, _gy, _gx + _gw - 1, _gy + _gh - 1, false);
@@ -262,7 +277,7 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
     for (var hy = 8; hy < _s.h; hy += 8) { draw_line_colour(_gx, _gy + hy * _ps, _gx + _gw, _gy + hy * _ps, global.TH.accent, global.TH.accent); }
     draw_set_alpha(1);
 
-    var _hot2 = ui_register("spr_grid", _gx, _gy, _gx + _gw - 1, _gy + _gh - 1, "Sprite canvas|Left-click draws with the selected pen, right-click rubs out. Amiga hardware sprites are 16 pixels wide with 3 colours plus see-through; bigger sprites (ADAM Pro) are drawn as BOBs.");
+    var _hot2 = ui_register("spr_grid", _gx, _gy, _gx + _gw - 1, _gy + _gh - 1, "Sprite canvas|Left-click draws with the selected pen, right-click rubs out. Amiga hardware sprites are 16 pixels wide with 3 colours plus see-through; bigger sprites (ADAM Pro) are drawn as BOBs. A sprite can also have 16 colours ('Colours' on the right).");
     if (_hot2)
     {
         var _hx = clamp(floor((ui_mx - _gx) / _ps), 0, _s.w - 1);
@@ -365,7 +380,26 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
         }
     }
     _y += 62;
-    if (ui_button("spr_import", _fx, _y, _fw, 32, "Import picture or sheet...", "Import a picture or sprite sheet|Loads a PNG, JPG, GIF, BMP or Amiga IFF (Deluxe Paint pictures and brushes). One picture becomes this sprite; a sheet (a grid of frames) fills this slot and the ones after it. You set the cell size, margins and spacing, and the see-through colour; each sprite gets the 3 colours that suit it best, or - from an indexed picture - keeps the colour numbers you drew it with.", BTN_ACCENT))
+    // 3 or 16 colours
+    var _cw16 = 118;
+    var _is16 = 0;
+    if (spr_is16(_s)) { _is16 = 1; }
+    var _new16 = ui_dropdown("spr_c16", _fx + _fw - _cw16, _y, _cw16, 32, ["3 colours", "16 colours"], _is16,
+        "Colours|3 colours is an ordinary Amiga hardware sprite: 8 of them on screen. 16 colours (15 and see-through) can be drawn two ways. As a HARDWARE SPRITE it is two sprites joined, so at most 4 such actors fit on screen (3 in a tile world or a game that scrolls sideways), each taking the place of two ordinary ones, and they all share one set of 15 colours. As a BOB ('Draw as a BOB' on the Actors page, or any sprite bigger than 16 x 24) there is no such limit, but each colour becomes the nearest one in the backdrop. The frames of an animation should all be 16-colour sprites too. Going back to 3 keeps the 3 colours used most.");
+    if (_new16 != _is16)
+    {
+        undo_mark("sprc16" + string(current_time));
+        if (_new16 == 1)
+        {
+            spr_make16(_s);
+            toast("16 colours: a hardware sprite like this takes 2 of the 8 - at most 4 at once, or draw it as a BOB", 0);
+        }
+        else { spr_make3(_s); }
+        spr_pen = clamp(spr_pen, 1, array_length(_s.cols));
+        spr_dirty[spr_sel] = true;
+        proj_dirty = true;
+    }
+    if (ui_button("spr_import", _fx, _y, _fw - _cw16 - 8, 32, "Import picture...", "Import a picture or sprite sheet|Loads a PNG, JPG, GIF, BMP or Amiga IFF (Deluxe Paint pictures and brushes). One picture becomes this sprite; a sheet (a grid of frames) fills this slot and the ones after it. You set the cell size, margins and spacing, and the see-through colour; each sprite gets the 3 (or 15) colours that suit it best, or - from an indexed picture - keeps the colour numbers you drew it with.", BTN_ACCENT))
     {
         var _f = get_open_filename("Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.iff;*.ilbm;*.lbm;*.bbm|Amiga IFF|*.iff;*.ilbm;*.lbm;*.bbm", "");
         if (_f != "") { spr_import_open(_f); }
@@ -375,7 +409,22 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
     ui_heading(_fx, _y, "Pen");
     var _pw3 = floor((_fw - 16) / 3);
     var _phelp = ["Colour 1|Draws with this sprite's first colour.", "Colour 2|Draws with this sprite's second colour.", "Colour 3|Draws with this sprite's third colour."];
-    for (var p = 0; p < 3; p++)
+    if (spr_is16(_s))
+    {
+        // 15 pens in two rows
+        var _pw8 = floor((_fw - 7 * 4) / 8);
+        for (var p6 = 0; p6 < SPR16_COLS; p6++)
+        {
+            var _bx6 = _fx + (p6 mod 8) * (_pw8 + 4);
+            var _by6 = _y + 18 + (p6 div 8) * 24;
+            var _st6 = BTN_GHOST;
+            if (spr_pen == p6 + 1) { _st6 = BTN_ACCENT; }
+            if (ui_button("spr_pen_" + string(p6), _bx6, _by6, _pw8, 21, "", "Colour " + string(p6 + 1) + "|Draws with this sprite's colour " + string(p6 + 1) + " of 15. Right-click on the canvas rubs out.", _st6)) { spr_pen = p6 + 1; }
+            var _pc6 = amiga_col(_s.cols[p6]);
+            ui_rrect(_bx6 + 4, _by6 + 4, _bx6 + _pw8 - 4, _by6 + 17, 3, _pc6, _pc6, 1);
+        }
+    }
+    for (var p = 0; p < 3 && !spr_is16(_s); p++)
     {
         var _bx = _fx + p * (_pw3 + 8);
         var _st = BTN_GHOST;
@@ -388,7 +437,7 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
     _y += 74;
     ui_heading(_fx, _y, "Colour " + string(spr_pen) + "   " + rgb_hex(_s.cols[spr_pen - 1]));
     _y += 20;
-    var _nc = ui_rgb_sliders("spr_rgb", _fx, _y, _fw, _s.cols[spr_pen - 1], "Sprite colour|Mix the colour for this pen. Two actors on the same hardware sprite pair share their colours, so ADAM pairs up actors whose colours match.");
+    var _nc = ui_rgb_sliders("spr_rgb", _fx, _y, _fw, _s.cols[spr_pen - 1], "Sprite colour|Mix the colour for this pen. Two actors on the same hardware sprite pair share their colours, so ADAM pairs up actors whose colours match. 16-colour hardware sprites all share one set of 15.");
     if (_nc != rgb_machine(_s.cols[spr_pen - 1]))
     {
         undo_mark("sprcol" + string(spr_sel) + "_" + string(spr_pen));
@@ -442,6 +491,7 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
                             _ns.h = SPR_H;
                             _ns.px = array_create(SPR_W * SPR_H, 0);
                         }
+                        spr_fix_cols(_ns);
                         proj.sprites[spr_sel] = _ns;
                         spr_dirty[spr_sel] = true;
                     }
@@ -478,8 +528,8 @@ function ws_sprites_draw(_x1, _y1, _x2, _y2)
 // Import a picture or a sprite sheet (Sprites page, 'Import picture or sheet...').
 // spr_import_load reads the picture once into spr_imp_px (0xAARRGGBB a pixel);
 // the import view (spr_import_draw) sets the cell size, margin, spacing, how many
-// frames, the see-through colour and the colours (one set of 3 for all, or each its
-// own), and spr_import_run fills sprite slots from spr_sel on. Editor only: the disk
+// frames, the see-through colour and the colours (3, or 15 with spr_imp_16; one set for all,
+// or each its own), and spr_import_run fills sprite slots from spr_sel on. Editor only: the disk
 // sees ordinary sprites.
 // ---------------------------------------------------------------------------
 
@@ -684,7 +734,14 @@ function spr_import_size(_cw, _ch)
     return [_w, _h];
 }
 
-/// The 3 colours (in the machine's colours) for the pixels of cells _cells (each [x, y]),
+/// How many colours the imported sprites have: 3, or 15
+function spr_import_ncol()
+{
+    if (spr_imp_16) { return SPR16_COLS; }
+    return 3;
+}
+
+/// The 3 (or 15) colours (in the machine's colours) for the pixels of cells _cells (each [x, y]),
 /// picked by median cut; fewer colours in the picture leave the rest black
 function spr_import_colours(_cells, _sw, _sh)
 {
@@ -718,10 +775,11 @@ function spr_import_colours(_cells, _sw, _sh)
     {
         if (_cnt[q] > 0) { array_push(_used, q); }
     }
-    var _out = [0x000000, 0x000000, 0x000000];
+    var _n = spr_import_ncol();
+    var _out = array_create(_n, 0x000000);
     if (array_length(_used) == 0) { return _out; }
-    var _cols = median_cut(_used, _cnt, _sr, _sg, _sb, 3);
-    for (var c = 0; c < min(3, array_length(_cols)); c++) { _out[c] = rgb_machine(_cols[c]); }
+    var _cols = median_cut(_used, _cnt, _sr, _sg, _sb, _n);
+    for (var c = 0; c < min(_n, array_length(_cols)); c++) { _out[c] = rgb_machine(_cols[c]); }
     return _out;
 }
 
@@ -729,10 +787,12 @@ function spr_import_colours(_cells, _sw, _sh)
 /// { ok, map (colour number -> pen 1..3), cols (the 3 in the machine's colours) }.
 /// Numbers in one group of 4 after its first (like the Amiga's sprite colours 17-19,
 /// 16 see-through) keep pen = number mod 4; else up to 3 numbers go to pens 1-3 in order.
-/// ok is false when the cells use more than 3.
+/// ok is false when the cells use more than 3. 16-colour sprites: the same with 15 pens and
+/// groups of 16 (17-31).
 function spr_import_ixmap(_cells, _sw, _sh)
 {
-    var _res = { ok : false, map : array_create(256, 1), cols : [0x000000, 0x000000, 0x000000] };
+    var _n = spr_import_ncol();
+    var _res = { ok : false, map : array_create(256, 1), cols : array_create(_n, 0x000000) };
     var _use = array_create(256, false);
     var _list = [];
     for (var k = 0; k < array_length(_cells); k++)
@@ -750,7 +810,7 @@ function spr_import_ixmap(_cells, _sw, _sh)
                 {
                     _use[_ci] = true;
                     array_push(_list, _ci);
-                    if (array_length(_list) > 3) { return _res; }
+                    if (array_length(_list) > _n) { return _res; }
                 }
             }
         }
@@ -761,12 +821,12 @@ function spr_import_ixmap(_cells, _sw, _sh)
     var _same = (_nu > 0);
     for (var i = 0; i < _nu; i++)
     {
-        if ((_list[i] & 3) == 0 || (_list[i] >> 2) != (_list[0] >> 2)) { _same = false; }
+        if ((_list[i] & _n) == 0 || (_list[i] & ~_n) != (_list[0] & ~_n)) { _same = false; }    // (_n = 3 or 15: a mask)
     }
     if (_same)
     {
-        var _g = (_list[0] >> 2) << 2;
-        for (var p = 1; p <= 3; p++)
+        var _g = _list[0] & ~_n;
+        for (var p = 1; p <= _n; p++)
         {
             _res.map[_g + p] = p;
             if (_g + p < _np) { _res.cols[p - 1] = rgb_machine(spr_imp_ipal[_g + p]); }
@@ -801,12 +861,12 @@ function spr_import_run()
     var _sw = _sz[0];
     var _sh = _sz[1];
     undo_mark("sprimport" + string(current_time));
-    var _shared = [0, 0, 0];
+    var _shared = [];
     if (spr_imp_cols == 0) { _shared = spr_import_colours(_cells, _sw, _sh); }
     var _byix = (spr_imp_cols == 2 && array_length(spr_imp_ix) == spr_imp_w * spr_imp_h);
     var _mall = undefined;
     if (_byix) { _mall = spr_import_ixmap(_cells, _sw, _sh); }
-    var _fall = 0;                      // sprites with more than 3 colour numbers (their best 3 picked)
+    var _fall = 0;                      // sprites with more than 3 (15) colour numbers (their best picked)
     for (var k = 0; k < _nc; k++)
     {
         var _cols = _shared;
@@ -830,7 +890,8 @@ function spr_import_run()
         _s.w = _sw;
         _s.h = _sh;
         _s.px = array_create(_sw * _sh, 0);
-        _s.cols = [_cols[0], _cols[1], _cols[2]];
+        _s.cols = [];
+        array_copy(_s.cols, 0, _cols, 0, array_length(_cols));
         var _cx = _cells[k][0];
         var _cy = _cells[k][1];
         var _near = ds_map_create();        // colour -> pen, so each colour is matched once
@@ -851,7 +912,7 @@ function spr_import_run()
                 {
                     _pen = 1;
                     var _bd = rgb_dist(_rgb, _cols[0]);
-                    for (var p = 1; p < 3; p++)
+                    for (var p = 1; p < array_length(_cols); p++)
                     {
                         var _d = rgb_dist(_rgb, _cols[p]);
                         if (_d < _bd)
@@ -873,7 +934,7 @@ function spr_import_run()
     var _what = "1 sprite";
     if (_nc > 1) { _what = string(_nc) + " sprites"; }
     var _note = "";
-    if (_fall > 0) { _note = " - " + string(_fall) + " used more than 3 colour numbers, so the best 3 were picked"; }
+    if (_fall > 0) { _note = " - " + string(_fall) + " used more than " + string(spr_import_ncol()) + " colour numbers, so the best " + string(spr_import_ncol()) + " were picked"; }
     toast("Imported " + _what + " (" + string(_sw) + " x " + string(_sh) + ")" + _note, 0);
     spr_import_close();
 }
@@ -965,10 +1026,13 @@ function spr_import_draw(_x1, _y1, _x2, _y2, _rw)
     spr_imp_key = ui_dropdown("spimp_key", _fx, _y + 18, _fw, 32, ["The picture's own", "Also the top-left colour"], spr_imp_key, "See-through|Pixels that are transparent in the file are always see-through. 'Also the top-left colour': every pixel of the colour in the sheet's top-left corner is too - for sheets on a plain background (magenta, black...).");
     _y += 62;
     ui_heading(_fx, _y, "Colours");
-    var _copts = ["One set of 3 for all", "Each sprite its own 3"];
+    var _nstr = string(spr_import_ncol());
+    var _copts = ["One set of " + _nstr + " for all", "Each sprite its own " + _nstr];
     if (array_length(spr_imp_ix) > 0) { array_push(_copts, "The picture's own colour numbers"); }
-    spr_imp_cols = ui_dropdown("spimp_cols", _fx, _y + 18, _fw, 32, _copts, min(spr_imp_cols, array_length(_copts) - 1), "Colours|A sprite has 3 colours plus see-through. 'One set for all' picks the 3 that suit the whole sheet - the frames of one animation, and the Amiga pairs actors whose colours match on its 8 hardware sprites. 'Each its own' suits a sheet of different things. 'The picture's own colour numbers' (an indexed picture: IFF, PNG with a palette, GIF, BMP) keeps the pens you drew with: colours 17-19 (or 1-3, 21-23...) become pens 1-3 as on the Amiga, else the 3 numbers used go to pens 1-3 in order, in the picture's own colours. BOBs are drawn in the nearest backdrop colours.");
+    spr_imp_cols = ui_dropdown("spimp_cols", _fx, _y + 18, _fw, 32, _copts, min(spr_imp_cols, array_length(_copts) - 1), "Colours|A sprite has 3 colours plus see-through. 'One set for all' picks the 3 that suit the whole sheet - the frames of one animation, and the Amiga pairs actors whose colours match on its 8 hardware sprites. 'Each its own' suits a sheet of different things. 'The picture's own colour numbers' (an indexed picture: IFF, PNG with a palette, GIF, BMP) keeps the pens you drew with: colours 17-19 (or 1-3, 21-23...) become pens 1-3 as on the Amiga, else the 3 numbers used go to pens 1-3 in order, in the picture's own colours. With 16-colour sprites it is 15 colours in place of 3 (numbers 17-31 or 1-15 become pens 1-15). BOBs are drawn in the nearest backdrop colours.");
     _y += 62;
+    spr_imp_16 = ui_toggle("spimp_16", _fx, _y, "16-colour sprites", spr_imp_16, "16-colour sprites|Makes sprites with 15 colours and see-through instead of 3. As a hardware sprite each takes two of the Amiga's 8 (at most 4 such actors on screen, sharing one set of 15 colours - so use one set for all); as a BOB it takes none, in the nearest backdrop colours.");
+    _y += 34;
     spr_imp_skip = ui_toggle("spimp_skip", _fx, _y, "Leave out empty cells", spr_imp_skip, "Leave out empty cells|Cells with nothing but see-through pixels (the gaps at the end of a sheet) are not imported.");
     _y += 40;
     var _bw = floor((_fw - 12) / 2);
