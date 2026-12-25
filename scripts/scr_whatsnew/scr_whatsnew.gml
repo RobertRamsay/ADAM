@@ -20,6 +20,7 @@ function whatsnew_entries()
                 "Home page: 'High scores'. After each game the five best scores are shown, and a player who gets in enters three letters. They last until the Amiga is switched off.",
                 "Build page: 'P pauses the game'. The game, its music and its sounds stop until P is pressed again. It is on for new games; switch it on in the games you already have.",
                 "Fixed: on the Amiga 1200, a palette fade in a game with a copper sky made the whole picture jump down.",
+                "Fixed: in tile worlds and scrolling games, sprites at the top were drawn over the score. They now go behind it.",
                 "Games saved in 1.6.0 that use these will not open properly in an older ADAM."
             ]
         },

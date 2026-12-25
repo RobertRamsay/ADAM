@@ -3692,7 +3692,17 @@ place_sprites:
             add.w   v_xoff(a5),d1
             move.w  d0,d2
             add.w   #SPR_H,d2               ; VSTOP
-            move.w  d0,d3
+            tst.w   v_split(a5)             ; a HUD strip over a moving picture: the sprite goes
+            beq.s   .nst                    ; under it, as the BOBs and the tiles do
+            move.w  v_hudlines(a5),d3
+            add.w   #$2c,d3
+            sub.w   d0,d3                   ; d3 = its rows behind the strip
+            ble.s   .nst
+            cmp.w   #SPR_H,d3
+            bge     .hid
+            bsr     spr_under
+            add.w   d3,d0
+.nst        move.w  d0,d3
             lsl.w   #8,d3
             move.w  d1,d4
             lsr.w   #1,d4
@@ -3721,6 +3731,42 @@ place_sprites:
             cmp.w   d6,d7
             blt     .loop
 .done       rts
+
+; The sprite of actor a2, image a0, without its first d3 rows: copied to its channel's buffer
+; (spr_cut), where the copper (a1 = its entry in cop_spr) then finds it. The copper split cannot
+; cut a sprite. Returns a0 = the copy, its control words still to be written; keeps the rest
+spr_under:  movem.l d0-d2/a1-a3,-(sp)
+            move.w  A_CHAN(a2),d2
+            move.w  d2,d0
+            and.w   #7,d0
+            mulu    #ATT_OFF,d0
+            lea     spr_cut-V-128(a5),a3
+            add.w   d0,a3
+            move.l  a3,-(sp)
+            moveq   #0,d1                   ; d1 = 1: the odd sprite of a pair still to do
+            btst    #CHAN_ATT,d2
+            beq.s   .im
+            moveq   #1,d1
+.im         move.l  a3,d0                   ; the channel shows the copy
+            move.w  d0,6(a1)
+            swap    d0
+            move.w  d0,2(a1)
+            move.w  d3,d0
+            lsl.w   #2,d0
+            lea     4(a0,d0.w),a2
+            lea     4(a3),a3
+            moveq   #SPR_H,d0               ; the rows left and the 0 long after them
+            sub.w   d3,d0
+.c          move.l  (a2)+,(a3)+
+            dbf     d0,.c
+            lea     ATT_OFF(a0),a0
+            addq.l  #8,a1
+            move.l  (sp),a3
+            lea     ATT_OFF(a3),a3
+            dbf     d1,.im
+            move.l  (sp)+,a0
+            movem.l (sp)+,d0-d2/a1-a3
+            rts
 
 ; ============================================================================
 ;  scrolling backdrop (version 9, shoot 'em ups)
@@ -6203,6 +6249,11 @@ dir_tab:    dc.b    7,0,1,6,0,2,5,4,3
 ; Called by game_restart, level_card and end_screen. Ends a shake (DO 51) too.
 hide_sprites:
             bsr     shake_off
+            lea     spr_cut-V-128(a5),a0    ; the ones partly under the HUD strip
+            moveq   #7,d6
+.cut        move.l  #0,(a0)
+            lea     ATT_OFF(a0),a0
+            dbf     d6,.cut
             move.w  H_NACT(a4),d6
             beq     .done
             move.l  H_ACTORS(a4),d0
@@ -13875,6 +13926,10 @@ scr_cop:    dc.w    $00e0,0,$00e2,0,$00e4,0,$00e6,0
             dc.w    $0108,0,$010a,0,$0102,0
             dc.w    $008e,$2c81,$0090,$2cc1
             dc.w    $ffff,$fffe
+
+; a copy of each channel's sprite while the HUD strip hides its top rows (spr_under)
+            cnop    0,8
+spr_cut:    ds.b    8*ATT_OFF
 
 ; the engine variables (v_*: per-actor records, then the scalars). a5 = V+128,
 ; so the per-actor fields at -128..-1 fit a signed byte displacement.
