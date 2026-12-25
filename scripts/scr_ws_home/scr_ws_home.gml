@@ -405,6 +405,8 @@ function ws_home_draw(_x1, _y1, _x2, _y2)
     _y += 64;
     set_val(proj, "show_score", ui_toggle("home_showscore", _fx, _y, "Show score", proj.show_score, "Show score|Shows SCORE 00000 on the left of the score row."), "showscore");
     set_val(proj, "show_lives", ui_toggle("home_showlives", _fx + _half + 12, _y, "Show lives", proj.show_lives, "Show lives|Shows LIVES 3 on the right of the score row."), "showlives");
+    _y += 34;
+    set_val(proj, "hiscore_on", ui_toggle("home_hiscore", _fx, _y, "High scores", proj.hiscore_on, "High scores|After the game over or win message the five best scores are shown. A player who gets in enters three letters: up and down pick a letter, fire takes it. The scores last until the Amiga is switched off or reset - they are not saved on the disk."), "hiscore");
     _y += 40;
     ui_heading(_fx, _y, "Score colour");
     set_val(proj, "hud_colour", ui_colour_drop("home_hudcol", _fx, _y + 18, _half, 32, proj.hud_colour, "Score colour|The backdrop colour used for the score and lives text."), "hudcol");

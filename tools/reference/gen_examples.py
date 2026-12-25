@@ -1200,6 +1200,7 @@ def to_builder(p):
     bp['vars']=[v.get('start',0) for v in p.get('vars',[])[:8]]      # version 29: the variables' start values
     if p.get('levels_on'): bp['level_goal']=list(p.get('level_goal',[0]*10))[:10]   # version 23: a goal per level (0 = level 1's)
     if p.get('steady25'): bp['steady25']=True                  # H_FLAGS bit 3: every frame takes two
+    if p.get('hiscore_on'): bp['hiscore']=True                 # H_FLAGS bit 6: the high scores
     if p.get('pause_on') and 0x19 not in p.get('keys',[]): bp['pause']=True   # H_FLAGS bit 5: P pauses the game
     if p.get('disk2_music'):
         # disk 2 (version 12): the songs levels start with that no 'play music' rule plays

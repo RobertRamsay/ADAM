@@ -72,6 +72,7 @@ function find_build_static()
     find_put(_l, "Show lives", "", WS_HOME, "home", 0, "home_showlives", "hud");
     find_put(_l, "Score colour", "", WS_HOME, "home", 0, "home_hudcol", "hud text color");
     find_put(_l, "Message colour", "game over, win and message boxes", WS_HOME, "home", 0, "home_msgcol", "text color dialog box");
+    find_put(_l, "High scores", "the five best, with three letters each", WS_HOME, "home", 0, "home_hiscore", "hiscore table best top five name initials letters leaderboard record");
     find_put(_l, "Game over message", "", WS_HOME, "home", 0, "home_over", "lose text end");
     find_put(_l, "Win message", "", WS_HOME, "home", 0, "home_win", "you win text end finish");
     find_put(_l, "Interface size", "bigger or smaller buttons and text", WS_HOME, "home", 0, "home_scale", "ui scale zoom 4k font big small");
@@ -546,7 +547,7 @@ function find_scroll_of(_id)
         if (string_pos("bd_pal", _id) == 1) { return "bd_pals"; }
         if (string_pos("bd_tab", _id) == 0) { return "bd_tools"; }
     }
-    if (_id == "home_name" || _id == "home_lives" || _id == "home_hudrow" || _id == "home_health" || _id == "home_showscore" || _id == "home_showlives" || _id == "home_hudcol" || _id == "home_msgcol" || _id == "home_over" || _id == "home_win") { return "home_set"; }
+    if (_id == "home_name" || _id == "home_lives" || _id == "home_hudrow" || _id == "home_health" || _id == "home_showscore" || _id == "home_hiscore" || _id == "home_showlives" || _id == "home_hudcol" || _id == "home_msgcol" || _id == "home_over" || _id == "home_win") { return "home_set"; }
     return "";
 }
 

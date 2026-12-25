@@ -85,7 +85,7 @@ H_FLAGS     equ 6          ; bit 0 = AGA machine; test copies (God mode, Test a 
                            ; run out, bit 2 F8 ends the level; high byte = the level to start on (0 = title, level 1);
                            ; bit 3 = a steady 25 frames a second (mainloop: every frame takes two);
                            ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more;
-                           ; bit 5 = P pauses the game (pause_tick)
+                           ; bit 5 = P pauses the game (pause_tick); bit 6 = high scores (hi_scores)
 H_DEPTH     equ 8          ; backdrop bitplanes 1..8
 H_NACT      equ 10
 H_NRULE     equ 12
@@ -196,6 +196,8 @@ VC_IS       equ 0          ; is / 1 is at least / 2 is below / 3 is not / 4 is a
 
 ; DO 51 shake the screen: target = tenths of a second (1..50), value = X << 8 | Y, pixels
 ; (0..SHAKE_MAX each). No version change, no header field.
+HI_N        equ 5          ; high scores kept (v_hitab)
+HI_SIZE     equ 8
 SHAKE_MAX   equ 8          ; never more than the smallest HUD strip's lines, or the 16 spare pixels
                            ; of a tile world's picture / 2 (shake_tick)
 
@@ -865,6 +867,9 @@ v_bossoff   rs.w 1         ;   frames until its bar goes when it is out of view
 v_bossmet   rs.l 1         ; bit per boss: it has been on the screen and is still shown (the fight is on)
 v_bossmus   rs.w 1         ; the boss song that was started, -1 = none
 v_bossrul   rs.w 1         ;   1 = a rule has played or stopped music since: its choice stays
+v_hitab     rs.b HI_SIZE*HI_N ; the high scores, best first: score (long, 0 = nobody yet), 3 letters, 0
+v_hiname    rs.b 4         ;   the last name entered, 0 = none yet
+v_hirep     rs.w 1         ;   frames until a held up / down moves on by itself
 v_paused    rs.w 1         ; 1 = the game is paused (pause_tick)
 v_pmus      rs.w 1         ;   1 = pausing stopped the music (it was not paused by a rule already)
 v_paud      rs.w 1         ;   the audio channels that were playing (DMACON bits 0..3)
@@ -921,8 +926,8 @@ in_super:   move.w  #$2700,sr               ; mask all CPU interrupts while taki
             jsr     (a1)
             move.w  #$c000,$9a(a6)          ; INTENA master on (only EXTER is enabled)
             move.w  #$2000,sr               ; supervisor, CPU interrupts allowed
-            bsr     init_music
-            bsr     disk2_init
+            bsr     init_music_l
+            bsr     disk2_init_l
             bsr     init_display
             bsr     hit_masks
 
@@ -1005,7 +1010,7 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     tiles_off
             bsr     hide_sprites
             bsr     restore_backdrop
-            bsr     level_disk2             ; this level's song from disk 2, if it lives there
+            bsr     level_disk2_l           ; this level's song from disk 2, if it lives there
             tst.w   v_lcdone(a5)            ; a level was just finished: screen 2 (level
             beq.s   .card                   ; complete), when there is a picture, instead of the card
             move.w  #0,v_lcdone(a5)
@@ -3565,7 +3570,13 @@ scroll_on:  tst.l   v_sblk(a5)
             movem.l (sp)+,d0-d7/a0-a3
 .r          rts
 
-; stepping stones for level_start and restore_backdrop, which these are more than 32 KB away from
+; stepping stones for the start of the engine, which these are more than 32 KB away from
+init_music_l:
+            bra     init_music
+disk2_init_l:
+            bra     disk2_init
+level_disk2_l:
+            bra     level_disk2
 draw_hud_l: bra     draw_hud
 ui_panel_blit_l:
             bra     ui_panel_blit
@@ -10125,7 +10136,197 @@ end_screen:
             move.w  #0,v_opaque(a5)
 .wait       bsr     wait_fire
             bsr     scr_close
+            btst    #6,H_FLAGS+1(a4)
+            beq     game_restart
+            bsr     hi_scores
             bra     game_restart
+
+; ----------------------------------------------------------------------------
+; High scores (H_FLAGS bit 6, Home page): after the game over / win screen, the best HI_N of
+; this session over the plain backdrop, in the message colour on a box of colour 0. They
+; live in the engine's variables, which game_restart does not clear, so they last until the
+; Amiga is switched off or reset (nothing is written to the disk). A score that gets in
+; (not 0; an equal one goes below) enters 3 letters: up / down pick (held: they run),
+; left / right move, fire = the next letter, on the last one done. Then fire goes on.
+; Called by end_screen; changes everything but a4-a6
+; ----------------------------------------------------------------------------
+HI_COL      equ 12                          ; the box: 16 columns, rows 9..19
+HI_ROW      equ 10                          ; the first score; each two rows on
+HI_ASK      equ 22                          ; the line under it
+hi_scores:  bsr     restore_backdrop
+            move.w  #-1,v_shadow(a5)
+            lea     str_hi(pc),a0
+            moveq   #40,d2
+            bsr     big_text
+            moveq   #-1,d7                  ; d7 = the place it gets, -1 = none
+            move.l  v_score(a5),d0
+            beq.s   .drawn
+            lea     v_hitab(a5),a2
+            moveq   #0,d1
+.find       cmp.l   (a2),d0
+            bhi.s   .in
+            addq.l  #HI_SIZE,a2
+            addq.w  #1,d1
+            cmp.w   #HI_N,d1
+            blt.s   .find
+            bra.s   .drawn
+.in         move.w  d1,d7
+            lea     v_hitab+HI_SIZE*(HI_N-1)(a5),a1 ; those below it move down one
+.down       cmp.l   a2,a1
+            beq.s   .put
+            move.l  -HI_SIZE(a1),(a1)
+            move.l  -HI_SIZE+4(a1),4(a1)
+            subq.l  #HI_SIZE,a1
+            bra.s   .down
+.put        move.l  d0,(a2)
+            move.l  v_hiname(a5),d0         ; the last name again: often the same player
+            bne.s   .name
+            move.l  #'AAA'<<8,d0
+.name       move.l  d0,4(a2)
+.drawn      bsr     hi_draw
+            tst.w   d7
+            bmi     .show
+            lea     str_hinew(pc),a0
+            bsr     hi_ask
+            moveq   #0,d6                   ; d6 = the letter being picked
+            move.w  #-1,v_dlprev(a5)        ; whatever is held now is not a press
+            move.w  #DL_WAIT,v_dlwait(a5)
+            move.w  #18,v_hirep(a5)
+.mark       moveq   #'^',d0
+            bsr     hi_mark
+.loop       bsr     dl_input
+            moveq   #3,d1                   ; up / down held: again every 5 frames
+            and.w   v_joy(a5),d1
+            beq.s   .norep
+            move.w  d0,d2
+            and.w   #3,d2
+            bne.s   .norep
+            subq.w  #1,v_hirep(a5)
+            bne.s   .rep
+            move.w  #5,v_hirep(a5)
+            or.w    d1,d0
+            bra.s   .rep
+.norep      move.w  #18,v_hirep(a5)
+.rep        moveq   #1,d1
+            btst    #0,d0                   ; up: A B C ..
+            bne.s   .turn
+            moveq   #-1,d1
+            btst    #1,d0
+            bne.s   .turn
+            btst    #4,d0
+            bne.s   .fire
+            btst    #3,d0
+            bne.s   .right
+            btst    #2,d0
+            beq.s   .loop
+            tst.w   d6                      ; left
+            beq.s   .loop
+            bsr     hi_unmark
+            subq.w  #1,d6
+            bra.s   .mark
+.right      cmp.w   #2,d6
+            beq.s   .loop
+            bra.s   .next
+.fire       cmp.w   #2,d6
+            beq.s   .done
+.next       bsr     hi_unmark
+            addq.w  #1,d6
+            bra.s   .mark
+.turn       lea     str_hiabc(pc),a0        ; the letter's place in the alphabet, one on (d1)
+            move.b  4(a2,d6.w),d2
+            moveq   #0,d0
+.seek       cmp.b   0(a0,d0.w),d2
+            beq.s   .at
+            addq.w  #1,d0
+            cmp.w   #HI_ABC,d0
+            blt.s   .seek
+            moveq   #0,d0
+.at         add.w   d1,d0
+            bpl.s   .lo
+            moveq   #HI_ABC-1,d0
+.lo         cmp.w   #HI_ABC,d0
+            blt.s   .hi
+            moveq   #0,d0
+.hi         move.b  0(a0,d0.w),d0
+            move.b  d0,4(a2,d6.w)
+            moveq   #HI_ROW,d2              ; (only the letter: the whole table would blink)
+            bsr     hi_put
+            bra     .loop
+.done       bsr     hi_unmark
+            move.l  4(a2),v_hiname(a5)
+.show       lea     str_fire(pc),a0
+            bsr     hi_ask
+            bra     wait_fire
+
+; the box with the table; the place d7 has a '>' before it. Changes d0-d5, a0, a1
+hi_draw:    move.w  #1,v_opaque(a5)
+            move.w  H_MSGCOL(a4),d3
+            moveq   #HI_ROW-1,d2            ; the box
+.box        moveq   #HI_COL,d1
+.sp         moveq   #' ',d0
+            bsr     draw_char
+            addq.w  #1,d1
+            cmp.w   #HI_COL+16,d1
+            blt.s   .sp
+            addq.w  #1,d2
+            cmp.w   #HI_ROW+2*HI_N,d2
+            blt.s   .box
+            lea     v_hitab(a5),a1
+            moveq   #HI_ROW,d2
+            moveq   #0,d5
+.row        cmp.w   d7,d5
+            bne.s   .no
+            moveq   #'>',d0
+            moveq   #HI_COL+1,d1
+            bsr     draw_char
+.no         moveq   #'1',d0
+            add.w   d5,d0
+            moveq   #HI_COL+2,d1
+            bsr     draw_char
+            lea     str_hinone(pc),a0
+            tst.l   (a1)
+            beq.s   .nm
+            lea     4(a1),a0
+.nm         moveq   #HI_COL+5,d1
+            bsr     draw_text
+            move.l  (a1),d0
+            moveq   #HI_COL+10,d1
+            moveq   #5,d4
+            bsr     ui_number
+            addq.l  #HI_SIZE,a1
+            addq.w  #2,d2
+            addq.w  #1,d5
+            cmp.w   #HI_N,d5
+            blt.s   .row
+            move.w  #0,v_opaque(a5)
+            rts
+
+; the mark under letter d6 of place d7: d0 = '^', or hi_unmark a space. Changes d0-d3
+hi_unmark:  moveq   #' ',d0
+hi_mark:    moveq   #HI_ROW+1,d2
+hi_put:     move.w  #1,v_opaque(a5)         ; (d2 = HI_ROW: the letter itself, d0)
+            moveq   #HI_COL+5,d1
+            add.w   d6,d1
+            add.w   d7,d2
+            add.w   d7,d2
+            move.w  H_MSGCOL(a4),d3
+            bsr     draw_char
+            move.w  #0,v_opaque(a5)
+            rts
+
+; the line under the table: a0 = its text. Changes d0-d3, a1
+hi_ask:     moveq   #0,d1                   ; (the backdrop again first)
+            moveq   #HI_ASK,d2
+            moveq   #0,d3
+.c          moveq   #' ',d0
+            bsr     draw_char
+            addq.w  #1,d1
+            cmp.w   #40,d1
+            blt.s   .c
+            move.w  #1,v_opaque(a5)
+            bsr     centre_text
+            move.w  #0,v_opaque(a5)
+            rts
 
 ; ----------------------------------------------------------------------------
 ; Title and end screens (version 27, H_SCREENS, SS_* / SE_*).
@@ -10329,6 +10530,11 @@ str_disk2:  dc.b    "PLEASE INSERT DISK 2",0 ; disk2_find
 str_loading: dc.b   "LOADING",0             ; song_fetch, map_fetch
 str_d2err:  dc.b    "DISK 2 ERROR - PRESS FIRE",0 ; song_fetch, map_fetch
 str_use:    dc.b    "USE ",0                ; menu_entry: '< USE KEY 2 >'
+str_hi:     dc.b    "HIGH SCORES",0         ; hi_scores
+str_hinew:  dc.b    " NEW HIGH SCORE - ENTER YOUR NAME ",0
+str_hinone: dc.b    "---",0
+str_hiabc:  dc.b    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789. "
+HI_ABC      equ *-str_hiabc
 str_paused: dc.b    "PAUSED",0              ; pause_tick
 str_make:   dc.b    "MAKE ",0               ; menu_entry: '< MAKE TORCH >'
             even
