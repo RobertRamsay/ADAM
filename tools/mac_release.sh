@@ -23,7 +23,7 @@
 set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RT="${GM_RUNTIME:-/Users/Shared/GameMakerStudio2-LTS2026/Cache/runtimes/runtime-2026.0.0.23}"
+RT="${GM_RUNTIME:-/Users/Shared/GameMakerStudio2-LTS2026/Cache/runtimes/runtime-2026.1.1.30}"
 GMUSER="${GM_USER:-$(ls -d "$HOME/Library/Application Support/GameMakerStudio2-LTS2026"/*_* 2>/dev/null | grep -v unknownUser | head -1)}"
 IDENTITY="${SIGN_ID:-Developer ID Application: Robert Ramsay (6N9SMK537V)}"
 PROFILE="${NOTARY_PROFILE:-polytricity-notary}"
