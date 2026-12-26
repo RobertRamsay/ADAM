@@ -49,7 +49,7 @@ single byte the game crashes or behaves strangely, usually with no message.
 ## 3. Tools that show you what is happening
 
 - **Compile without the IDE** (shows every error with its line): Igor -
-  `C:\ProgramData\GameMakerStudio2-LTS2026\Cache\runtimes\runtime-2026.0.0.23\bin\igor\windows\x64\Igor.exe --project=D:\POLYTRICITY\ADAM\ADAM.yyp --user=%APPDATA%\GameMakerStudio2-LTS2026\me_1710 --runtime=VM --of=<a temp folder> --tf=ADAM.zip -- Windows PackageZip`.
+  `C:\ProgramData\GameMakerStudio2-LTS2026\Cache\runtimes\runtime-2026.1.1.30\bin\igor\windows\x64\Igor.exe --project=D:\POLYTRICITY\ADAM\ADAM.yyp --user=%APPDATA%\GameMakerStudio2-LTS2026\me_1710 --runtime=VM --of=<a temp folder> --tf=ADAM.zip -- Windows PackageZip`.
   Errors come after "Compile Scripts...". Afterwards delete the `ADAM.zip` it drops in
   the repo and `git checkout -- cache` (the cache folder is tracked).
 - **Assemble the engine:** `powershell -File tools\assemble_engine.ps1 -Vasm <path to vasmm68k_mot.exe>`.

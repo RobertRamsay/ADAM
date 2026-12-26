@@ -90,7 +90,7 @@ By hand instead: the IDE: target Windows, VM, **Create Executable > Package as Z
 Igor from the command line (scratch folder outside the repo; keep `--temp`
 and `--of` apart from where the log is written):
 
-    $rt="C:\ProgramData\GameMakerStudio2-LTS2026\Cache\runtimes\runtime-2026.0.0.23"
+    $rt="C:\ProgramData\GameMakerStudio2-LTS2026\Cache\runtimes\runtime-2026.1.1.30"
     & "$rt\bin\igor\windows\x64\Igor.exe" -j=8 --project="D:\POLYTRICITY\ADAM\ADAM.yyp" `
       --user="C:\Users\Robert\AppData\Roaming\GameMakerStudio2-LTS2026\me_1710" `
       --runtimePath="$rt" --temp="$env:TEMP\adam_rel\tmp" --cache="$env:TEMP\adam_rel\cache" `
