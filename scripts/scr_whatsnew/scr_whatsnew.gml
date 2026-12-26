@@ -9,6 +9,16 @@ function whatsnew_entries()
 {
     return [
         {
+            ver : "1.6.1",
+            items : [
+                "Example games: new graphics in all 11. The heroes, creatures and ships are redrawn, and the platform heroes have proper idle, run, jump and fall animations.",
+                "Example games on the Amiga 1200: most have new painted backdrops that make use of its extra colours.",
+                "The Amiga 500/600 heroes are 16-colour sprites. Open one on the Sprites page to see how it is drawn.",
+                "Dig Deep has new tiles, and one slime fewer, because the 16-colour miner uses two of the Amiga's sprites.",
+                "The rules and controls are the same. To see the new graphics, open the example again from the Home page: copies you saved yourself are not changed."
+            ]
+        },
+        {
             ver : "1.6.0",
             items : [
                 "Sprites page: 16-colour sprites. Set 'Colours' to 16 and a sprite can use 15 colours and see-through instead of 3. Two of the Amiga's sprites are joined to show it, so up to 4 fit on the screen (3 in a tile world or a game that scrolls sideways) and they share one set of 15 colours. As a BOB it uses the nearest backdrop colours.",

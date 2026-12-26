@@ -2,7 +2,7 @@
 # Made by gen_examples.py: python gen_examples.py
 import random, math
 from PIL import Image
-import art
+import earth
 
 W, H = 128, 64          # map size in tiles
 
@@ -275,212 +275,15 @@ def world(seed=1985):
         x += rnd.randint(7, 14)
     return m, hs
 
-# ---- sprites: the miner (with a pickaxe), slimes, bats and a mole
-def miner_rows(legs=0, arm=None, bob=0):
-    # side on, facing right (the game flips him): helmet with a blue brim, an eye and a
-    # nose, overalls with a buckle, the near arm at x 12 (the pick / sword are drawn over it)
-    body = [
-        "................",
-        "......3333......",
-        ".....333333.....",
-        "....33333333....",
-        "...22222222222..",
-        ".....21111111...",
-        ".....21111121...",
-        ".....211111111..",
-        "......2111111...",
-        ".....2222222....",
-        "....122232221...",
-        "....122222221...",
-        "....1222222.1...",
-        ".....2222222....",
-        ".....2222222....",
-    ]
-    # 0 standing, 1 striding, 2 passing (one foot lifted), 3 the other stride; boots point right
-    legsets = [
-        [".....222.222....", ".....22...22....", ".....22...22....", ".....22...222...", "....222...2222.."],
-        [".....2222222....", "....222...222...", "...222.....22...", "...22......222..", "..222......2222."],
-        [".....222222.....", "......2222......", "......222.......", "......22222.....", ".....222.2222..."],
-        [".....2222222....", ".....222..222...", "....222....22...", "...222.....222..", "..2222.....2222."],
-    ]
-    rows = body + legsets[legs] + ["................"] * 4
-    rows = [list(r) for r in rows]
-    # sets pixel (x, y) to letter c, ignored outside 16 x 24
-    def dot(x, y, c):
-        if 0 <= x < 16 and 0 <= y < 24: rows[y][x] = c
-    if arm == "up":          # pick raised over the head (the handle in front of his face)
-        for y in range(1, 11): dot(14, y, '1')
-        for x in range(11, 16): dot(x, 1, '3')
-        dot(11, 2, '3'); dot(15, 2, '3')
-    if arm == "fwd":         # pick swung out in front
-        for x in range(12, 16): dot(x, 10, '1')
-        for y in range(8, 14): dot(15, y, '3')
-        dot(14, 8, '3'); dot(14, 13, '3')
-    if arm == "down":        # pick swung down at the feet
-        for y in range(10, 20): dot(13, y, '1')
-        for x in range(11, 16): dot(x, 20, '3')
-        dot(11, 19, '3'); dot(15, 19, '3')
-    if arm == "high":        # pick hitting the roof
-        for y in range(0, 10): dot(14, y, '1')
-        for x in range(11, 16): dot(x, 0, '3')
-    if arm == "sword up":    # sword raised in front of the face
-        for y in range(1, 8): dot(14, y, '3')
-        dot(13, 8, '1'); dot(14, 8, '1'); dot(15, 8, '1'); dot(14, 9, '1')
-    if arm == "sword fwd":   # sword thrust out in front
-        for x in range(13, 16): dot(x, 10, '3')
-        dot(12, 9, '1'); dot(12, 10, '1'); dot(12, 11, '1')
-    if arm == "sword low":   # the slash follows through, low
-        dot(12, 11, '1'); dot(13, 11, '1')
-        for k in range(3): dot(13 + k, 12 + k, '3')
-    rows = ["".join(r) for r in rows]
-    if bob:
-        rows = rows[bob:] + ["................"] * bob
-    return rows
-
-def miner_pose(arm, bend=0, rise=0):
-    """the miner swinging the pick: bend 1..2 = bent into the stroke (head lower, knees
-    bent), rise 1 = stretched up tall on his toes for the flick. The feet stay on the same
-    row, so he does not hop."""
-    base = miner_rows(0)
-    armed = miner_rows(0, arm)
-    armpx = [(x, y, armed[y][x]) for y in range(24) for x in range(16) if armed[y][x] != base[y][x]]
-    dy = bend - rise
-    if bend == 1:
-        legs = ["....222..222....", "...222....222...", "...22......22...", "..222......2222."]
-    elif bend >= 2:
-        legs = ["...2222..2222...", "..222......222..", "..2222.....2222."]
-    elif rise:
-        legs = [".....22...22...."] * 5 + ["......2....2...."]
-    else:
-        legs = base[15:20]
-    rows = [["."] * 16 for _ in range(24)]
-    for y in range(15):                        # head and body, lower when bent, higher on his toes
-        for x in range(16):
-            if base[y][x] != "." and 0 <= y + dy < 24:
-                rows[y + dy][x] = base[y][x]
-    for k, r in enumerate(legs):
-        for x in range(16):
-            if r[x] != ".":
-                rows[15 + dy + k][x] = r[x]
-    for x, y, c in armpx:                      # the arm and the pick move with him
-        if 0 <= y + dy < 24:
-            rows[y + dy][x] = c if c != "." else rows[y + dy][x]
-    return ["".join(r) for r in rows]
-
-ROCK = ["................"] * 14 + [
-    "......2222......",
-    "....22333322....",
-    "...2333333332...",
-    "..233133333332..",
-    "..233333333332..",
-    "..233333333322..",
-    "..223333333222..",
-    "...2223332222...",
-    "....22222222....",
-    "................"]
-
-def bell_rows(sw=0):
-    # a little bell hung from a wooden post; sw = -1 / 0 / 1 swings it
-    rows = [['.'] * 16 for _ in range(24)]
-    # sets pixel (x, y) to letter c, ignored outside 16 x 24
-    def dot(x, y, c):
-        if 0 <= x < 16 and 0 <= y < 24: rows[y][x] = c
-    for y in range(2, 24): dot(2, y, '1'); dot(3, y, '1')          # the post
-    for x in range(1, 14): dot(x, 2, '1')                          # the beam
-    dot(4, 3, '1'); dot(5, 3, '1'); dot(4, 4, '1')                 # its brace
-    for x in range(0, 6): dot(x, 23, '1')                          # its foot
-    cx = 10
-    dot(cx, 3, '2'); dot(cx, 4, '2')                               # its hook
-    for y, w in ((5, 1), (6, 2), (7, 2), (8, 2), (9, 3), (10, 3)):  # the bell, leaning with the swing
-        c = cx + int(round(sw * (y - 4) / 3))
-        for x in range(c - w, c + w + 1): dot(x, y, '3')
-    c = cx + sw * 2
-    dot(c - 1, 6, '1')                                             # a glint
-    dot(c + sw, 11, '2')                                           # the clapper
-    return ["".join(r) for r in rows]
-
-SLIME = ["................"] * 12 + [
-    ".....222222.....",
-    "...2211111122...",
-    "..211311113112..",
-    ".21133111133112.",
-    ".21111111111112.",
-    "2111111111111112",
-    "2111112222111112",
-    "2111111111111112",
-    ".21111111111112.",
-    "..222222222222..",
-    "................",
-    "................"]
-SLIME_SQ = ["................"] * 14 + [
-    "...2222222222...",
-    ".22111111111122.",
-    "2113311111133112",
-    "2111111111111112",
-    "2111112222111112",
-    "2111111111111112",
-    ".22222222222222.",
-    "................",
-    "................",
-    "................"]
-# bat: 1 red body, 2 dark outline / eyes / wing bones, 3 purple wings (as Firefly Night's,
-# drawn front on as a left half and mirrored)
-def _sym(half): return [r + r[::-1] for r in half]
-BAT = _sym([
-    "........", "........", "........", "........", "........", "........",
-    "....2...",
-    "....22..",
-    "....2122",
-    "....2111",
-    "...22121",
-    "..223111",
-    ".2332111",
-    "23323111",
-    "23233111",
-    "22332111",
-    "2.23.211",
-    "...2.212",
-    "......2.",
-    "........", "........", "........", "........", "........"])
-BAT2 = _sym([
-    "........", "........",
-    "2.......",
-    "22......",
-    "232.....",
-    "2332....",
-    "23332...",
-    "233332..",
-    "2333332.",
-    "23323222",
-    "232.2122",
-    "22..2111",
-    "2...2121",
-    "....2111",
-    "....2.21",
-    ".....221",
-    "......2.",
-    "........", "........", "........", "........", "........", "........", "........"])
-# mole, facing right (the game flips it): 1 brown velvet, 2 white eye glint and big digging
-# claws, 3 pink snout
-MOLE = ["................"] * 12 + [
-    "................",
-    ".....111111.....",
-    "...1111111111...",
-    "..111111111111..",
-    ".111111111121...",
-    "1111111111111333",
-    "1111111111111133",
-    "111111111111122.",
-    ".11111111111222.",
-    "..22.22...2222..",
-    "................",
-    "................"]
-
 # the Dig Deep project (.adam dict); gen_examples.py calls it twice (A500/600, then the A1200 pass)
 def dig_deep():
     import gen_examples as g
     random.seed(7)
     tl = tiles()
+    # the painted tiles (earth.py) in place of the drawn ones; on the A1200 with 108 colours of their own
+    painted, cols = earth.fit(PAL, g.AGA['on'])
+    for t in tl:
+        if t['name'] in painted: t['px'] = painted[t['name']]
     m, hs = world()
     # the backdrop: the title / level card picture and the HUD strip (its top 8 lines)
     img = Image.new('P', (320, 256), 0)
@@ -497,61 +300,46 @@ def dig_deep():
                     py = ty * 16 + yy
                     if py < 256 and v: px[py * 320 + tx * 16 + xx] = v
     img.putdata(px)
-    sprites = [("Miner", "dd_miner", [0xf0c090, 0x3050c0, 0xffd030]),
-               ("Slime", "dd_slime", [0x40d040, 0x1a5a1a, 0xd0ffd0]),
-               ("Bat", "dd_bat", [0xd04040, 0x2a1030, 0x8a5aa0]),
-               ("Mole", "dd_mole", [0x6a4a3a, 0xffffff, 0xff9080]),
-               ("Bell", "dd_bell", [0xf0c090, 0x3050c0, 0xffd030]),     # the miner's colours: it shares his sprite pair
-               ("Rock", "dd_rock", [0xd04040, 0x2a1030, 0x8a5aa0])]     # the bat's colours: it shares its pair
-    art.A['dd_miner'] = miner_rows()
-    art.A['dd_slime'] = SLIME
-    art.A['dd_bat'] = BAT
-    art.A['dd_mole'] = MOLE
-    art.A['dd_bell'] = bell_rows()
-    art.A['dd_rock'] = ROCK
+    sprites = []                          # (the modelled cast comes after make_project)
     start_y = hs[8] * 16 - 20
     actors = [g.actor("Miner", 0, 6, 2, 8 * 16, start_y),
-              g.actor("Slime 1", 1, 7, 1, 52 * 16, hs[52] * 16 - 24),
-              g.actor("Slime 2", 1, 7, 1, 84 * 16, hs[84] * 16 - 24, left=True),
+              g.actor("Slime", 1, 7, 1, 52 * 16, hs[52] * 16 - 24),
               g.actor("Bat 1", 2, 1, 1, 40 * 16, 30 * 16),
               g.actor("Mole", 3, 2, 1, 60 * 16, 38 * 16),
               g.actor("Bell", 4, 5, 1, 30 * 16, hs[30] * 16 - 24),
               g.actor("Rock", 5, 5, 1, 12 * 16, hs[12] * 16 - 24)]
-    # a tile world has 7 hardware sprites (the scroll takes sprite 8's time): miner, 2 slimes,
-    # a bat, the mole, the bell and the rock
-    actors[6]['carry'] = True             # pick it up with fire, fire again to throw it
-    for a in actors[1:3]:
-        a['anim_sprite'] = -1
+    # a tile world has 7 hardware sprites (the scroll takes sprite 8's time): the miner has 16 colours, which
+    # takes two; then a slime, a bat, the mole, the bell and the rock
+    actors[5]['carry'] = True             # pick it up with fire, fire again to throw it
     R = g.R
     # the sword (Auto): striking a baddie scores, thwacks and sends it back where it came from.
     # These come first, so a baddie struck as it touches the miner is gone before the touch counts.
     # A slime is squashed first: it is safe (can't hurt or be struck) while it plays its Die
     # animation, and goes home when that ends
     strike = []
-    for b in range(1, 5):
-        if b < 3:
+    for b in range(1, 4):
+        if b < 2:
             strike += [R(when=10, b=b, act=0, value=25), R(when=10, b=b, act=2, value=5), R(when=10, b=b, act=16, target=b),
                        R(when=10, b=b, act=26, target=b, value=1)]
         else:
             strike += [R(when=10, b=b, act=0, value=25), R(when=10, b=b, act=2, value=5), R(when=10, b=b, act=4, target=b)]
-    for b in range(1, 3):
+    for b in range(1, 2):
         strike += [R(when=16, a=b, n=1, act=4, target=b)]
     # the rock: thrown at a baddie it scores, thwacks and sends it home; picking it up clinks
-    for b in range(1, 5):
-        strike += [R(when=11, a=6, b=b, act=0, value=50), R(when=11, a=6, b=b, act=2, value=5), R(when=11, a=6, b=b, act=4, target=b)]
-    strike += [R(when=12, a=6, act=2, value=4)]
+    for b in range(1, 4):
+        strike += [R(when=11, a=5, b=b, act=0, value=50), R(when=11, a=5, b=b, act=2, value=5), R(when=11, a=5, b=b, act=4, target=b)]
+    strike += [R(when=12, a=5, act=2, value=4)]
     rules = strike + [R(when=0, a=0, b=1, act=1), R(when=0, a=0, b=1, act=4, target=0), R(when=0, a=0, b=1, act=16, target=0), R(when=0, a=0, b=1, act=2, value=6),
              R(when=0, a=0, b=2, act=1), R(when=0, a=0, b=2, act=4, target=0), R(when=0, a=0, b=2, act=16, target=0), R(when=0, a=0, b=2, act=2, value=6),
              R(when=0, a=0, b=3, act=1), R(when=0, a=0, b=3, act=4, target=0), R(when=0, a=0, b=3, act=16, target=0), R(when=0, a=0, b=3, act=2, value=6),
-             R(when=0, a=0, b=4, act=1), R(when=0, a=0, b=4, act=4, target=0), R(when=0, a=0, b=4, act=16, target=0), R(when=0, a=0, b=4, act=2, value=6),
              R(when=6, a=0, act=2, value=3),
              R(when=4, act=9),
              # the wind gusts through the caves now and again
              R(when=2, n=11, act=2, value=1),
              R(when=2, n=26, act=2, value=1),
              # the bell on its post chimes - only while it is on the screen
-             R(when=9, a=5, n=3, act=2, value=2),
-             R(when=9, a=5, n=5, act=2, value=7)]
+             R(when=9, a=4, n=3, act=2, value=2),
+             R(when=9, a=4, n=5, act=2, value=7)]
     sfx = g.sfx_list({0: dict(name="Treasure", wave=2, pitch=84, sweep=12, len=8, atk=0, dec=5, sus=0, rel=5),
                       3: dict(name="Dig", wave=3, pitch=26, sweep=-2, len=3, atk=0, dec=3, sus=0, rel=2),
                       4: dict(name="Clink", wave=2, pitch=70, sweep=-6, len=3, atk=0, dec=3, sus=0, rel=3),
@@ -564,6 +352,7 @@ def dig_deep():
                       5: dict(name="Thwack", wave=3, pitch=40, sweep=-3, len=3, atk=0, dec=4, sus=0, rel=3)})
     p = g.make_project("Dig Deep", PAL, img, sprites, actors, rules, [0x1850b0, 0x60a8ff, 0xc8e8ff, 120],
                        hud_col=1, msg_col=15, sfx=sfx, win="ALL THE TREASURE! - PRESS FIRE", over="BURIED! - PRESS FIRE", songs=[])
+    if g.AGA['on']: p['pal'][16:16 + len(cols)] = cols
     p.update(goal_on=True, goal=12, goal_label="GOLD", title_on=True, title1="DIG DEEP", title2="PRESS FIRE TO START")
     p.update(tiles_on=True, tile_size=16, tiles=tl, map_w=W, map_h=H, map=m, tile_dig=True)
     # space opens the tool menu: the pickaxe digs, the hammer builds with the tile carried,
@@ -574,44 +363,32 @@ def dig_deep():
     g.dress_ui(p, "Stone", 1, 2, [(1, "SCORE ", 1, 0, 0xffffff, 0x161626, 5), (3, "", 17, 0, 0xffcc22, 0x161626, 0),
                                   (4, "", 29, 0, 0x40e8ff, 0x161626, 0), (2, "LIVES ", 1, 1, 0xff8820, 0x161626, 1),
                                   (6, "", 17, 1, 0xd8d8e0, 0x161626, 0), (0, "SPACE:TOOLS", 27, 1, 0x8ad04a, 0x161626, 0)])
-    # animations: walk, jump and fall, and the pickaxe on the With Fire joystick
-    T = g.tf_shift
-    walk = [("Miner step", miner_rows(1)), ("Miner pass", miner_rows(2)), ("Miner step 2", miner_rows(3)), ("Miner pass 2", miner_rows(2, bob=1))]
-    spec = {0: dict(flip=True, anims={
-        0: ([0, ("Miner breathe", miner_rows(0, bob=1))], 20, 2),
-        1: (walk, 5, 0),
-        2: ([("Miner leap", miner_rows(1)), ("Miner leap 2", miner_rows(3))], 6, 1),
-        3: ([("Miner drop", miner_rows(2)), ("Miner drop 2", miner_rows(2, bob=1))], 6, 0),
-        # digging: up tall as the pick goes up, bent into the stroke as it bites, half back up
-        15: ([("Miner pick up", miner_pose("up", rise=1)), ("Miner pick fwd", miner_pose("fwd", bend=2)), ("Miner pick fwd 2", miner_pose("fwd", bend=1))], 5, 0),
-        17: ([("Miner pick up", None), ("Miner pick down", miner_pose("down", bend=2)), ("Miner pick down 2", miner_pose("down", bend=1))], 5, 0),
-        # digging up: crouch, then spring up on his toes as he flicks the pick at the roof
-        13: ([("Miner pick crouch", miner_pose("up", bend=1)), ("Miner pick high", miner_pose("high", rise=1)), ("Miner pick high 2", miner_pose("high"))], 5, 0),
-        # Fire on its own: the sword's swing (the pickaxe uses Fire + the way he faces)
-        12: ([("Miner sword up", miner_rows(0, "sword up")), ("Miner sword fwd", miner_rows(0, "sword fwd")), ("Miner sword low", miner_rows(0, "sword low"))], 5, 1)}),
-        1: dict(anims={0: ([1, ("Slime wobble", T(SLIME, dy=1)), ("Slime squash", SLIME_SQ)], 10, 2),
-                       2: ([1, ("Slime stretch", T(SLIME, dy=-1)), ("Slime stretch 2", T(SLIME, dy=-2))], 4, 1),
-                       # Die (the sword): squashed flat into a puddle
-                       22: ([("Slime squash", None), ("Slime splat", T(SLIME_SQ, dy=2)), ("Slime puddle", T(SLIME_SQ, dy=4))], 6, 1)}),
-        2: dict(anims={0: ([1, ("Slime wobble", None), ("Slime squash", None)], 10, 2),
-                       2: ([1, ("Slime stretch", None), ("Slime stretch 2", None)], 4, 1),
-                       22: ([("Slime squash", None), ("Slime splat", None), ("Slime puddle", None)], 6, 1)}),
-        3: dict(anims={0: ([2, ("Bat flap", BAT2), ("Bat glide", T(BAT, dy=1)), ("Bat flap 2", T(BAT2, dy=1))], 5, 0)}),
-        4: dict(flip=True, anims={0: ([3, ("Mole dig", T(MOLE, dx=1)), ("Mole dig 2", T(MOLE, dy=1))], 8, 0)}),
-        5: dict(anims={0: ([("Bell swing", bell_rows(-1)), 4, ("Bell swing 2", bell_rows(1))], 10, 2)})}
-    for a in actors[1:3]:
-        a['anim_sprite'] = 4
-    g.animate(p, "dd", spec)
-    # the slimes' crouch frame (hoppers): the squashed slime
-    sq = [i for i, s in enumerate(p['sprites']) if s['name'] == "Slime squash"][0]
-    for a in p['actors'][1:3]:
-        a['anim_sprite'] = sq
+    # the modelled cast: the miner is a 16-colour hardware sprite, the others 3-colour ones; bat and rock
+    # share a pair, and so could the mole and the bell (one of them has the single sprite)
+    import heroes, cast
+    from dress import Cast
+    c = Cast(p)
+    c.group('miner', 'hw16').group('slime', 'hw3', [0x44cc44, 0x115522, 0xffffff]).group('bat', 'hw3', [0xdd4444, 0x441122, 0xffffff]).group('wood', 'hw3', [0xbb7744, 0x442211, 0xffcc55])
+    F = heroes.miner_frames(); M = {k: c.seq('miner', 16, 24, "Miner " + k, v) for k, v in F.items()}
+    c.add('slime', 16, 24, {"Slime": cast.slime(), "Slime wobble": cast.slime(0.6, 0, 0.6), "Slime wobble 2": cast.slime(0.6, 0, -0.6), "Slime squash": cast.slime(2.4),
+                            "Slime stretch": cast.slime(0, 1.4), "Slime splat": cast.slime(4), "Slime puddle": cast.slime(5)})
+    bats = c.seq('bat', 16, 24, "Bat", [cast.bat(False, -math.cos(k / 6 * math.tau), cast.Mat(0x441122, 0xdd4444, 0xffc0b0)) for k in range(6)])
+    moles = c.seq('wood', 16, 24, "Mole", [cast.mole(k) for k in range(4)])
+    bells = c.seq('wood', 16, 24, "Bell", [cast.bell(k) for k in (-1, -0.5, 0, 0.5, 1)]); c.add('bat', 16, 24, {"Rock": cast.boulder()})
+    c.finish(bank=128)
+    stay = dict(move=False)
+    c.wear(0, {0: (M['idle'], 14, 0), 1: (M['run'], 3, 0), 2: (M['jump'], 6, 1), 3: (M['fall'], 8, 2),
+               # digging: the pick goes up, bites, comes half back up; 12 Fire on its own = the sword's swing
+               15: (M['fwd'], 5, 0), 17: (M['down'], 5, 0), 13: (M['up'], 5, 0), 12: (M['sword'], 5, 1)}, box=(10, 20), flip=True, **stay)
+    c.wear(1, {0: (["Slime", "Slime wobble", "Slime", "Slime wobble 2"], 9, 0), 2: (["Slime squash", "Slime stretch"], 4, 1),
+               22: (["Slime squash", "Slime splat", "Slime puddle"], 6, 1)}, squat="Slime squash", **stay)      # Die: flat as a puddle
+    c.wear(2, {0: (bats, 4, 0)}, **stay); c.wear(3, {0: (moles, 6, 0)}, flip=True, **stay); c.wear(4, {0: (bells, 7, 2)}, **stay); c.wear(5, {0: (["Rock"], 8, 0)}, **stay)
     # ADAM Pro loading screen: the backdrop with a stone bar along the bottom
     from adf_reference import ls_new
     # and the cast turns up in the sky as it loads (pictures at a percentage)
     p['loadscr'] = ls_new(style="Stone", bar_x=48, bar_y=224, bar_w=224, bar_h=16,
-                          pics=[dict(spr=0, x=64, y=96, pct=20), dict(spr=2, x=140, y=48, pct=45),
-                                dict(spr=1, x=216, y=100, pct=70), dict(spr=3, x=272, y=96, pct=90)])
+                          pics=[dict(spr=c[M['fwd'][0]], x=64, y=96, pct=20), dict(spr=c[bats[1]], x=140, y=48, pct=45),
+                                dict(spr=c["Slime"], x=216, y=100, pct=70), dict(spr=c[moles[0]], x=272, y=96, pct=90)])
     return p
 
 # saves the whole map as a picture (tools/reference/out/dig_deep_map.png), colour 0 as sky blue

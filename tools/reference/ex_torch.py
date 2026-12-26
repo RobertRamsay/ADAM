@@ -253,6 +253,35 @@ def torchlight():
                   dict(name="CLOTH", actor=CLOTH, spr=-1, use=0, uses=3, max=1, start=0, keep_level=True, lose_life=False),
                   dict(name="TORCH", actor=-1, spr=torch_spr, use=0, uses=3, max=1, start=0, keep_level=True, lose_life=False)]
     p['recipes'] = [dict(a=I_STICK, b=I_CLOTH, out=I_TORCH, keep_a=False, keep_b=False, n=1)]
+    # the painted A1200 backdrop and the modelled cast (before the HUD, which uses their colours)
+    import heroes, cast, scenes
+    from dress import Cast, scene
+    big = aga; w, h = (32, 32) if big else (16, 24)
+    if big:
+        where = scene(p, lambda: scenes.torchlight([0x181040, 0x7a3a8a, 0xffa050, 160], GROUND, cliff, in_cave), room=68,
+                      captions=[("STICK + CLOTH = TORCH", 76, 228, 14), ("SPACE BAR: USE AND MAKE", 68, 240, 1)], strip=16)
+        for k in where['ground']: p['solid'][k] = 1
+    p['_avoid'] = list(CAVE) + (where['cave'] if big else [])
+    c = Cast(p)
+    for grp, kind in (('hero', 'hw16'), ('red', 'hw3'), ('wood', 'hw3'), ('gold', 'hw3'), ('iron', 'bob'), ('cloth', 'bob'), ('fire', 'bob')):
+        c.group(grp, 'bob' if big else kind, None if big else {'wood': [0xbb7733, 0x442211, 0xeebb77], 'red': [0xdd4477, 0x441122, 0xffffff],
+                                                              'gold': [0xffcc33, 0x774400, 0xffffff]}.get(grp))
+    F = heroes.frames('adventurer', big, 8)
+    idle, run, jump, fall = [c.seq('hero', w, h, "Hero " + k, F[k]) for k in ('idle', 'run', 'jump', 'fall')]
+    H_ = lambda **k: cast.hopper(big, body=cast.Mat(0x601038, 0xd04078, 0xffa8c0, 0.35), **k)
+    c.add('red', w, h, {"Hopper": H_(), "Hopper look": H_(look=1.2), "Hopper blink": H_(blink=True), "Hopper squat": H_(squat=2), "Hopper stretch": H_(stretch=1.2)})
+    bats = c.seq('red', w, h, "Bat", [cast.bat(big, -math.cos(k / 6 * math.tau), cast.Mat(0x601038, 0xd04078, 0xffa8c0)) for k in range(6)])
+    c.add('wood', 16, 24, {"Stick": cast.stick(), "Door": cast.door()})
+    keys = c.seq('gold', 16, 24, "Key", [cast.key(k) for k in range(4)]); crowns = c.seq('gold', 16, 24, "Crown", [cast.crown(k) for k in range(4)])
+    c.add('iron', 16, 24, {"Bracket": cast.sconce()}); c.add('cloth', 16, 24, {"Cloth": cast.cloth()})
+    fire = c.seq('fire', 16, 24, "Flame", [cast.flame(k) for k in range(6)]); c.add('fire', 16, 24, {"Torch": cast.torch()})
+    c.finish()
+    c.wear(HERO, {0: ([idle[0], idle[1], idle[2], idle[3]], 14, 0), 1: (run, 3, 0), 2: (jump, 6, 1), 3: (fall, 8, 2)}, box=(12, 22) if big else (10, 19), flip=True)
+    c.wear(HOPPER, {0: (["Hopper", "Hopper look", "Hopper", "Hopper blink"], 14, 0), 2: (["Hopper squat", "Hopper stretch"], 4, 1)}, box=(16, 14) if big else (11, 11), squat="Hopper squat")
+    c.wear(BAT, {0: (bats, 4, 0)}, box=(16, 12) if big else (10, 8), stand=False)
+    for a, nm in ((STICK, ["Stick"]), (DOOR, ["Door"]), (KEY, [keys[0]] * 5 + keys[1:]), (CROWN, [crowns[0]] * 5 + crowns[1:]), (SCONCE, ["Bracket"]), (CLOTH, ["Cloth"]), (FLAME, fire)):
+        c.wear(a, {0: (nm, 5, 0)})
+    p['items'][I_TORCH]['spr'] = c["Torch"]
     # the HUD: score and lives, then what the player carries (the item counts)
     g.dress_ui(p, "Wood", 0, 2, [(1, "SCORE ", 1, 0, 0xffffff, 0x101010, 5), (2, "LIVES ", 31, 0, 0xffe070, 0x101010, 1),
                                  (7, "", 1, 1, 0xffcc30, 0x101010, 1, I_KEY), (7, "", 9, 1, 0xe0c080, 0x101010, 1, I_STICK),
@@ -261,16 +290,10 @@ def torchlight():
     # in-between colours made from them); the torch fades the main palette back in
     dark = [-1] * 128
     for c in CAVE: dark[c] = 0x000000 if c == 7 else 0x100c0c
-    if g.AGA['on']:
-        for i, (a, b, k) in enumerate(g.AGA['order']):
-            if a in CAVE or b in CAVE: dark[16 + i] = 0x080606
+    if big:
+        for i in where['cave']: dark[i] = 0x080606 if i % 3 else 0x0c0808       # all of the painted cave's own colours
     p['palettes'] = [dict(name="Dark", cols=dark)]
     p['level_pal'] = [1] + [0] * 9
-    # a four-step walk: stride, pass (one foot lifted), the other stride, pass
-    pas = ("Hero pass", art.A['tl_hero3'])
-    hero_a = dict(flip=True, anims={0: ([0], 12, 0), 1: ([10, pas, ("Hero walk 2", art.A['tl_hero4']), pas], 6, 0)})
-    g.animate(p, "tl", {HERO: hero_a})
-
     # the Logic page group of rule r
     def gk(r):
         if r['when'] == 17: return "Getting items"
