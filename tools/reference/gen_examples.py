@@ -32,6 +32,8 @@ import json, math, random, struct, sys, os
 from PIL import Image, ImageDraw
 import art, gh_art, shade
 import arcade        # the arcade redraws: replaces art.A pictures of the same names
+import heroes, cast, scenes                 # the modelled cast (hd.py) and the painted A1200 backdrops
+from dress import Cast, scene
 from adf_reference import build, adf, loadscr_block, ENGINE, ENGINE_DIR, HERE, REPO
 
 W,H=320,256
@@ -281,6 +283,7 @@ def dress_ui(p,style,font_style,rows,fields,bottom=False):
     # fields: (type, label, col, row, colour rgb, shadow rgb or None, digits[, item (type 7)])
     import ui_ref
     ncol=1<<p['depth']
+    ui_ref.CYCLING=cycling(p)|set(p.get('_avoid',()))     # (Torchlight: the cave's colours, dark at first)
     near=lambda c: ui_ref.pal_nearest(p['pal'],c,ncol)
     fl=[dict(type=f[0],label=f[1],col=f[2],row=f[3],colour=near(f[4]),shadow=(near(f[5]) if f[5] is not None else -1),digits=f[6],
              **({'item':f[7]} if len(f)>7 else {})) for f in fields]
@@ -443,7 +446,8 @@ def gem_hunter():
         bars("Root pulse",4,"Walking bass",4,"Root pulse",4,"Walking bass",4),
         bars("Long minor",2,"Minor to major",2,"Long minor",2,"Minor to major",2,"Long minor",2,"Minor to major",2,"Long minor",2,"Minor to major",2),
         bars("",4,"Hook one",1,"Hook two",1,"Hook one",1,"Hook two",1,"",4,"Hook one",1,"Hook two",1,"Hook one",1,"Hook two",1)],loop_bar=2)
-    p=make_project("Gem Hunter",pal,im,sprites,actors,rules,[0x101848,0x5a6ac8,0xffa850,150],hud_col=1,msg_col=14,sfx=sfx,
+    sky=[0x101848,0x5a6ac8,0xffa850,150]
+    p=make_project("Gem Hunter",pal,im,sprites,actors,rules,sky,hud_col=1,msg_col=14,sfx=sfx,
                    win="CONGRATULATIONS! ALL 10 LEVELS DONE",songs=[tune])
     p['level_song']=[0]*10
     levels=[]
@@ -452,19 +456,27 @@ def gem_hunter():
         levels.append(dict(seed=seed,hilly=hilly,base=200,heights=terrain(seed,hilly,200)))
     p.update(levels_on=True,levels=levels,terrain_cols=[10,9,11,12],goal_on=True,goal=20,goal_label="GEMS",
              title_on=True,title1="GEM HUNTER",title2="PRESS FIRE TO START",lev_text="LEVEL")
-    HP=art.A['gh_hop2']; C=art.A['cloud']; C2=art.A['cloud2']; G2=art.A['gem2']; P2=art.A['pop2']
-    # idle breathes and blinks; a four-step walk; tucks its feet up to jump, flails as it falls
-    hero=dict(flip=True,anims={0:([0,("Hero breathe",gh_idle[1]),0,("Hero blink",gh_idle[3])],14,0),
-                               1:([4,("Hero walk 2",gh_walk[1]),("Hero walk 3",gh_walk[2]),("Hero walk 4",gh_walk[3])],5,0),
-                               2:([("Hero jump",gh_jump[0]),("Hero tuck",gh_jump[1])],6,1),
-                               3:([("Hero fall",gh_fall[0]),("Hero fall 2",gh_fall[1])],8,2)})
-    # hoppers look round and blink while they wait, stretch as they spring
-    hopper=dict(anims={0:([1,("Hopper look",gh_art.hopper(0,1)),1,("Hopper blink",gh_art.hopper(0,blink=True))],16,0),
-                       2:([("Hopper crouch",gh_art.hopper(1)),("Hopper stretch",tf_shift(HP,dy=-1)),("Hopper stretch 2",tf_shift(HP,dy=-2))],4,1)})
-    animate(p,"gh",{0:hero,1:hopper,2:hopper,3:hopper,4:hopper,
-                    5:dict(anims={0:([3,7,("Cloud drift",tf_shift(C,dx=1)),("Cloud drift puff",tf_shift(C2,dx=1))],25,0)}),
-                    6:dict(anims={0:([2,6,("Gem sparkle 2",tf_hflip(G2))],10,0)}),
-                    7:dict(anims={0:([8,9,("Pop flash",tf_hflip(P2))],4,0)})})
+    if AGA['on']: scene(p,lambda: scenes.gem_hunter(sky),room=60)
+    big=AGA['on']; w,h=(32,32) if big else (16,24)
+    c=Cast(p)
+    # the hero is a 16-colour hardware sprite, hoppers and gem have 3 colours a pair, the others are BOBs in
+    # the backdrop's colours. On the A1200 everything is a BOB, the cast 32 x 32
+    for grp,kind,cols in (('hero','hw16',None),('hopper','hw3',[0xee3344,0x550822,0xffffff]),('gem','hw3',[0xffbb22,0x884400,0xffffbb]),('cloud','bob',None),('pop','bob',None),('crate','bob',None)):
+        c.group(grp,'bob' if big else kind,None if big else cols,2 if grp=='hopper' else 1)     # four hoppers: two pairs
+    F=heroes.frames('explorer',big)
+    idle,run,jump,fall=[c.seq('hero',w,h,"Hero "+k,F[k]) for k in ('idle','run','jump','fall')]
+    H_=lambda **k: cast.hopper(big,**k)
+    c.add('hopper',w,h,{"Hopper":H_(),"Hopper look":H_(look=1.2),"Hopper look back":H_(look=-1.2),"Hopper blink":H_(blink=True),"Hopper squat":H_(squat=2),
+                        "Hopper crouch":H_(squat=1),"Hopper stretch":H_(stretch=1.2)})
+    gems=c.seq('gem',16,24,"Gem",[cast.gem(False,k/6) for k in range(6)])
+    clouds=c.seq('cloud',32 if big else 16,24,"Cloud",[cast.cloud(big,k) for k in (0,1)])
+    pops=c.seq('pop',w,h,"Pop",[cast.pop(big,k) for k in range(4)])
+    c.add('crate',16,24,{"Crate":cast.crate()})
+    c.finish()
+    c.wear(0,{0:([idle[0],idle[1],idle[2],idle[3]],14,0),1:(run,4,0),2:(jump,6,1),3:(fall,8,2)},box=(12,22) if big else (10,19),flip=True)
+    c.wear((1,2,3,4),{0:(["Hopper","Hopper look","Hopper","Hopper look back","Hopper","Hopper blink"],14,0),2:(["Hopper crouch","Hopper stretch"],4,1)},
+           box=(16,14) if big else (11,11),squat="Hopper squat")
+    c.wear(5,{0:(clouds,25,2)},stand=False); c.wear(6,{0:(gems,5,0)}); c.wear(7,{0:(pops,4,1)},stand=False); c.wear(8,{0:(["Crate"],8,0)})
     return p
 
 # ------------------------------------------------------------------ DEEP DIVE
@@ -497,7 +509,6 @@ def deep_dive():
                 if AGA['on']:                                                # A1200: the beam's colour, no dither
                     if a<1/12: continue
                     if P[x,y]==0: P[x,y]=skymix(5,1-a,x,y)
-                    if (bayer(x,y)+0.5)/64<a*0.6: P[x,y]=wat(y/24)       # and glints that move
                 elif (bayer(x,y)+0.5)/64<a: P[x,y]=wat(y/24)
     # sand dunes: a lit crest blending down into darker sand
     for x in range(320):
@@ -552,7 +563,8 @@ def deep_dive():
         bars("",2,"Offbeat bass",14),
         bars("Long minor",4,"Minor to major",4,"Long minor",4,"Minor to major",4),
         bars("",4,"Long notes",4,"Hook two",2,"Long notes",2,"Hook two",2,"Long notes",2)])
-    p=make_project("Deep Dive",pal,im,sprites,actors,rules,[0x70d8f0,0x1868a8,0x021028,95],sfx=sfx,msg_col=14,
+    sky=[0x70d8f0,0x1868a8,0x021028,95]
+    p=make_project("Deep Dive",pal,im,sprites,actors,rules,sky,sfx=sfx,msg_col=14,
                         win="YOU FOUND THEM ALL!",over="OUT OF AIR - PRESS FIRE",songs=[tune])
     AGA['max']=128
     p['cycles']=[{'from':4,'to':7,'rate':8,'back':False}]
@@ -560,14 +572,21 @@ def deep_dive():
         for k in range(8):                  # 4, 5, 6 and 7 with a shade between each two
             p['pal'][112+k]=rgb_mix(pal[4+k//2],pal[4+(k//2+1)%4],(k%2)/2)
         p['cycles']=[{'from':112,'to':119,'rate':4,'back':False}]
-    D=art.A['diver']; D2=art.A['diver2']; J=art.A['jelly']; SH=tf_hflip(art.A['shark']); SH2=tf_hflip(art.A['shark2']); P2=art.A['pearl2']
-    pearl=lambda r: dict(anims={0:([3,7,("Pearl shine 2",tf_hflip(P2))],r,0)})
-    animate(p,"dd",{0:dict(anims={0:([0,("Diver float",tf_shift(D,dy=-1)),("Diver float 2",tf_shift(D,dy=-2))],14,2),
-                                   1:([0,4,("Diver glide",tf_shift(D,dy=-1)),("Diver kick 2",tf_flip_from(D2,16))],7,0)}),
-                    1:dict(anims={0:([1,("Jelly rise",tf_shift(J,dy=-1)),5,("Jelly rise 2",tf_shift(J,dy=-2))],12,0)}),
-                    2:dict(anims={0:([1,("Jelly rise",None),5,("Jelly rise 2",None)],12,0)}),
-                    3:dict(flip=True,anims={0:([("Shark right",SH),("Shark right tail",SH2),("Shark right glide",tf_shift(SH,dy=1)),("Shark right tail 2",tf_shift(SH2,dy=1))],6,0)}),
-                    4:pearl(10),5:pearl(14)})
+    if AGA['on']:                           # the painted reef, with the moving water still on top of it
+        scene(p,lambda: scenes.deep_dive(sky),room=52,captions=[("FIND THE PEARLS - MIND THE SHARK",28,246,1)],keep=lambda v: 112<=v<=119)
+    big=AGA['on']; w,h=(32,32) if big else (16,24)
+    c=Cast(p)
+    for grp,kind in (('diver','hw16'),('jelly','hw16'),('pearl','hw3'),('shark','bob')): c.group(grp,'bob' if big else kind,None if big or grp!='pearl' else [0xe88898,0x602040,0xffffff])
+    kick,rest=heroes.diver_frames(big)
+    rest=c.seq('diver',w,h,"Diver float",rest); kick=c.seq('diver',w,h,"Diver kick",kick)
+    jelly=c.seq('jelly',w,h,"Jellyfish",[cast.jelly(big,k/6) for k in range(6)])
+    shark=c.seq('shark',32,16,"Shark",[cast.shark(k/6) for k in range(6)])
+    pearl=c.seq('pearl',w,h,"Pearl",[cast.pearl(big,k/6) for k in range(6)])
+    c.finish()
+    c.wear(0,{0:(rest,14,2),1:(kick,5,0)},box=(12,20) if big else (8,15),stand=False,flip=True)
+    c.wear((1,2),{0:(jelly,8,0)},box=(16,18) if big else (10,12),stand=False)
+    c.wear(3,{0:(shark,5,0)},box=(24,9),stand=False,flip=True)
+    c.wear((4,5),{0:(pearl,7,0)},box=(18,16) if big else None,stand=False)
     return p
 
 # ------------------------------------------------------------------ STAR CATCHER
@@ -655,19 +674,28 @@ def star_catcher():
         bars("Octave bounce",16),
         bars("Rising chords",16),
         bars("",4,"Arp up",2,"Arp down",2,"Arp up",2,"Arp down",2,"Arp up",2,"Arp down",2)])
-    p=make_project("Star Catcher",pal,im,sprites,actors,rules,[0x000000,0x1a0838,0x0a1840,140],msg_col=14,
+    sky=[0x000000,0x1a0838,0x0a1840,140]
+    p=make_project("Star Catcher",pal,im,sprites,actors,rules,sky,msg_col=14,
                         win="GALAXY SAVED! - PRESS FIRE",over="SHIP LOST - PRESS FIRE",songs=[tune])
     p['hud_keep']=True                      # the asteroids turn round under the score
-    S1=art.A["ship"]; S2=art.A["ship2"]; RK=art.A["rock"]; RK2=art.A["rock2"]; U=art.A['ufo']; T2=art.A['star2']
-    fl=("Rocket flicker",tf_flip_from(S2,16)); burn=[4,fl,("Rocket burn",tf_shift(S2,dy=-1))]
-    # the rocket uses the 8 directions: it veers to the side and holds the lean (Once);
-    # left is the right turned round
-    rocket=dict(dirs=True,flip=True,anims={0:([0,4,fl],4,0),4:(burn,4,0),8:([0,("Rocket brake",tf_shift(S1,dy=1)),("Rocket brake 2",tf_shift(S1,dy=2))],6,1),
-                                           6:([("Rocket veer",tf_lean(S2,2)),("Rocket veer 2",tf_lean(S2,3)),("Rocket veer 3",tf_lean(S2,4))],4,1)})
-    rock=dict(anims={0:([1,5,("Asteroid spin 2",tf_hflip(RK)),("Asteroid spin 3",tf_hflip(RK2))],16,0)})
-    animate(p,"sc",{0:rocket,1:rock,2:rock,
-                    3:dict(anims={0:([2,6,("UFO lights 2",tf_row(U,10,"2113113113113112"[2:]+"2113113113113112"[:2]))],8,0)}),
-                    6:dict(anims={0:([3,7,("Star twinkle 2",tf_hflip(T2))],10,2)})})
+    if AGA['on']: scene(p,lambda: scenes.star_catcher(sky),room=66)
+    big=AGA['on']; w,h=(32,32) if big else (16,24)
+    c=Cast(p)
+    # A500 / 600: the rocket and the UFO have 16 colours, the lasers and the rocks 3 a pair, star and bomb are BOBs
+    for grp,kind in (('rocket','hw16'),('ufo','hw16'),('rock','hw3'),('laser','hw3'),('gold','bob'),('bomb','bob')):
+        c.group(grp,'bob' if big else kind,None if big else {'rock':[0xaa7750,0x442a1a,0xeebb88],'laser':[0x33bbff,0x1144aa,0xffffff]}.get(grp))
+    fly=c.seq('rocket',w,h,"Rocket",[cast.rocket(big,k) for k in (1,2,3)])
+    glide=c.seq('rocket',w,h,"Rocket glide",[cast.rocket(big,0)]); veer=c.seq('rocket',w,h,"Rocket veer",[cast.rocket(big,1+k%2,k+1) for k in range(3)])
+    rock=c.seq('rock',w,h,"Asteroid",[cast.asteroid(big,k/6,r=11 if big else 13) for k in range(6)])
+    ufo=c.seq('ufo',w,h,"UFO",[cast.ufo(big,k/4) for k in range(4)])
+    star=c.seq('gold',w,h,"Star",[cast.star(big,k/6) for k in range(6)])
+    bomb=c.seq('bomb',16,24,"Bomb",[cast.bomb(True,k/3) for k in range(3)])
+    bolt=c.seq('laser',16,24,"Laser",[cast.bolt(True,k) for k in (0,2)])
+    c.finish()
+    c.wear(0,{0:(fly,4,0),4:(fly,4,0),8:(glide,6,0),6:(veer,4,1)},box=(12,20) if big else (8,13),stand=False,flip=True,dirs=True)
+    c.wear((1,2),{0:(rock,11,0)},box=(16,18) if big else (12,13),stand=False)
+    c.wear(3,{0:(ufo,7,0)},box=(20,13) if big else None,stand=False)
+    c.wear((4,5),{0:(bolt,3,0)},stand=False); c.wear(6,{0:(star,6,0)},box=(18,18) if big else None,stand=False); c.wear(7,{0:(bomb,4,0)},stand=False)
     return p
 
 # ------------------------------------------------------------------ DODGE BALL
@@ -715,16 +743,24 @@ def dodge_ball():
         bars("Acid line",16),
         bars("Offbeat skank",16),
         bars("",8,"Trill",2,"Hook two",2,"Trill",2,"Hook two",2)])
-    p=make_project("Dodge Ball",pal,im,sprites,actors,rules,[0x300050,0xb02090,0xffa040,118],msg_col=14,
+    sky=[0x300050,0xb02090,0xffa040,118]
+    p=make_project("Dodge Ball",pal,im,sprites,actors,rules,sky,msg_col=14,
                         win="CHAMPION! - PRESS FIRE",over="KNOCKED OUT - PRESS FIRE",songs=[tune])
     p['hud_keep']=True                      # the balls turn round under the score
-    B=art.A['blob']; BA=art.A['ball']; BA2=art.A['ball2']; G2=art.A['gem2']
-    # a ball's spin animation: its two frames, then both turned round
-    def ball(si,s2,nm): return dict(anims={0:([si,s2,(nm+" 3",tf_hflip(BA)),(nm+" 4",tf_hflip(BA2))],8,0)})
-    animate(p,"db",{0:dict(anims={0:([0,("Player breathe",tf_shift(B,dy=-1)),("Player breathe 2",tf_shift(B,dy=-2))],12,2),
-                                   1:([0,4,("Player bounce",tf_shift(B,dy=-1)),4],8,0)}),
-                    1:ball(1,5,"Red ball spin"),2:ball(1,5,"Red ball spin"),3:ball(2,6,"Yellow ball spin"),4:ball(2,6,"Yellow ball spin"),
-                    5:dict(anims={0:([3,7,("Bonus sparkle 2",tf_hflip(G2))],10,0)})})
+    if AGA['on']: scene(p,lambda: scenes.dodge_ball(sky),room=64,captions=[("DODGE THE BALLS!",96,30,1)])
+    big=AGA['on']; w,h=(32,32) if big else (16,24)
+    c=Cast(p); M=cast.Mat
+    for grp,kind,cols in (('player','hw16',None),('red','hw3',[0xff3344,0x661122,0xffffff]),('yellow','hw3',[0xffcc22,0x774400,0xffffcc]),('bonus','bob',None)):
+        c.group(grp,'bob' if big else kind,None if big else cols)
+    B=lambda **k: cast.blob(big,**k)
+    c.add('player',w,h,{"Player":B(),"Player breathe":B(squash=0.7),"Player blink":B(blink=True),"Player squash":B(squash=1.6),"Player stretch":B(squash=-0.9),"Player look":B(look=0.9)})
+    red=c.seq('red',w,h,"Red ball",[cast.ball(big,k/6,cast.RED,M(0x8088a8,0xffffff,0xffffff,0.4)) for k in range(6)])
+    yel=c.seq('yellow',w,h,"Yellow ball",[cast.ball(big,k/6,M(0x905000,0xffc818,0xffffb0,0.4),M(0x702c00,0xe07010,0xffc070,0.4) if not big else M(0x105048,0x20b898,0xb0ffe8,0.4)) for k in range(6)])
+    bon=c.seq('bonus',16,24,"Bonus",[cast.gem(False,k/6,M(0x701080,0xf848e8,0xffe0ff,0.5)) for k in range(6)])
+    c.finish()
+    c.wear(0,{0:(["Player","Player breathe","Player look","Player breathe","Player","Player blink"],12,0),1:(["Player squash","Player","Player stretch","Player"],5,0)},box=(14,16) if big else (11,11),stand=False)
+    c.wear((1,2),{0:(red,5,0)},box=(16,16) if big else (11,11),stand=False); c.wear((3,4),{0:(yel,6,0)},box=(16,16) if big else (11,11),stand=False)
+    c.wear(5,{0:(bon,5,0)},stand=False)
     return p
 
 # ------------------------------------------------------------------ FIREFLY NIGHT (ADAM Pro: BOBs)
@@ -791,21 +827,28 @@ def firefly_night():
         bars("",2,"Root pulse",6,"Walking bass",8),
         bars("Long minor",4,"Minor to major",4,"Long minor",4,"Minor to major",4),
         bars("",4,"Long notes",4,"Arp up",2,"Hook one",2,"Arp down",2,"Hook two",2)],loop_bar=2)
-    p=make_project("Firefly Night",pal,im,sprites,actors,rules,[0x02030c,0x101a48,0x34305e,165],hud_col=1,msg_col=14,sfx=sfx,
+    sky=[0x02030c,0x101a48,0x34305e,165]
+    p=make_project("Firefly Night",pal,im,sprites,actors,rules,sky,hud_col=1,msg_col=14,sfx=sfx,
                    win="THE JAR IS FULL! - PRESS FIRE",over="THE BATS WIN - PRESS FIRE",songs=[tune])
     p.update(title_on=True,title1="FIREFLY NIGHT",title2="PRESS FIRE TO START")
+    # the picture and the cast come before the HUD panel, which takes its colours from the palette
+    if AGA['on']: scene(p,lambda: scenes.firefly_night(sky),room=62,captions=[("CATCH THE FIREFLIES - MIND THE BATS",20,246,1)])
+    big=AGA['on']; w,h=(32,32) if big else (16,24)
+    c=Cast(p)
+    for grp,kind in (('owl','hw16'),('bat','hw16'),('fly','bob')): c.group(grp,'bob' if big else kind)
+    wing=lambda n: [math.cos(k/n*math.tau) for k in range(n)]
+    flap=c.seq('owl',w,h,"Owl flap",[cast.owl(big,-f,bob=-0.9*math.sin(k/6*math.tau)) for k,f in enumerate(wing(6))])
+    hover=c.seq('owl',w,h,"Owl hover",[cast.owl(big,0.35-0.55*f,bob=0.7*f,blink=k==5) for k,f in enumerate(wing(6))])
+    bats=c.seq('bat',w,h,"Bat",[cast.bat(big,-f) for f in wing(6)])
+    glow=c.seq('fly',16,16,"Firefly",[cast.firefly(k) for k in range(4)])
+    c.finish()
     p['hud_keep']=True                      # the fireflies turn round under the wooden panel
     # ADAM Pro: a carved wooden HUD panel, italic amber lettering with a dark shadow
     dress_ui(p,"Wood",3,2,[(1,"SCORE ",2,0,0xffd060,0x301808,5),(2,"LIVES ",29,0,0xffd060,0x301808,1),
                          (0,"FIREFLY NIGHT",14,1,0xf0e0b0,0x301808,0)])
-    O=art.A['ff_owl']; O2=art.A['ff_owl2']; BT=art.A['ff_bat']; BT2=art.A['ff_bat2']; F=art.A['ff_fly']
-    bat=dict(anims={0:([2,5,("Bat rise",tf_shift(BT,dy=-1)),("Bat flap rise",tf_shift(BT2,dy=-1))],6,0)})
-    specs={0:dict(anims={0:([0,("Owl hover",tf_shift(O,dy=-1)),("Owl hover 2",tf_shift(O,dy=-2))],14,2),
-                         1:([0,3,("Owl glide",tf_shift(O,dy=-1)),("Owl flap high",tf_shift(O2,dy=-1))],6,0)}),
-           1:bat,2:bat,3:bat}
-    for i in range(4,len(p['actors'])):
-        specs[i]=dict(anims={0:([1,4,("Firefly glow",tf_hflip(F))],p['actors'][i]['anim_rate'],0)})
-    animate(p,"ff",specs)
+    c.wear(0,{0:(hover,9,0),1:(flap,4,0)},box=(16,20) if big else (10,15),stand=False)
+    c.wear((1,2,3),{0:(bats,4,0)},box=(16,12) if big else (10,8),stand=False)
+    for k in range(4,len(p['actors'])): c.wear(k,{0:(glow,4+k%3,0)},stand=False)
     return p
 
 # ------------------------------------------------------------------ helpers
@@ -1340,7 +1383,7 @@ def shot(p):
         for k,yy in enumerate(rows):
             for xx in range(sw):
                 v=s['px'][yy*sw+xx]
-                if v and 0<=ax+xx<W and 0<=ay+k<H: im.putpixel((ax+xx,ay+k),rgb(q(oc[v-1])))
+                if v and 0<=ax+xx<W and 0<=ay+k<H: im.putpixel((ax+xx,ay+k),rgb(oc[v-1] if aga else q(oc[v-1])))
     return im
 
 # saves the first screen to <shots>/<name>.png (default datafiles/examples/shots, the Home page) and a 2x copy as fn
@@ -1357,11 +1400,7 @@ PRIVATE={'pillar_run'}
 # the examples' flat-coloured actors get light from the upper left (shade.py): a shine and a
 # dithered shadow on round bodies ('round'), a lit rim and a shadow edge on others ('edge')
 R_=dict(mode='round'); E_=dict(mode='edge')
-SHADE={'dodge_ball':{'Player':R_,'Red 1':R_,'Red 2':R_,'Yellow 1':R_,'Yellow 2':R_},
-       'dig_deep':{'Slime 1':R_,'Slime 2':R_,'Rock':R_},
-       'torchlight':{'Hopper':R_},
-       'star_catcher':{'Asteroid 1':R_,'Asteroid 2':R_,'UFO':E_},
-       'deep_dive':{}}
+SHADE={}
 
 if __name__=='__main__':
     OUT=os.path.join(HERE,'out'); os.makedirs(OUT,exist_ok=True)
@@ -1384,6 +1423,7 @@ if __name__=='__main__':
         p=make()
         aga_end()
         if fn in SHADE: shade.shade_actors(p,SHADE[fn])     # round, lit bodies for the flat sprites
+        p.pop('_avoid',None)
         auto_groups(p)
         merge_rules(p)
         name=fn
