@@ -72,6 +72,8 @@ function find_build_static()
     find_put(_l, "Show lives", "", WS_HOME, "home", 0, "home_showlives", "hud");
     find_put(_l, "Score colour", "", WS_HOME, "home", 0, "home_hudcol", "hud text color");
     find_put(_l, "Message colour", "game over, win and message boxes", WS_HOME, "home", 0, "home_msgcol", "text color dialog box");
+    find_put(_l, "Actors stay out of the HUD", "they turn round or stop at its edge", WS_HOME, "home", 0, "home_hudkeep", "sprites over score overlap bounce panel top edge border keep behind");
+    find_put(_l, "High scores", "the five best, with three letters each", WS_HOME, "home", 0, "home_hiscore", "hiscore table best top five name initials letters leaderboard record");
     find_put(_l, "Game over message", "", WS_HOME, "home", 0, "home_over", "lose text end");
     find_put(_l, "Win message", "", WS_HOME, "home", 0, "home_win", "you win text end finish");
     find_put(_l, "Interface size", "bigger or smaller buttons and text", WS_HOME, "home", 0, "home_scale", "ui scale zoom 4k font big small");
@@ -85,6 +87,7 @@ function find_build_static()
     find_put(_l, "Gradient tool", "dithered blends", WS_BACKDROP, "bd", 0, "bd_tool_6", "dither bayer blend shade");
     find_put(_l, "Number of colours", "of the backdrop", WS_BACKDROP, "bd", 0, "bd_depth", "bitplanes depth 16 32 64 128 palette");
     find_put(_l, "Copper sky", "a smooth gradient behind the backdrop", WS_BACKDROP, "bd", 1, "bd_tab_sky", "sunset raster rainbow gradient color neon lava");
+    find_put(_l, "Colour cycling", "moving water, lava and lights from a few colours", WS_BACKDROP, "bd", 3, "bd_tab_cyc", "color cycle animated palette water waterfall lava fire lights deluxe paint range rainbow neon");
     find_put(_l, "Palettes", "extra colours for night, a red alert, each level", WS_BACKDROP, "bd", 2, "bd_tab_pals", "palette switch fade named night colours colors");
     find_put(_l, "Tile map", "draw the world: tile worlds and shoot 'em up maps", WS_TILES, "tile", 0, "tile_tab_0", "tiles page world map level scroll platform");
     find_put(_l, "The game plays on", "the backdrop, a tile world or a shoot 'em up map", WS_TILES, "tile", 0, "tile_world", "switch tile world on shmup map scrolling");
@@ -169,6 +172,7 @@ function find_build_static()
     find_put(_l, "God mode", "test without losing lives", WS_BUILD, "", 0, "build_god", "cheat invincible test skip level");
     find_put(_l, "Keyboard keys", "which keys move and fire", WS_BUILD, "", 0, "build_keys_reset", "controls keys wasd cursor joystick remap");
     find_put(_l, "Joystick or pad", "", WS_BUILD, "", 0, "build_pad", "controller gamepad cd32");
+    find_put(_l, "P pauses the game", "", WS_BUILD, "", 0, "build_pause", "pause stop freeze wait break key");
     find_put(_l, "A steady 25 frames a second", "", WS_BUILD, "", 0, "build_steady25", "slow fps speed smooth frame rate");
     find_put(_l, "Level music on a second disk", "", WS_BUILD, "", 0, "build_disk2", "two disks disk 2 memory space");
     find_put(_l, "What's new", "the changes in this ADAM", -3, "", 0, "", "changelog release notes version update news");
@@ -545,7 +549,7 @@ function find_scroll_of(_id)
         if (string_pos("bd_pal", _id) == 1) { return "bd_pals"; }
         if (string_pos("bd_tab", _id) == 0) { return "bd_tools"; }
     }
-    if (_id == "home_name" || _id == "home_lives" || _id == "home_hudrow" || _id == "home_health" || _id == "home_showscore" || _id == "home_showlives" || _id == "home_hudcol" || _id == "home_msgcol" || _id == "home_over" || _id == "home_win") { return "home_set"; }
+    if (_id == "home_name" || _id == "home_lives" || _id == "home_hudrow" || _id == "home_health" || _id == "home_showscore" || _id == "home_hiscore" || _id == "home_hudkeep" || _id == "home_showlives" || _id == "home_hudcol" || _id == "home_msgcol" || _id == "home_over" || _id == "home_win") { return "home_set"; }
     return "";
 }
 

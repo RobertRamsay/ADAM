@@ -165,7 +165,7 @@ function backdrop_text_char(_ch)
 
 /// Draws and runs the Backdrop page inside (_x1, _y1)-(_x2, _y2), in UI pixels: the 320 x 256 canvas
 /// on the left (zoom bd_zoom, 0 = fit; pan bd_pan_x / bd_pan_y in backdrop pixels) and the tools panel
-/// on the right with three tabs (bd_panel 0 Paint, 2 Palettes, 1 Copper sky). Painting writes
+/// on the right with four tabs (bd_panel 0 Paint, 2 Palettes, 3 Cycling, 1 Copper sky). Painting writes
 /// proj.pixels through the backdrop_* helpers (bd_buf, then upload - see scr_gfx); the disk writer
 /// turns proj.pixels into bitplanes (data block header offset 36, planes).
 /// bd_tool: 0 brush, 1 line, 2 box, 3 fill, 4 text, 5 pick, 6 gradient.
@@ -428,10 +428,10 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
     ui_panel(_px, _y1, _x2, _y2, "");
     var _fx = _px + 20;
     var _fw = _rw - 40;
-    var _tabw = floor((_rw - 28) / 3);
-    if (ui_tab("bd_tab_paint", _px + 14, _y1 + 10, _tabw, 30, "Paint", bd_panel == 0, "Paint|Tools, palette and picture import for the backdrop.")) { bd_panel = 0; }
-    if (ui_tab("bd_tab_pals", _px + 14 + _tabw, _y1 + 10, _tabw, 30, "Palettes", bd_panel == 2, "Palettes|Extra palettes that change some of the backdrop's colours - night, dusk, a red alert. A rule switches to one (it can fade), and each level can start with one.")) { bd_panel = 2; }
-    if (ui_tab("bd_tab_sky", _px + 14 + 2 * _tabw, _y1 + 10, _tabw, 30, "Copper sky", bd_panel == 1, "Copper sky|The classic Amiga trick: the copper changes colour 0 on every line, giving a smooth sky behind the backdrop for free.")) { bd_panel = 1; }
+    if (ui_tab("bd_tab_paint", _px + 10, _y1 + 10, 54, 30, "Paint", bd_panel == 0, "Paint|Tools, palette and picture import for the backdrop.")) { bd_panel = 0; }
+    if (ui_tab("bd_tab_pals", _px + 64, _y1 + 10, 78, 30, "Palettes", bd_panel == 2, "Palettes|Extra palettes that change some of the backdrop's colours - night, dusk, a red alert. A rule switches to one (it can fade), and each level can start with one.")) { bd_panel = 2; }
+    if (ui_tab("bd_tab_cyc", _px + 142, _y1 + 10, 72, 30, "Cycling", bd_panel == 3, "Colour cycling|Colours that move round by themselves: flowing water, glowing lava, chasing lights. The picture stays as it is, so it costs the Amiga almost nothing.")) { bd_panel = 3; }
+    if (ui_tab("bd_tab_sky", _px + 214, _y1 + 10, 106, 30, "Copper sky", bd_panel == 1, "Copper sky|The classic Amiga trick: the copper changes colour 0 on every line, giving a smooth sky behind the backdrop for free.")) { bd_panel = 1; }
     if (bd_panel == 1)
     {
         backdrop_sky_panel(_fx, _y1 + 56, _fw, _y2);
@@ -440,6 +440,11 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
     if (bd_panel == 2)
     {
         backdrop_pals_panel(_px, _fx, _y1 + 56, _fw, _x2, _y1, _y2);
+        return;
+    }
+    if (bd_panel == 3)
+    {
+        backdrop_cycle_panel(_px, _fx, _y1 + 56, _fw, _x2, _y1, _y2);
         return;
     }
     // the paint tools scroll when the window is too short to show them all
@@ -600,6 +605,140 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
         bd_show_hills = ui_toggle("bd_hills", _fx, _y, "Show level hills", bd_show_hills, "Show hills|Draws the hills of the level selected on the Levels page over the backdrop, as the game will.");
     }
     ui_scroll_end("bd_tools", _px + 6, _y1 + 50, _x2 - 6, _y2 - 8, _tools_h);
+}
+
+/// The steps a second of each speed in global.CYCLE_RATES
+function cycle_rate_names()
+{
+    var _n = [];
+    for (var i = 0; i < array_length(global.CYCLE_RATES); i++)
+    {
+        var _s = round(50 / global.CYCLE_RATES[i]);
+        if (_s == 1) { array_push(_n, "1 step a second"); }
+        else { array_push(_n, string(_s) + " steps a second"); }
+    }
+    return _n;
+}
+
+/// Colour cycling (right panel, "Cycling" tab): the canvas plays the cycles (pal_strip_surface)
+function backdrop_cycle_panel(_px, _fx, _y, _fw, _x2, _y1, _y2)
+{
+    var _n = pal_count();
+    var _nc = array_length(proj.cycles);
+    bd_cyc_sel = clamp(bd_cyc_sel, 0, max(0, _nc - 1));
+    var _used = cycles_used(proj, _n);
+    var _intro = "Pick a run of colours that sit next to each other in the palette. In the game each one takes the next one's colour, round and round, so anything painted with them moves: water, lava, lights. Tiles too.";
+    var _tip = "How to paint it: give the run its shades on the Paint tab, then paint stripes with them in order. The Gradient tool with 'Colours between' on does it in one drag. For a smooth loop, let the shades go up and come back down again.";
+    draw_set_font(global.f_small);
+    var _ih = ceil(ui_sh_ext(_intro, _fw));
+    var _th = ceil(ui_sh_ext(_tip, _fw));
+    var _content = _ih + 16 + _nc * 36 + 46 + _th + 24;
+    if (_nc > 0) { _content += 44 + 62 + 62 + 62 + 40 + 60; }
+    var _off = ui_scroll_begin("bd_cycs", _px + 6, _y1 + 50, _x2 - 6, _y2 - 8, _content);
+    _y -= _off;
+    ui_text_wrap(_fx, _y, _intro, global.TH.text_dim, _fw, global.f_small, 1);
+    _y += _ih + 16;
+    for (var k = 0; k < _nc; k++)
+    {
+        var _st = BTN_GHOST;
+        if (bd_cyc_sel == k) { _st = BTN_ACCENT; }
+        if (ui_button("bd_cyc_row_" + string(k), _fx, _y, _fw, 30, "Colours " + string(proj.cycles[k].from) + " to " + string(proj.cycles[k].to), "Colour cycle|Click to change this one below.", _st)) { bd_cyc_sel = k; }
+        _y += 36;
+    }
+    var _bw = floor((_fw - 8) / 2);
+    if (_nc < CYCLE_MAX && _n > 2)
+    {
+        if (ui_button("bd_cyc_new", _fx, _y, _bw, 32, "New cycle", "New cycle|Adds a run of four colours, from the colour picked on the Paint tab when it is free. Up to " + string(CYCLE_MAX) + ", each with its own speed.", BTN_NORMAL))
+        {
+            // the first free run of 4 (or fewer) colours, looking from the picked colour on
+            var _best = 1;
+            var _bn = 0;
+            for (var s = 0; s < _n - 1; s++)
+            {
+                var _a = 1 + ((max(1, bd_sel) - 1 + s) mod (_n - 1));
+                var _len = 0;
+                while (_len < 4 && _a + _len < _n && !cycles_have(_used, _a + _len)) { _len += 1; }
+                if (_len > _bn)
+                {
+                    _bn = _len;
+                    _best = _a;
+                }
+            }
+            if (_bn < 2) { toast("Every colour is in a cycle already", 1); }
+            else
+            {
+                undo_mark("cycnew" + string(current_time));
+                array_push(proj.cycles, cycle_new(_best, _best + _bn - 1));
+                bd_cyc_sel = _nc;
+                proj_dirty = true;
+            }
+        }
+    }
+    if (_nc > 0)
+    {
+        if (ui_button("bd_cyc_del", _fx + _bw + 8, _y, _bw, 32, "Delete", "Delete cycle|These colours stay still again. You can Undo this.", BTN_DANGER))
+        {
+            undo_mark("cycdel" + string(current_time));
+            array_delete(proj.cycles, bd_cyc_sel, 1);
+            _nc -= 1;
+            bd_cyc_sel = clamp(bd_cyc_sel, 0, max(0, _nc - 1));
+            proj_dirty = true;
+        }
+    }
+    _y += 46;
+    if (_nc > 0)
+    {
+        var _c = proj.cycles[bd_cyc_sel];
+        // the run itself, as it is on the screen now
+        var _cnt = max(1, _c.to - _c.from + 1);
+        var _play = [];
+        if (bd_cyc_play) { _play = _used; }
+        for (var q = 0; q < _cnt; q++)
+        {
+            var _col = pal_col(cycles_source(_play, _c.from + q));
+            draw_rectangle_colour(_fx + floor(q * _fw / _cnt), _y, _fx + floor((q + 1) * _fw / _cnt) - 1, _y + 27, _col, _col, _col, _col, false);
+        }
+        ui_rrect_line(_fx, _y, _fx + _fw, _y + 28, 4, global.TH.panel_edge, 0.8, 1);
+        _y += 44;
+        ui_heading(_fx, _y, "First colour");
+        ui_heading(_fx + _bw + 8, _y, "Last colour");
+        var _a2 = ui_colour_drop("bd_cyc_from", _fx, _y + 18, _bw, 32, _c.from, "First colour|Where the run begins. Colour 0 stays still: it is the border and the sky.");
+        var _b2 = ui_colour_drop("bd_cyc_to", _fx + _bw + 8, _y + 18, _bw, 32, _c.to, "Last colour|Where the run ends. Every colour from the first to this one moves.");
+        if ((_a2 != _c.from || _b2 != _c.to) && _c.to < _n)
+        {
+            undo_mark("cyccol" + string(bd_cyc_sel));
+            var _run = cycle_new(_a2, _b2);
+            _c.from = _run.from;
+            _c.to = _run.to;
+            proj_dirty = true;
+        }
+        _y += 62;
+        ui_heading(_fx, _y, "Speed");
+        var _ri = 0;
+        for (var r = 0; r < array_length(global.CYCLE_RATES); r++)
+        {
+            if (global.CYCLE_RATES[r] <= _c.rate) { _ri = r; }
+        }
+        var _rn = ui_dropdown("bd_cyc_rate", _fx, _y + 18, _fw, 32, cycle_rate_names(), _ri, "Speed|How many times a second the colours move one place on. A big area looks better slow.");
+        if (_rn != _ri) { set_val(_c, "rate", global.CYCLE_RATES[_rn], "cycrate"); }
+        _y += 62;
+        ui_heading(_fx, _y, "Direction");
+        var _di = 0;
+        if (_c.back) { _di = 1; }
+        var _dn = ui_dropdown("bd_cyc_dir", _fx, _y + 18, _fw, 32, ["Up the palette", "Down the palette"], _di, "Direction|Which way the colours move. Stripes painted from the first colour to the last seem to flow towards the last one with 'Up the palette'.");
+        if (_dn != _di) { set_val(_c, "back", _dn == 1, "cycdir"); }
+        _y += 62;
+        bd_cyc_play = ui_toggle("bd_cyc_play", _fx, _y, "Play it here", bd_cyc_play, "Play it here|Shows the backdrop moving as in the game while this tab is open. It is only for the editor: the game always plays it.");
+        _y += 40;
+        var _w = "";
+        if (array_length(_used) < _nc) { _w = "A run needs two or more colours the backdrop has, and none that another cycle uses. The one that breaks this is left out of the game."; }
+        else if (cycles_have(_used, proj.hud_colour)) { _w = "The score's colour is in a cycle, so the score changes colour too."; }
+        else if (cycles_have(_used, proj.msg_colour)) { _w = "The message colour is in a cycle, so messages change colour too."; }
+        if (_w != "") { ui_text_wrap(_fx, _y, _w, global.TH.warn, _fw, global.f_small, 1); }
+        _y += 60;
+    }
+    ui_text_wrap(_fx, _y, _tip, global.TH.text_faint, _fw, global.f_small, 1);
+    ui_scroll_end("bd_cycs", _px + 6, _y1 + 50, _x2 - 6, _y2 - 8, _content);
 }
 
 /// Named palettes (right panel, "Palettes" tab): the canvas shows the one picked

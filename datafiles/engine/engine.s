@@ -57,7 +57,7 @@
 ;     end / text      end_screen, wait_fire, the engine's texts and font, message boxes
 ;                     act_dialog / dl_*, variables vars_reset .. act_vrnd, level_text, centre_text, big_text
 ;     helpers         actor_rec, rand
-;     palettes        pal_ncol, level_pal, pal_switch, pal_tick
+;     palettes        pal_ncol, level_pal, pal_switch, pal_tick; colour cycling: cyc_* (after setcol)
 ;     copper sky      build_grad, rgb12
 ;     music / disk 2  init_music, music_play, disk2_init .. decode_track (own
 ;                     floppy loader), music_stop, level_music, play_sfx
@@ -84,7 +84,9 @@ H_VERSION   equ 4
 H_FLAGS     equ 6          ; bit 0 = AGA machine; test copies (God mode, Test a level): bit 1 lives never
                            ; run out, bit 2 F8 ends the level; high byte = the level to start on (0 = title, level 1);
                            ; bit 3 = a steady 25 frames a second (mainloop: every frame takes two);
-                           ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more
+                           ; bit 4 = 16-colour sprites (version 31): H_SPRCOL goes on with 3 longs more;
+                           ; bit 5 = P pauses the game (pause_tick); bit 6 = high scores (hi_scores);
+                           ; bit 7 = actors keep out of the HUD (hud_area, hud_keep)
 H_DEPTH     equ 8          ; backdrop bitplanes 1..8
 H_NACT      equ 10
 H_NRULE     equ 12
@@ -131,6 +133,8 @@ LG_VARS     equ 60         ; VAR_MAX words (version 29, only then): the value ea
 LG_SPD      equ 56         ; long (version 26): offset of the level speeds table (LSP_*), 0 = every level uses A_SPD
 LG_BOSS     equ 76         ; long (version 30): offset of the boss table (BO_*), 0 = no bosses
 LG_KEY2     equ 80         ; 2 raw key codes (version 32, only then): the second button's keys; $ff = none
+                           ;   then a word: 1 = nothing uses the second button (a version 33 block without one)
+LG_CYC      equ 84         ; long (version 33, only then): offset of the colour cycles (CY_*)
 LG_SIZE     equ 60
 ; boss table: a word (how many, up to MAX_ACT), then for each, in actor order:
 BO_ACT      equ 0          ; word: the actor
@@ -195,6 +199,8 @@ VC_IS       equ 0          ; is / 1 is at least / 2 is below / 3 is not / 4 is a
 
 ; DO 51 shake the screen: target = tenths of a second (1..50), value = X << 8 | Y, pixels
 ; (0..SHAKE_MAX each). No version change, no header field.
+HI_N        equ 5          ; high scores kept (v_hitab)
+HI_SIZE     equ 8
 SHAKE_MAX   equ 8          ; never more than the smallest HUD strip's lines, or the 16 spare pixels
                            ; of a tile world's picture / 2 (shake_tick)
 
@@ -240,6 +246,14 @@ PS_N        equ 0          ; word: named palettes
 PS_LEVEL    equ 2          ; 10 bytes: the palette each level starts with
 PS_OFFS     equ 12         ; PS_N longs: offset of each palette - a word count, then
                            ; { colour index word, 0 word, $00RRGGBB long } each
+; colour cycling (version 33, LG_CYC): a word count (up to CYC_MAX), then these: a run of
+; backdrop colours whose colours move one place on every CY_RATE frames, round and round
+CYC_MAX     equ 4
+CY_LO       equ 0          ; the first colour (never 0)
+CY_N        equ 2          ; how many (2 or more)
+CY_RATE     equ 4          ; frames for a step
+CY_BACK     equ 6          ; 0 = up the palette, 1 = down it
+CY_SIZE     equ 8
 PAL_FADE    equ 128        ; colours a palette can change (the A1200 backdrop's 128)
 
 ; title and end screens (version 27, H_SCREENS): one picture sheet with its own
@@ -655,7 +669,7 @@ v_score     rs.l 1
 v_bg        rs.l 1
 v_pfade     rs.w 1         ; palette fade: frames left, 0 = none
 v_pftot     rs.w 1         ; and how many it takes
-v_cophold   rs.w 1         ; setcol: the caller holds the copper (AGA with a copper sky)
+v_palout    rs.w 1         ; 1 = v_colhi / v_collo have colours the registers do not (pal_flush)
 v_d2song    rs.w 1         ; disk 2: the song in the buffer, -1 = none
 v_d2map     rs.l 1         ; disk 2: the level map in the map buffer (its table entry, bit 31 set), -1 = none
 v_d2drv     rs.w 1         ; the drive disk 2 was last found in, -1 = not yet
@@ -663,6 +677,13 @@ v_dcyl      rs.w 4         ; each drive's head: cylinder, -1 = not known
 v_curpal    rs.l PAL_FADE  ; the backdrop colours shown now
 v_frompal   rs.l PAL_FADE  ; a fade goes from these ...
 v_tgtpal    rs.l PAL_FADE  ; ... to these
+v_cyc       rs.l 1         ; colour cycles: their list (CY_*, after its count), 0 = none
+v_cycnum    rs.w 1         ;   how many
+v_cycw      rs.w CYC_MAX   ;   frames until each one's next step
+v_cyco      rs.w CYC_MAX   ;   how many places it has moved
+v_cycmap    rs.b PAL_FADE  ;   1 = this colour is in one: only cyc_put sets it
+v_colhi     rs.w PAL_FADE  ; what each backdrop colour's register holds, or is to hold: $0RGB
+v_collo     rs.w PAL_FADE  ;   and the low nibbles (AGA)
 v_rand      rs.l 1
 v_logic     rs.l 1         ; logic block address (LG_*), 0 = none
 v_counter   rs.w 1         ; DO 32 adds one, WHEN 21 fires at n and starts it again
@@ -792,6 +813,9 @@ v_platm     rs.l 1         ;   ... of those, the ones shown this frame (plat_sav
 v_colall    rs.l 1         ; bit per column actor (A_CARRY CARRY_COL; col_walls)
 v_solall    rs.l 1         ; bit per solid actor (A_CARRY CARRY_SOLID; solid_walls)
 v_swb       rs.w 4         ; solid_walls: the wall being tested - left, right, top, bottom
+v_hudkeep   rs.w 1         ; 1 = actors keep out of the HUD: between these two lines
+v_ytop      rs.w 1         ;   0, or the line under a HUD at the top
+v_ybot      rs.w 1         ;   256, or the first line of one at the bottom
 v_colbot    rs.w 1         ; the line columns stand on: 256, or the top of a HUD in the bottom half (and of
                            ;   the boss row above the standard one)
 v_bext      rs.w 1         ; bob_blit: rows of column under the frame
@@ -864,6 +888,12 @@ v_bossoff   rs.w 1         ;   frames until its bar goes when it is out of view
 v_bossmet   rs.l 1         ; bit per boss: it has been on the screen and is still shown (the fight is on)
 v_bossmus   rs.w 1         ; the boss song that was started, -1 = none
 v_bossrul   rs.w 1         ;   1 = a rule has played or stopped music since: its choice stays
+v_hitab     rs.b HI_SIZE*HI_N ; the high scores, best first: score (long, 0 = nobody yet), 3 letters, 0
+v_hiname    rs.b 4         ;   the last name entered, 0 = none yet
+v_hirep     rs.w 1         ;   frames until a held up / down moves on by itself
+v_paused    rs.w 1         ; 1 = the game is paused (pause_tick)
+v_pmus      rs.w 1         ;   1 = pausing stopped the music (it was not paused by a rule already)
+v_paud      rs.w 1         ;   the audio channels that were playing (DMACON bits 0..3)
 v_shake     rs.w 1         ; DO 51 shake the screen: frames left, 0 = still
 v_shlen     rs.w 1         ;   frames it lasts
 v_shampx    rs.w 1         ;   pixels it moves across at first (SHAKE_MAX at most)
@@ -917,8 +947,8 @@ in_super:   move.w  #$2700,sr               ; mask all CPU interrupts while taki
             jsr     (a1)
             move.w  #$c000,$9a(a6)          ; INTENA master on (only EXTER is enabled)
             move.w  #$2000,sr               ; supervisor, CPU interrupts allowed
-            bsr     init_music
-            bsr     disk2_init
+            bsr     init_music_l
+            bsr     disk2_init_l
             bsr     init_display
             bsr     hit_masks
 
@@ -983,11 +1013,11 @@ title_text: move.l  v_game(a5),d0
             beq.s   .r
             lea     G_TITLE1(a0),a0
             moveq   #72,d2
-            bsr     big_text
+            bsr     big_text_l
             move.l  v_game(a5),a0
             lea     G_TITLE2(a0),a0
             moveq   #16,d2
-            bsr     centre_text
+            bsr     centre_text_l
             moveq   #1,d0
 .r          rts
 
@@ -1001,7 +1031,7 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     tiles_off
             bsr     hide_sprites
             bsr     restore_backdrop
-            bsr     level_disk2             ; this level's song from disk 2, if it lives there
+            bsr     level_disk2_l           ; this level's song from disk 2, if it lives there
             tst.w   v_lcdone(a5)            ; a level was just finished: screen 2 (level
             beq.s   .card                   ; complete), when there is a picture, instead of the card
             move.w  #0,v_lcdone(a5)
@@ -1013,10 +1043,10 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     level_text              ; its text: the card's ("LEVEL 3", press fire)
             lea     v_text(a5),a0
             moveq   #88,d2
-            bsr     big_text
+            bsr     big_text_l
             lea     str_fire(pc),a0
             moveq   #16,d2
-            bsr     centre_text
+            bsr     centre_text_l
 .lcw        bsr     wait_fire
             bsr     scr_close
             bsr     restore_backdrop
@@ -1029,10 +1059,10 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
             bsr     level_text              ; "LEVEL 3" in big letters
             lea     v_text(a5),a0
             moveq   #88,d2
-            bsr     big_text
+            bsr     big_text_l
             lea     str_fire(pc),a0
             moveq   #16,d2
-            bsr     centre_text
+            bsr     centre_text_l
             bsr     wait_fire
             bsr     restore_backdrop
 ; Level v_level starts (also straight from level_card when there are no level
@@ -1042,7 +1072,7 @@ level_card: lea     -128(a5),a7             ; a5 = V+128 (stack_top is too far f
 ; rules. Falls into mainloop.
 level_start:
             move.w  #0,v_dlpre(a5)
-            bsr     level_pal               ; this level's palette, at once
+            bsr     level_pal_l             ; this level's palette, at once
             bsr     init_actors
             bsr     boss_hush               ; (a boss's song does not go on into this level)
             bsr     boss_reset
@@ -1121,6 +1151,9 @@ init_display:
             move.w  #0,v_btn2(a5)
             cmp.w   #32,H_VERSION(a4)
             blo.s   .nob2
+            move.l  d0,a0
+            tst.w   LG_KEY2+2(a0)
+            bne.s   .nob2
             move.w  #1,v_btn2(a5)
             move.w  #$ff00,$34(a6)          ; POTGO: the button lines pulled high (a press pulls one low)
 .nob2       cmp.w   #30,H_VERSION(a4)
@@ -1130,7 +1163,7 @@ init_display:
             beq.s   .nobos
             add.l   a4,d1
             move.l  d1,v_bosstab(a5)
-.nobos
+.nobos      bsr     cyc_init
             lea     font(pc),a0                 ; text: the built-in font, no shadow
             move.l  a0,v_font(a5)
             move.w  #-1,v_shadow(a5)
@@ -1177,7 +1210,8 @@ init_display:
             subq.w  #1,d1
 .cb8        lsl.w   #3,d1
             move.w  d1,v_colbot(a5)
-.cbt        move.l  H_TILES(a4),d1
+.cbt        bsr     hud_area
+            move.l  H_TILES(a4),d1
             beq     .notile
             lea     0(a4,d1.l),a0
             move.l  a0,v_tiles(a5)
@@ -1569,6 +1603,7 @@ draw_terrain:
 ; colour 0 into v_bg, and stops any fade (v_pfade 0).
 ; In: a4, a5. Changes d0-d6, a0, a2. Called by game_restart.
 init_palette:
+            bsr     cyc_reset
             move.w  #0,v_pfade(a5)          ; the colours shown now: the main palette
             bsr     pal_ncol                ; d5 = colours a palette can change (at most PAL_FADE)
             move.l  H_PAL(a4),d0
@@ -1906,7 +1941,10 @@ clear_state:
 ;  d0.w = colour index 0..255   d1.l = $00RRGGBB
 ; ============================================================================
 setcol:
-            movem.l d0-d4,-(sp)
+            cmp.w   #PAL_FADE,d0
+            bhs.s   .nt
+            bsr     coltab                  ; (so that pal_flush writes the same again)
+.nt         movem.l d0-d4,-(sp)
             move.w  d0,d2
             and.w   #31,d2
             add.w   d2,d2
@@ -1930,8 +1968,6 @@ setcol:
             bra.s   .done
 .aga        tst.l   H_GRAD(a4)              ; the copper sky writes BPLCON3 on every
             beq.s   .bank                   ; line: hold the copper while we use it
-            tst.w   v_cophold(a5)
-            bne.s   .bank
             move.w  #$0080,$96(a6)          ; DMACON: copper off (it keeps its place)
 .bank       move.w  d0,d3                   ; bank select
             lsr.w   #5,d3
@@ -1956,19 +1992,278 @@ setcol:
             move.w  #$0c00,$106(a6)
             tst.l   H_GRAD(a4)
             beq.s   .done
-            tst.w   v_cophold(a5)
-            bne.s   .done
             move.w  #$8080,$96(a6)          ; copper on again
 .done       movem.l (sp)+,d0-d4
+            rts
+
+; Many colours at once (palette fades, colour cycling) are worked out first, into v_colhi /
+; v_collo, and pal_flush then writes them all in a few lines at the start of the next frame.
+; With setcol for each the copper was held for a third of a screen on AGA with a copper sky:
+; past the top of the frame, so the bitplane pointers came late and the picture rolled down.
+; coltab: backdrop colour d0.w (0..PAL_FADE - 1) = d1 ($00RRGGBB), for pal_flush. Keeps all registers
+coltab:     movem.l d0/d2-d3/a0,-(sp)
+            lea     v_colhi(a5),a0
+            add.w   d0,d0
+            add.w   d0,a0
+            move.l  d1,d2
+            lsr.l   #8,d2
+            move.w  d2,d3
+            and.w   #$00f0,d3               ; green
+            lsr.w   #4,d2
+            and.w   #$0f00,d2               ; red
+            or.w    d3,d2
+            move.w  d1,d3
+            lsr.w   #4,d3
+            and.w   #$000f,d3               ; blue
+            or.w    d3,d2
+            move.w  d2,(a0)
+            move.l  d1,d2
+            lsr.l   #8,d2
+            and.w   #$0f00,d2               ; the same of the low nibbles
+            move.w  d1,d3
+            lsr.w   #4,d3
+            and.w   #$00f0,d3
+            or.w    d3,d2
+            move.w  d1,d3
+            and.w   #$000f,d3
+            or.w    d3,d2
+            move.w  d2,v_collo-v_colhi(a0)
+            move.w  #1,v_palout(a5)
+            movem.l (sp)+,d0/d2-d3/a0
+            rts
+
+; Writes the backdrop colours to their registers when some have changed. Not colour 0: with a
+; copper sky it is the border's too, and what changes it writes it. Called just after wait_vbl
+; (frame, wait_fire ...). Nothing while a title / end screen's picture has its own colours.
+; Keeps all registers
+pal_flush:  tst.w   v_palout(a5)
+            beq     .r
+            tst.w   v_scron(a5)
+            bne     .r
+            movem.l d0-d5/a0-a2,-(sp)
+            move.w  #0,v_palout(a5)
+            bsr     pal_ncol                ; d5 = colours
+            lea     v_colhi(a5),a0
+            btst    #0,H_FLAGS+1(a4)
+            bne.s   .aga
+            addq.l  #2,a0
+            lea     $182(a6),a1
+            subq.w  #2,d5
+            bmi.s   .out
+.o          move.w  (a0)+,(a1)+
+            dbf     d5,.o
+            bra.s   .out
+.aga        tst.l   H_GRAD(a4)              ; the copper sky writes BPLCON3 too
+            beq.s   .nh
+            move.w  #$0080,$96(a6)
+.nh         move.w  #$0c00,d3               ; BPLCON3: bank 0
+            moveq   #2,d2                   ; d2 = the bank's first colour x 2 (0 is left out)
+.bank       moveq   #32,d4
+            cmp.w   d4,d5
+            bhs.s   .n
+            move.w  d5,d4
+.n          sub.w   d4,d5
+            move.w  d2,d0
+            lsr.w   #1,d0
+            sub.w   d0,d4
+            subq.w  #1,d4                   ; d4 = colours of this bank - 1
+            move.w  d3,$106(a6)
+            lea     $180(a6),a1
+            add.w   d2,a1
+            lea     0(a0,d2.w),a2
+            move.w  d4,d0
+.h          move.w  (a2)+,(a1)+
+            dbf     d0,.h
+            move.w  d3,d0
+            or.w    #$0200,d0               ; LOCT
+            move.w  d0,$106(a6)
+            lea     $180(a6),a1
+            add.w   d2,a1
+            lea     v_collo-v_colhi(a0),a2
+            add.w   d2,a2
+.l          move.w  (a2)+,(a1)+
+            dbf     d4,.l
+            lea     64(a0),a0
+            moveq   #0,d2
+            add.w   #$2000,d3
+            tst.w   d5
+            bne.s   .bank
+            move.w  #$0c00,$106(a6)
+            tst.l   H_GRAD(a4)
+            beq.s   .out
+            move.w  #$8080,$96(a6)
+.out        movem.l (sp)+,d0-d5/a0-a2
+.r          rts
+
+; ----------------------------------------------------------------------------
+; Colour cycling (version 33, LG_CYC; Backdrop page, Cycling tab): the colours of a run of
+; palette numbers move round, as Deluxe Paint's. v_curpal keeps every colour in its own place
+; (fades and named palettes work on that); only the colour registers are moved, by v_cyco
+; places, so pal_tick leaves v_cycmap's colours to cyc_put. pal_flush writes them next frame.
+; ----------------------------------------------------------------------------
+; Once, from init_display: the list and v_cycmap. Changes d1, d2, a0, a1
+cyc_init:   move.l  #0,v_cyc(a5)
+            lea     v_cycmap(a5),a1
+            moveq   #PAL_FADE/4-1,d1
+.clr        move.l  #0,(a1)+
+            dbf     d1,.clr
+            cmp.w   #33,H_VERSION(a4)
+            blo.s   .r
+            move.l  v_logic(a5),a0
+            move.l  LG_CYC(a0),d1
+            beq.s   .r
+            lea     0(a4,d1.l),a0
+            move.w  (a0)+,d1
+            beq.s   .r
+            move.w  d1,v_cycnum(a5)
+            move.l  a0,v_cyc(a5)
+            subq.w  #1,d1
+.lp         lea     v_cycmap(a5),a1
+            add.w   CY_LO(a0),a1
+            move.w  CY_N(a0),d2
+            subq.w  #1,d2
+.m          move.b  #1,(a1)+
+            dbf     d2,.m
+            addq.l  #CY_SIZE,a0
+            dbf     d1,.lp
+.r          rts
+
+; every colour in its own place again (init_palette has just written them so). Keeps all registers
+cyc_reset:  tst.l   v_cyc(a5)
+            beq.s   .r
+            movem.l d1/a0-a2,-(sp)
+            move.l  v_cyc(a5),a0
+            lea     v_cycw(a5),a1
+            lea     v_cyco(a5),a2
+            move.w  v_cycnum(a5),d1
+            subq.w  #1,d1
+.lp         move.w  CY_RATE(a0),(a1)+
+            move.w  #0,(a2)+
+            addq.l  #CY_SIZE,a0
+            dbf     d1,.lp
+            movem.l (sp)+,d1/a0-a2
+.r          rts
+
+; Each frame (frame, wait_fire): the cycles whose time has come move a step. They stand still
+; while the game does (pause, space bar menu, a message box) and while a title / end screen's
+; picture shows its own colours. Keeps all registers
+cyc_tick:   tst.l   v_cyc(a5)
+            beq.s   .r
+            tst.w   v_paused(a5)
+            bne.s   .r
+            tst.w   v_menu(a5)
+            bne.s   .r
+            tst.w   v_scron(a5)
+            bne.s   .r
+            movem.l d0-d7/a0-a2,-(sp)
+            move.l  v_cyc(a5),a2
+            move.w  v_cycnum(a5),d7
+            subq.w  #1,d7
+            moveq   #0,d6                   ; d6 = 2 x the cycle's number
+.lp         lea     v_cycw(a5),a0
+            subq.w  #1,0(a0,d6.w)
+            bgt.s   .nx
+            move.w  CY_RATE(a2),0(a0,d6.w)
+            lea     v_cyco(a5),a0
+            move.w  0(a0,d6.w),d0
+            addq.w  #1,d0
+            cmp.w   CY_N(a2),d0
+            blo.s   .in
+            moveq   #0,d0
+.in         move.w  d0,0(a0,d6.w)
+            bsr.s   cyc_put
+.nx         addq.l  #CY_SIZE,a2
+            addq.w  #2,d6
+            dbf     d7,.lp
+            movem.l (sp)+,d0-d7/a0-a2
+.r          rts
+
+; all of them again from v_curpal (pal_tick has changed it). Keeps all registers
+cyc_all:    tst.l   v_cyc(a5)
+            beq.s   .r
+            movem.l d0-d4/d6-d7/a0-a2,-(sp)
+            move.l  v_cyc(a5),a2
+            move.w  v_cycnum(a5),d7
+            subq.w  #1,d7
+            moveq   #0,d6
+.lp         bsr.s   cyc_put
+            addq.l  #CY_SIZE,a2
+            addq.w  #2,d6
+            dbf     d7,.lp
+            movem.l (sp)+,d0-d4/d6-d7/a0-a2
+.r          rts
+
+; the colours of cycle a2 (d6 = 2 x its number) where they are now. Changes d0-d4, a0, a1
+cyc_put:    move.w  CY_LO(a2),d0            ; d0 = register, d3 = the place in the run it shows
+            move.w  CY_N(a2),d2
+            lea     v_cyco(a5),a0
+            move.w  0(a0,d6.w),d3
+            tst.w   CY_BACK(a2)
+            bne.s   .go
+            neg.w   d3                      ; up: colour 0 of the run is d3 places on
+            beq.s   .go
+            add.w   d2,d3
+.go         lea     v_curpal(a5),a1
+            move.w  d0,d1
+            lsl.w   #2,d1
+            add.w   d1,a1
+            move.w  d2,d4
+            subq.w  #1,d4
+.c          move.w  d3,d1
+            lsl.w   #2,d1
+            move.l  0(a1,d1.w),d1
+            bsr     coltab
+            addq.w  #1,d0
+            addq.w  #1,d3
+            cmp.w   d2,d3
+            blo.s   .nw
+            moveq   #0,d3
+.nw         dbf     d4,.c
+            rts
+
+; d0.w = backdrop colour -> d1 = $00RRGGBB in its register now (dl_cop). Keeps the others
+cyc_shown:  movem.l d0/d2-d3/d6-d7/a0-a2,-(sp)
+            tst.l   v_cyc(a5)
+            beq.s   .get
+            move.l  v_cyc(a5),a2
+            lea     v_cyco(a5),a0
+            move.w  v_cycnum(a5),d7
+            subq.w  #1,d7
+.lp         move.w  (a0)+,d3
+            move.w  d0,d2
+            sub.w   CY_LO(a2),d2
+            cmp.w   CY_N(a2),d2             ; (unsigned: below the run too)
+            bhs.s   .nx
+            tst.w   CY_BACK(a2)
+            bne.s   .dn
+            sub.w   d3,d2
+            bpl.s   .in
+            add.w   CY_N(a2),d2
+            bra.s   .in
+.dn         add.w   d3,d2
+            cmp.w   CY_N(a2),d2
+            blo.s   .in
+            sub.w   CY_N(a2),d2
+.in         add.w   CY_LO(a2),d2
+            move.w  d2,d0
+            bra.s   .get
+.nx         addq.l  #CY_SIZE,a2
+            dbf     d7,.lp
+.get        lea     v_curpal(a5),a0
+            lsl.w   #2,d0
+            move.l  0(a0,d0.w),d1
+            movem.l (sp)+,d0/d2-d3/d6-d7/a0-a2
             rts
 
 ; ============================================================================
 ;  one frame of game
 ; ============================================================================
 frame:
+            bsr     pal_flush               ; the colours the last frame worked out
             bsr     bob_flip                ; BOBs: show last frame's drawing (copper idle here too)
             bsr     shake_tick              ; DO 51: the display's next jolt
             bsr     pal_tick                ; a palette fading in
+            bsr     cyc_tick                ; cycling colours: their next step
             addq.w  #1,v_anim(a5)
             move.l  #0,v_jumped(a5)
             move.l  #0,v_aended(a5)
@@ -1981,7 +2276,9 @@ frame:
             beq.s   .nof8
             cmp.w   #$157,v_key(a5)
             beq     level_skip
-.nof8       bsr     tool_menu               ; space bar: the tool menu - the game waits while it is open
+.nof8       bsr     pause_tick              ; P: the game waits, silent, until P again
+            bne     .wait
+            bsr     tool_menu               ; space bar: the tool menu - the game waits while it is open
             bne     .wait
             move.w  v_igot(a5),v_igotp(a5)  ; items got last frame: WHEN 17 sees them now
             move.w  #0,v_igot(a5)
@@ -2732,15 +3029,25 @@ move_actors:
             cmp.w   A_UP(a2),d2
             beq.s   .dy
             neg.w   d1                      ; up while going right
-.dy         add.w   v_ay(a5,d5.w),d1        ; d1 = the new y
+.dy         move.w  d1,d4                   ; d4 = how far y moves
+            add.w   v_ay(a5,d5.w),d1        ; d1 = the new y
+            cmp.w   v_ytop(a5),d1           ; (further out only: one a rule put out there comes in)
+            bge.s   .dyb
+            tst.w   d4
             bmi.s   .dt
-            cmp.w   A_YMAX(a2),d1
+.dyb        move.w  A_YMAX(a2),d3
+            add.w   v_ybot(a5),d3
+            sub.w   #256,d3
+            cmp.w   d3,d1
+            ble.s   .dyk
+            tst.w   d4
             bgt.s   .dt
+.dyk
             move.w  d0,v_ax(a5,d5.w)
             move.w  d1,v_ay(a5,d5.w)
             bra     .next
 .dt         moveq   #0,d0                   ; off the top: the way y grows,
-            tst.w   d1                      ; off the bottom: the way it shrinks
+            tst.w   d4                      ; off the bottom: the way it shrinks
             bmi.s   .dt1
             moveq   #1,d0
 .dt1        move.w  A_LEFT(a2),d2           ; (y grows going right when A_LEFT = A_UP)
@@ -2964,7 +3271,10 @@ move_actors:
             move.w  #0,v_thr(a5,d5.w)
             bra     .adv
 
-.next       tst.l   v_solall(a5)            ; the player against a solid actor
+.next       tst.w   v_hudkeep(a5)
+            beq.s   .nhk
+            bsr     hud_keep
+.nhk        tst.l   v_solall(a5)            ; the player against a solid actor
             beq.s   .nsol
             move.w  A_ROLE(a2),d0
             beq.s   .sol
@@ -2989,6 +3299,107 @@ move_actors:
             cmp.w   d6,d7
             blt     .loop
 .done       rts
+
+; ----------------------------------------------------------------------------
+; Actors keep out of the HUD (H_FLAGS bit 7, Home page). hud_area, once from init_display,
+; finds the lines they have: v_ytop..v_ybot. A standard HUD counts in the top or bottom four
+; rows. Not in a tile world: its sprites go behind the strip. Changes d1, d2, a0
+; ----------------------------------------------------------------------------
+hud_area:   move.w  #0,v_hudkeep(a5)
+            move.w  #0,v_ytop(a5)
+            move.w  #256,v_ybot(a5)
+            btst    #7,H_FLAGS+1(a4)
+            beq.s   .r
+            tst.l   H_SCROLL(a4)            ; scrolling: always the strip at the top
+            bne.s   .strip
+            tst.l   H_TILES(a4)
+            bne.s   .r
+            moveq   #1,d2                   ; d2 = rows of the standard HUD
+            move.w  v_hudrow0(a5),d1
+            move.l  v_ui(a5),d0
+            beq.s   .std
+            move.l  d0,a0
+            btst    #2,UI_FLAGS+1(a0)
+            bne.s   .two
+            tst.w   d1
+            bne.s   .low
+.strip      move.w  v_hudlines(a5),v_ytop(a5)
+            bra.s   .on
+.two        moveq   #2,d2                   ; (a boss's bar in the row next to it)
+.std        cmp.w   #4,d1
+            bhs.s   .nt
+            add.w   d2,d1
+            lsl.w   #3,d1
+            move.w  d1,v_ytop(a5)
+            bra.s   .on
+.nt         cmp.w   #28,d1
+            blo.s   .r
+            subq.w  #1,d2
+            sub.w   d2,d1
+.low        lsl.w   #3,d1
+            move.w  d1,v_ybot(a5)
+.on         move.w  #1,v_hudkeep(a5)
+.r          rts
+
+; a0 = an actor's record -> d1, d2 = the least and most its y can be: 0..A_YMAX, or, for the
+; roles that keep out of the HUD (players, bouncers, up-down patrols, chasers, hoppers; fallers
+; at the bottom only - they come in from above), v_ytop..; d0 = 0 when it does not
+hud_lims:   moveq   #0,d1
+            move.w  A_YMAX(a0),d2
+            tst.w   v_hudkeep(a5)
+            beq.s   .no
+            btst    #CARRY_COL,A_CARRY+1(a0) ; a column stands behind it
+            bne.s   .no
+            move.w  A_ROLE(a0),d0
+            cmp.w   #8,d0
+            bhi.s   .no
+            beq.s   .bot
+            cmp.w   #2,d0
+            beq.s   .no
+            cmp.w   #5,d0
+            beq.s   .no
+            move.w  v_ytop(a5),d1
+.bot        add.w   v_ybot(a5),d2
+            sub.w   #256,d2
+            moveq   #1,d0
+            rts
+.no         moveq   #0,d0
+            rts
+
+; actor a2 (d5 its offset) after its move: back out of the HUD, and a bouncer or patrol turns
+; round. (A diagonal patrol turns in move_actors.) Changes d0-d2
+hud_keep:   move.l  a0,-(sp)
+            move.l  a2,a0
+            bsr.s   hud_lims
+            move.l  (sp)+,a0
+            tst.w   d0
+            beq.s   .r
+            btst    #CARRY_DIAG,A_CARRY+1(a2)
+            bne.s   .r
+            move.w  A_ROLE(a2),d0
+            cmp.w   v_ay(a5,d5.w),d1
+            ble.s   .bot
+            cmp.w   #8,d0
+            beq.s   .r
+            move.w  d1,v_ay(a5,d5.w)
+            cmp.w   #6,d0
+            bhs.s   .up
+            move.w  #0,v_dy(a5,d5.w)
+            rts
+.up         tst.w   v_vy(a5,d5.w)           ; a jump stops there
+            bpl.s   .r
+            move.w  #0,v_vy(a5,d5.w)
+            rts
+.bot        cmp.w   v_ay(a5,d5.w),d2
+            bge.s   .r
+            move.w  d2,v_ay(a5,d5.w)
+            cmp.w   #6,d0
+            bhs.s   .gnd
+            move.w  #1,v_dy(a5,d5.w)
+.r          rts
+.gnd        move.w  #0,v_vy(a5,d5.w)        ; and it stands on one at the bottom
+            move.w  #1,v_gnd(a5,d5.w)
+            rts
 
 ; d7 = actor index -> sets its bit in v_jumped (d5 = actor offset)
 jumped:     move.w  #0,v_gnd(a5,d5.w)
@@ -3400,7 +3811,17 @@ place_sprites:
             add.w   v_xoff(a5),d1
             move.w  d0,d2
             add.w   #SPR_H,d2               ; VSTOP
-            move.w  d0,d3
+            tst.w   v_split(a5)             ; a HUD strip over a moving picture: the sprite goes
+            beq.s   .nst                    ; under it, as the BOBs and the tiles do
+            move.w  v_hudlines(a5),d3
+            add.w   #$2c,d3
+            sub.w   d0,d3                   ; d3 = its rows behind the strip
+            ble.s   .nst
+            cmp.w   #SPR_H,d3
+            bge     .hid
+            bsr     spr_under
+            add.w   d3,d0
+.nst        move.w  d0,d3
             lsl.w   #8,d3
             move.w  d1,d4
             lsr.w   #1,d4
@@ -3429,6 +3850,42 @@ place_sprites:
             cmp.w   d6,d7
             blt     .loop
 .done       rts
+
+; The sprite of actor a2, image a0, without its first d3 rows: copied to its channel's buffer
+; (spr_cut), where the copper (a1 = its entry in cop_spr) then finds it. The copper split cannot
+; cut a sprite. Returns a0 = the copy, its control words still to be written; keeps the rest
+spr_under:  movem.l d0-d2/a1-a3,-(sp)
+            move.w  A_CHAN(a2),d2
+            move.w  d2,d0
+            and.w   #7,d0
+            mulu    #ATT_OFF,d0
+            lea     spr_cut-V-128(a5),a3
+            add.w   d0,a3
+            move.l  a3,-(sp)
+            moveq   #0,d1                   ; d1 = 1: the odd sprite of a pair still to do
+            btst    #CHAN_ATT,d2
+            beq.s   .im
+            moveq   #1,d1
+.im         move.l  a3,d0                   ; the channel shows the copy
+            move.w  d0,6(a1)
+            swap    d0
+            move.w  d0,2(a1)
+            move.w  d3,d0
+            lsl.w   #2,d0
+            lea     4(a0,d0.w),a2
+            lea     4(a3),a3
+            moveq   #SPR_H,d0               ; the rows left and the 0 long after them
+            sub.w   d3,d0
+.c          move.l  (a2)+,(a3)+
+            dbf     d0,.c
+            lea     ATT_OFF(a0),a0
+            addq.l  #8,a1
+            move.l  (sp),a3
+            lea     ATT_OFF(a3),a3
+            dbf     d1,.im
+            move.l  (sp)+,a0
+            movem.l (sp)+,d0-d2/a1-a3
+            rts
 
 ; ============================================================================
 ;  scrolling backdrop (version 9, shoot 'em ups)
@@ -3559,12 +4016,27 @@ scroll_on:  tst.l   v_sblk(a5)
             movem.l (sp)+,d0-d7/a0-a3
 .r          rts
 
-; stepping stones for level_start and restore_backdrop, which these are more than 32 KB away from
+; stepping stones for the start of the engine, which these are more than 32 KB away from
+init_music_l:
+            bra     init_music
+disk2_init_l:
+            bra     disk2_init
+level_disk2_l:
+            bra     level_disk2
 draw_hud_l: bra     draw_hud
 ui_panel_blit_l:
             bra     ui_panel_blit
 level_music_l:
             bra     level_music
+wait_vbl_l: bra     wait_vbl
+big_text_l: bra     big_text
+centre_text_l:
+            bra     centre_text
+level_pal_l:
+            bra     level_pal
+restore_backdrop_l:
+            bra     restore_backdrop
+tool_rec_l: bra     tool_rec
 
 ; back to the normal display (title, level cards, messages)
 scroll_off: tst.w   v_scr(a5)
@@ -5901,6 +6373,11 @@ dir_tab:    dc.b    7,0,1,6,0,2,5,4,3
 ; Called by game_restart, level_card and end_screen. Ends a shake (DO 51) too.
 hide_sprites:
             bsr     shake_off
+            lea     spr_cut-V-128(a5),a0    ; the ones partly under the HUD strip
+            moveq   #7,d6
+.cut        move.l  #0,(a0)
+            lea     ATT_OFF(a0),a0
+            dbf     d6,.cut
             move.w  H_NACT(a4),d6
             beq     .done
             move.l  H_ACTORS(a4),d0
@@ -5985,6 +6462,68 @@ bgo:        move.w  #$0040,$9c(a6)          ; INTREQ: clear BLIT
             rts
 
 ; ----------------------------------------------------------------------------
+; Pause (H_FLAGS bit 5, Build page): P stops the game and P again lets it go on. Called by
+; frame after the keys are read: Z clear = paused, and frame does nothing more. The clock
+; the animations run by stands still too. "PAUSED" is written over the HUD's first row (as
+; the space bar menu, which it waits for: no pausing while that is open). A message box and
+; the level cards wait for fire anyway and do not look at P.
+; Sound: the music waits where it is, as DO 39, and every channel's DMA is off, so a looped
+; sound is silent too and goes on afterwards; a sound cut short is over. Changes d0
+; ----------------------------------------------------------------------------
+PAUSE_KEY   equ $119                        ; v_key: P (raw $19)
+pause_tick: btst    #5,H_FLAGS+1(a4)
+            beq     .no
+            tst.w   v_paused(a5)
+            bne.s   .on
+            cmp.w   #PAUSE_KEY,v_key(a5)
+            bne     .no
+            tst.w   v_menu(a5)
+            bne     .no
+            move.w  #1,v_paused(a5)
+            move.w  #0,v_paud(a5)
+            move.w  #0,v_pmus(a5)
+            movem.l d1-d3/a0,-(sp)
+            tst.w   v_song(a5)
+            bmi.s   .nomus
+            lea     start(pc),a0            ; (_mt_Enable is too far for a PC-relative lea)
+            add.l   #_mt_Enable-start,a0
+            tst.b   (a0)
+            beq.s   .nomus
+            move.w  #1,v_pmus(a5)
+            bsr     act_pause
+.nomus      bsr     menu_clear
+            lea     str_paused(pc),a0
+            moveq   #17,d1
+            move.w  v_hudrow(a5),d2
+            move.w  H_MSGCOL(a4),d3
+            move.w  #-1,v_shadow(a5)
+            bsr     draw_text
+            movem.l (sp)+,d1-d3/a0
+            bra.s   .stay
+.on         cmp.w   #PAUSE_KEY,v_key(a5)
+            bne.s   .stay
+            move.w  #0,v_paused(a5)
+            bsr     menu_clear
+            bsr     draw_hud
+            move.w  v_paud(a5),d0           ; the sounds
+            or.w    #$8000,d0
+            move.w  d0,$96(a6)
+            tst.w   v_pmus(a5)
+            beq.s   .one
+            bsr     act_resume
+            bra.s   .one
+.stay       move.w  $02(a6),d0              ; DMACONR: also a sound that was only just starting
+            and.w   #$000f,d0
+            or.w    d0,v_paud(a5)
+            move.w  #$000f,$96(a6)
+.one        subq.w  #1,v_anim(a5)           ; (frame has counted this one)
+            move.w  v_joy(a5),v_joyprev(a5)
+            moveq   #1,d0
+            rts
+.no         moveq   #0,d0
+            rts
+
+; ----------------------------------------------------------------------------
 ; Shaking the screen (DO 51): X and Y, 0..SHAKE_MAX pixels each. Nothing is drawn: the display
 ; itself is moved, v_shy lines down and v_shx pixels right of its place.
 ;   normal display:  the whole screen, HUD too - the copper moves the display window (cop_diw)
@@ -6003,6 +6542,8 @@ bgo:        move.w  #$0040,$9c(a6)          ; INTREQ: clear BLIT
 ; Each frame, after bob_flip: the next step. It waits while the space bar menu is open, as
 ; the sprites do. Changes nothing
 shake_tick: tst.w   v_menu(a5)
+            bne     .r
+            tst.w   v_paused(a5)
             bne     .r
             tst.w   v_shake(a5)
             bne.s   .on
@@ -6924,7 +7465,7 @@ copy_find:  movem.l d0/d2-d5/a0/a2,-(sp)
 
 ; WHEN 19 test: d1 = actor -> Z clear when it is at edge R_N(a3) of where it can go:
 ; 0 left (x 0), 1 right (A_XMAX), 2 top (y 0), 3 bottom (A_YMAX) - the screen, or the
-; world in a tile world. Changes d0, d2, d4, a0.
+; world in a tile world, or the edge of the HUD for those that keep out of it. Changes d0, d2, d4, a0.
 edge_test:  move.w  d1,d4
             bsr     actor_rec
             move.w  d1,d2
@@ -6935,12 +7476,19 @@ edge_test:  move.w  d1,d4
             beq.s   .r
             cmp.w   #2,d0
             beq.s   .t
-            move.w  v_ay(a5,d2.w),d0        ; bottom
-            cmp.w   A_YMAX(a0),d0
-            bge.s   .yes
-            bra.s   .no
-.t          tst.w   v_ay(a5,d2.w)
+            movem.l d1-d2,-(sp)             ; bottom
+            bsr     hud_lims
+            move.w  d2,d0
+            movem.l (sp)+,d1-d2
+            cmp.w   v_ay(a5,d2.w),d0
             ble.s   .yes
+            bra.s   .no
+.t          movem.l d1-d2,-(sp)
+            bsr     hud_lims
+            move.w  d1,d0
+            movem.l (sp)+,d1-d2
+            cmp.w   v_ay(a5,d2.w),d0
+            bge.s   .yes
             bra.s   .no
 .r          move.w  v_ax(a5,d2.w),d0
             cmp.w   A_XMAX(a0),d0
@@ -9846,7 +10394,7 @@ act_home:   cmp.w   H_NACT(a4),d4
             bra     trail_check
 
 ; DO 5: target d4 to a random place: x 0..A_XMAX, y 16..A_YMAX (the numbers of a
-; 320 x 256 screen); a flyer comes in again from its edge instead. In a tile world
+; 320 x 256 screen; clear of the HUD when actors keep out of it); a flyer comes in again from its edge instead. In a tile world
 ; (A_XMAX / A_YMAX are the world's) it goes to a random spot in the camera's view
 ; where its box is clear of solid tiles - 16 tries, and if all are solid it stays.
 act_random: cmp.w   H_NACT(a4),d4
@@ -9861,9 +10409,18 @@ act_random: cmp.w   H_NACT(a4),d4
             bne     .tw
             move.w  A_XMAX(a0),d2
             addq.w  #1,d2
-            move.w  A_YMAX(a0),d3
-            sub.w   #15,d3
-            bsr     rand
+            move.w  d4,-(sp)
+            moveq   #16,d4                  ; keep clear of the top row
+            cmp.w   v_ytop(a5),d4
+            bge.s   .t16
+            move.w  v_ytop(a5),d4
+.t16        move.w  A_YMAX(a0),d3
+            add.w   v_ybot(a5),d3
+            sub.w   #255,d3
+            sub.w   d4,d3
+            bgt.s   .sp
+            moveq   #1,d3
+.sp         bsr     rand
             and.l   #$ffff,d0
             divu    d2,d0
             swap    d0
@@ -9872,8 +10429,9 @@ act_random: cmp.w   H_NACT(a4),d4
             and.l   #$ffff,d0
             divu    d3,d0
             swap    d0
-            add.w   #16,d0                  ; keep clear of the top row
+            add.w   d4,d0
             move.w  d0,v_ay(a5,d5.w)
+            move.w  (sp)+,d4
             bra     trail_check
 ; tile world: a2 = the record (for box_solid), d6 = tries left, d3 = the x tried
 ; (d1 and d6 are kept, as the one-screen way keeps d1)
@@ -10055,7 +10613,197 @@ end_screen:
             move.w  #0,v_opaque(a5)
 .wait       bsr     wait_fire
             bsr     scr_close
+            btst    #6,H_FLAGS+1(a4)
+            beq     game_restart
+            bsr     hi_scores
             bra     game_restart
+
+; ----------------------------------------------------------------------------
+; High scores (H_FLAGS bit 6, Home page): after the game over / win screen, the best HI_N of
+; this session over the plain backdrop, in the message colour on a box of colour 0. They
+; live in the engine's variables, which game_restart does not clear, so they last until the
+; Amiga is switched off or reset (nothing is written to the disk). A score that gets in
+; (not 0; an equal one goes below) enters 3 letters: up / down pick (held: they run),
+; left / right move, fire = the next letter, on the last one done. Then fire goes on.
+; Called by end_screen; changes everything but a4-a6
+; ----------------------------------------------------------------------------
+HI_COL      equ 12                          ; the box: 16 columns, rows 9..19
+HI_ROW      equ 10                          ; the first score; each two rows on
+HI_ASK      equ 22                          ; the line under it
+hi_scores:  bsr     restore_backdrop
+            move.w  #-1,v_shadow(a5)
+            lea     str_hi(pc),a0
+            moveq   #40,d2
+            bsr     big_text
+            moveq   #-1,d7                  ; d7 = the place it gets, -1 = none
+            move.l  v_score(a5),d0
+            beq.s   .drawn
+            lea     v_hitab(a5),a2
+            moveq   #0,d1
+.find       cmp.l   (a2),d0
+            bhi.s   .in
+            addq.l  #HI_SIZE,a2
+            addq.w  #1,d1
+            cmp.w   #HI_N,d1
+            blt.s   .find
+            bra.s   .drawn
+.in         move.w  d1,d7
+            lea     v_hitab+HI_SIZE*(HI_N-1)(a5),a1 ; those below it move down one
+.down       cmp.l   a2,a1
+            beq.s   .put
+            move.l  -HI_SIZE(a1),(a1)
+            move.l  -HI_SIZE+4(a1),4(a1)
+            subq.l  #HI_SIZE,a1
+            bra.s   .down
+.put        move.l  d0,(a2)
+            move.l  v_hiname(a5),d0         ; the last name again: often the same player
+            bne.s   .name
+            move.l  #'AAA'<<8,d0
+.name       move.l  d0,4(a2)
+.drawn      bsr     hi_draw
+            tst.w   d7
+            bmi     .show
+            lea     str_hinew(pc),a0
+            bsr     hi_ask
+            moveq   #0,d6                   ; d6 = the letter being picked
+            move.w  #-1,v_dlprev(a5)        ; whatever is held now is not a press
+            move.w  #DL_WAIT,v_dlwait(a5)
+            move.w  #18,v_hirep(a5)
+.mark       moveq   #'^',d0
+            bsr     hi_mark
+.loop       bsr     dl_input
+            moveq   #3,d1                   ; up / down held: again every 5 frames
+            and.w   v_joy(a5),d1
+            beq.s   .norep
+            move.w  d0,d2
+            and.w   #3,d2
+            bne.s   .norep
+            subq.w  #1,v_hirep(a5)
+            bne.s   .rep
+            move.w  #5,v_hirep(a5)
+            or.w    d1,d0
+            bra.s   .rep
+.norep      move.w  #18,v_hirep(a5)
+.rep        moveq   #1,d1
+            btst    #0,d0                   ; up: A B C ..
+            bne.s   .turn
+            moveq   #-1,d1
+            btst    #1,d0
+            bne.s   .turn
+            btst    #4,d0
+            bne.s   .fire
+            btst    #3,d0
+            bne.s   .right
+            btst    #2,d0
+            beq.s   .loop
+            tst.w   d6                      ; left
+            beq.s   .loop
+            bsr     hi_unmark
+            subq.w  #1,d6
+            bra.s   .mark
+.right      cmp.w   #2,d6
+            beq.s   .loop
+            bra.s   .next
+.fire       cmp.w   #2,d6
+            beq.s   .done
+.next       bsr     hi_unmark
+            addq.w  #1,d6
+            bra.s   .mark
+.turn       lea     str_hiabc(pc),a0        ; the letter's place in the alphabet, one on (d1)
+            move.b  4(a2,d6.w),d2
+            moveq   #0,d0
+.seek       cmp.b   0(a0,d0.w),d2
+            beq.s   .at
+            addq.w  #1,d0
+            cmp.w   #HI_ABC,d0
+            blt.s   .seek
+            moveq   #0,d0
+.at         add.w   d1,d0
+            bpl.s   .lo
+            moveq   #HI_ABC-1,d0
+.lo         cmp.w   #HI_ABC,d0
+            blt.s   .hi
+            moveq   #0,d0
+.hi         move.b  0(a0,d0.w),d0
+            move.b  d0,4(a2,d6.w)
+            moveq   #HI_ROW,d2              ; (only the letter: the whole table would blink)
+            bsr     hi_put
+            bra     .loop
+.done       bsr     hi_unmark
+            move.l  4(a2),v_hiname(a5)
+.show       lea     str_fire(pc),a0
+            bsr     hi_ask
+            bra     wait_fire
+
+; the box with the table; the place d7 has a '>' before it. Changes d0-d5, a0, a1
+hi_draw:    move.w  #1,v_opaque(a5)
+            move.w  H_MSGCOL(a4),d3
+            moveq   #HI_ROW-1,d2            ; the box
+.box        moveq   #HI_COL,d1
+.sp         moveq   #' ',d0
+            bsr     draw_char
+            addq.w  #1,d1
+            cmp.w   #HI_COL+16,d1
+            blt.s   .sp
+            addq.w  #1,d2
+            cmp.w   #HI_ROW+2*HI_N,d2
+            blt.s   .box
+            lea     v_hitab(a5),a1
+            moveq   #HI_ROW,d2
+            moveq   #0,d5
+.row        cmp.w   d7,d5
+            bne.s   .no
+            moveq   #'>',d0
+            moveq   #HI_COL+1,d1
+            bsr     draw_char
+.no         moveq   #'1',d0
+            add.w   d5,d0
+            moveq   #HI_COL+2,d1
+            bsr     draw_char
+            lea     str_hinone(pc),a0
+            tst.l   (a1)
+            beq.s   .nm
+            lea     4(a1),a0
+.nm         moveq   #HI_COL+5,d1
+            bsr     draw_text
+            move.l  (a1),d0
+            moveq   #HI_COL+10,d1
+            moveq   #5,d4
+            bsr     ui_number
+            addq.l  #HI_SIZE,a1
+            addq.w  #2,d2
+            addq.w  #1,d5
+            cmp.w   #HI_N,d5
+            blt.s   .row
+            move.w  #0,v_opaque(a5)
+            rts
+
+; the mark under letter d6 of place d7: d0 = '^', or hi_unmark a space. Changes d0-d3
+hi_unmark:  moveq   #' ',d0
+hi_mark:    moveq   #HI_ROW+1,d2
+hi_put:     move.w  #1,v_opaque(a5)         ; (d2 = HI_ROW: the letter itself, d0)
+            moveq   #HI_COL+5,d1
+            add.w   d6,d1
+            add.w   d7,d2
+            add.w   d7,d2
+            move.w  H_MSGCOL(a4),d3
+            bsr     draw_char
+            move.w  #0,v_opaque(a5)
+            rts
+
+; the line under the table: a0 = its text. Changes d0-d3, a1
+hi_ask:     moveq   #0,d1                   ; (the backdrop again first)
+            moveq   #HI_ASK,d2
+            moveq   #0,d3
+.c          moveq   #' ',d0
+            bsr     draw_char
+            addq.w  #1,d1
+            cmp.w   #40,d1
+            blt.s   .c
+            move.w  #1,v_opaque(a5)
+            bsr     centre_text
+            move.w  #0,v_opaque(a5)
+            rts
 
 ; ----------------------------------------------------------------------------
 ; Title and end screens (version 27, H_SCREENS, SS_* / SE_*).
@@ -10235,14 +10983,20 @@ scr_close:  tst.w   v_scron(a5)
 ; waits for fire to be released, pressed and released again
 wait_fire:
 .wr         bsr     wait_vbl
+            bsr     pal_flush
+            bsr     cyc_tick                ; (cycling colours go on behind the title and the cards)
             bsr     read_key
             bsr     fire_down
             bne.s   .wr
 .wp         bsr     wait_vbl
+            bsr     pal_flush
+            bsr     cyc_tick
             bsr     read_key
             bsr     fire_down
             beq.s   .wp
 .wu         bsr     wait_vbl
+            bsr     pal_flush
+            bsr     cyc_tick
             bsr     read_key
             bsr     fire_down
             bne.s   .wu
@@ -10259,6 +11013,12 @@ str_disk2:  dc.b    "PLEASE INSERT DISK 2",0 ; disk2_find
 str_loading: dc.b   "LOADING",0             ; song_fetch, map_fetch
 str_d2err:  dc.b    "DISK 2 ERROR - PRESS FIRE",0 ; song_fetch, map_fetch
 str_use:    dc.b    "USE ",0                ; menu_entry: '< USE KEY 2 >'
+str_hi:     dc.b    "HIGH SCORES",0         ; hi_scores
+str_hinew:  dc.b    " NEW HIGH SCORE - ENTER YOUR NAME ",0
+str_hinone: dc.b    "---",0
+str_hiabc:  dc.b    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789. "
+HI_ABC      equ *-str_hiabc
+str_paused: dc.b    "PAUSED",0              ; pause_tick
 str_make:   dc.b    "MAKE ",0               ; menu_entry: '< MAKE TORCH >'
             even
 
@@ -10314,6 +11074,7 @@ act_dialog: movem.l d0-d7/a0-a3,-(sp)
             bsr     dl_clear
             bsr     dl_cop                  ; -> a0 = the copper list with the box
             bsr     wait_vbl
+            bsr     pal_flush               ; (it was made for these colours)
             move.l  a0,$80(a6)              ; COP1LC: from the next frame
             move.w  #-1,v_dlprev(a5)        ; whatever is held now is not a press
             move.w  #DL_WAIT,v_dlwait(a5)
@@ -10732,10 +11493,12 @@ dl_cop:     movem.l d0-d7/a1-a3,-(sp)
             move.w  d4,(a1)+
             move.w  #$0102,(a1)+
             move.w  d5,(a1)+
-            move.l  v_curpal+4(a5),d1
+            moveq   #1,d0
+            bsr     cyc_shown
             move.w  #$0182,d0
             bsr.s   .colour
-            move.l  v_curpal+12(a5),d1
+            moveq   #3,d0
+            bsr     cyc_shown
             move.w  #$0186,d0
             bsr.s   .colour
 .cx         addq.w  #2,d6
@@ -11233,6 +11996,8 @@ level_pal:  movem.l d0-d1/a0,-(sp)
             move.b  PS_LEVEL(a0,d1.w),d0
             moveq   #0,d1
             bsr     pal_switch
+            bsr     wait_vbl
+            bsr     pal_flush
 .r          movem.l (sp)+,d0-d1/a0
             rts
 
@@ -11283,7 +12048,7 @@ pal_switch:
             move.w  d1,v_pfade(a5)
             cmp.w   #1,d1
             bne.s   .out
-            bsr     pal_tick                ; at once
+            bsr     pal_tick                ; at once (shown by the next pal_flush)
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 
@@ -11291,7 +12056,7 @@ pal_switch:
 pal_tick:
             tst.w   v_pfade(a5)
             beq     .r
-            movem.l d0-d7/a0-a2,-(sp)
+            movem.l d0-d7/a0-a3,-(sp)
             move.w  v_pftot(a5),d7
             move.w  d7,d6
             sub.w   v_pfade(a5),d6
@@ -11301,13 +12066,8 @@ pal_tick:
             lea     v_frompal(a5),a0
             lea     v_tgtpal(a5),a1
             lea     v_curpal(a5),a2
-            move.w  #1,v_cophold(a5)        ; AGA with a sky: the copper waits once, not per colour
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .go
-            tst.l   H_GRAD(a4)
-            beq.s   .go
-            move.w  #$0080,$96(a6)
-.go         moveq   #0,d0                   ; colour index
+            lea     v_cycmap(a5),a3
+            moveq   #0,d0                   ; colour index
 .c          move.l  (a0)+,d1
             move.l  (a1)+,d2
             moveq   #0,d4
@@ -11320,22 +12080,21 @@ pal_tick:
             cmp.l   (a2),d4
             beq.s   .same
             move.l  d4,(a2)
-            move.l  d4,d1
-            bsr     setcol
-            tst.w   d0
+            tst.b   0(a3,d0.w)              ; a cycling colour: cyc_all, below
             bne.s   .same
+            move.l  d4,d1
+            tst.w   d0
+            beq.s   .zero
+            bsr     coltab
+            bra.s   .same
+.zero       bsr     setcol
             move.l  d4,v_bg(a5)             ; colour 0: a flash comes back to it
 .same       addq.l  #4,a2
             addq.w  #1,d0
             cmp.w   d5,d0
             blt.s   .c
-            move.w  #0,v_cophold(a5)
-            btst    #0,H_FLAGS+1(a4)
-            beq.s   .done
-            tst.l   H_GRAD(a4)
-            beq.s   .done
-            move.w  #$8080,$96(a6)
-.done       movem.l (sp)+,d0-d7/a0-a2
+            bsr     cyc_all
+            movem.l (sp)+,d0-d7/a0-a3
 .r          rts
 ; one gun: d1 = from, d2 = to, d3 = its shift -> ORed into d4
 .comp       movem.l d1-d2,-(sp)
@@ -11699,7 +12458,7 @@ map_fetch:
             bsr     say
             bsr     wait_fire
 .done       bsr     drive_off
-            bsr     restore_backdrop
+            bsr     restore_backdrop_l
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 
@@ -11760,7 +12519,7 @@ song_fetch:
             bsr     say
             bsr     wait_fire
 .done       bsr     drive_off
-            bsr     restore_backdrop
+            bsr     restore_backdrop_l
 .out        movem.l (sp)+,d0-d7/a0-a3
             rts
 
@@ -11794,13 +12553,13 @@ disk2_find:
             moveq   #15,d2
             bsr     say
 .wait       moveq   #24,d6                  ; half a second, then look again
-.w          bsr     wait_vbl
+.w          bsr     wait_vbl_l
             dbf     d6,.w
             bra.s   .again
 .found      move.w  d0,v_d2drv(a5)
             tst.w   d7
             beq.s   .r
-            bsr     restore_backdrop        ; the request goes
+            bsr     restore_backdrop_l        ; the request goes
 .r          movem.l (sp)+,d1-d7/a0-a3
             rts
 
@@ -12596,7 +13355,7 @@ ui_hud:     movem.l d0-d7/a0-a3,-(sp)
 .ntl        cmp.w   #6,d6
             bne.s   .nto
             move.l  v_tiles(a5),a0          ; the tool's name, 8 letters
-            bsr     tool_rec
+            bsr     tool_rec_l
             lea     TL_NAME(a1),a0
             moveq   #7,d4
 .tl         moveq   #0,d0
@@ -13079,7 +13838,7 @@ tool_kind:  moveq   #-1,d0
             move.l  v_tiles(a5),a0
             tst.w   T_NTOOL(a0)
             beq.s   .x
-            bsr     tool_rec
+            bsr     tool_rec_l
             moveq   #0,d0
             move.b  TL_ACT+1(a1),d0
 .x          movem.l (sp)+,d4/a0-a1
@@ -13107,7 +13866,7 @@ weapon_tick:
             beq     .out
             tst.w   T_NTOOL(a0)
             beq     .out
-            bsr     tool_rec
+            bsr     tool_rec_l
             cmp.b   #3,TL_ACT+1(a1)
             bne     .out
             tst.w   v_swcool(a5)
@@ -13308,6 +14067,10 @@ scr_cop:    dc.w    $00e0,0,$00e2,0,$00e4,0,$00e6,0
             dc.w    $0108,0,$010a,0,$0102,0
             dc.w    $008e,$2c81,$0090,$2cc1
             dc.w    $ffff,$fffe
+
+; a copy of each channel's sprite while the HUD strip hides its top rows (spr_under)
+            cnop    0,8
+spr_cut:    ds.b    8*ATT_OFF
 
 ; the engine variables (v_*: per-actor records, then the scalars). a5 = V+128,
 ; so the per-actor fields at -128..-1 fit a signed byte displacement.

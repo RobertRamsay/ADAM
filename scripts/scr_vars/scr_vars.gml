@@ -517,6 +517,10 @@ function vars_init()
     var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
     var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
     var_test_shake = false;     // -adam_vartest 6: shake_test_steps
+    var_test_keephud = false;   // -adam_vartest 10: hudkeep_test_steps
+    var_test_cyc = false;       // -adam_vartest 9: cyc_test_steps
+    var_test_hi = false;        // -adam_vartest 8: hi_test_steps
+    var_test_pause = false;     // -adam_vartest 7: pause_test_steps
     var_test_i = 0;
     var_test_t = 0;
     var_test_late = 0;
@@ -779,6 +783,123 @@ function find_test_steps()
     ];
 }
 
+/// Is flag _bit (H_FLAGS, low byte: 32 pause, 64 high scores) on in the disk _p makes?
+function flag_on_disk(_p, _bit)
+{
+    var _r = adam_data_block(_p);
+    var _on = ((buffer_peek(_r.buf, 7, buffer_u8) & _bit) != 0);
+    buffer_delete(_r.buf);
+    return _on;
+}
+
+/// The steps of -adam_vartest 10: Home page 'Actors stay out of the HUD' (in.adam: a file from before it)
+function hudkeep_test_steps()
+{
+    return [
+        ["check", "an older game: off; a new one: on", function() { return !proj.hud_keep && !flag_on_disk(proj, 128) && project_new().hud_keep; }],
+        ["click", "home_hudkeep"],
+        ["check", "switched on, and on the disk", function() { return proj.hud_keep && flag_on_disk(proj, 128); }],
+        ["check", "score row 0: lines 8 to 256", function() { var _h = hud_area(); return _h[0] == 8 && _h[1] == 256; }],
+        ["do", function() { proj.hud_row = 31; }],
+        ["check", "score row 31: lines 0 to 248", function() { var _h = hud_area(); return _h[0] == 0 && _h[1] == 248; }],
+        ["do", function() { proj.hud_row = 0; undo_do(); }],
+        ["check", "Undo", function() { return !proj.hud_keep; }],
+        ["do", function() { redo_do(); proj = project_from_loaded(project_unpack(json_parse(project_to_json(proj)))); project_after_change(); }],
+        ["check", "Redo, save and load keep it", function() { return proj.hud_keep; }],
+        ["do", function() { find_q = "stay out"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("Actors stay out of the HUD"); }]
+    ];
+}
+
+/// The steps of -adam_vartest 9: Backdrop page, Cycling tab (in.adam: a file from before it)
+function cyc_test_steps()
+{
+    return [
+        ["check", "an older game: none, disk version as before", function() { return array_length(proj.cycles) == 0 && cyc_test_disk()[0] < 33; }],
+        ["do", function() { bd_sel = 4; }],
+        ["click", "bd_cyc_new"],
+        ["check", "New: colours 4 to 7", function() { return array_length(proj.cycles) == 1 && proj.cycles[0].from == 4 && proj.cycles[0].to == 7; }],
+        ["pick", "bd_cyc_rate", "10 steps a second"],
+        ["pick", "bd_cyc_dir", "Down the palette"],
+        ["check", "speed and direction", function() { return proj.cycles[0].rate == 5 && proj.cycles[0].back; }],
+        ["check", "on the disk: 4 colours from 4, 5 frames, down", function() { return array_equals(cyc_test_disk(), [33, 1, 4, 4, 5, 1]); }],
+        ["check", "BOBs keep off them", function() { var _k = pal_nearest(proj, proj.pal[5], pal_count()); return _k < 4 || _k > 7; }],
+        ["check", "the picture moves, not the palette", function() { var _s = cycles_source(cycles_used(proj, pal_count()), 4); return _s >= 4 && _s <= 7 && pal_shown(4) == proj.pal[4]; }],
+        ["click", "bd_cyc_new"],
+        ["check", "a second one takes free colours", function() { return array_length(proj.cycles) == 2 && array_length(cycles_used(proj, pal_count())) == 2; }],
+        ["do", function() { proj.cycles[1].from = 6; proj.cycles[1].to = 9; }],
+        ["check", "sharing colours: left out, and Build says so", function() { return array_length(cycles_used(proj, pal_count())) == 1 && var_test_warned("colour cycle"); }],
+        ["click", "bd_cyc_del"],
+        ["check", "Delete", function() { return array_length(proj.cycles) == 1 && proj.cycles[0].from == 4; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return array_length(proj.cycles) == 2; }],
+        ["do", function() { redo_do(); var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return array_length(proj.cycles) == 1 && proj.cycles[0].rate == 5 && proj.cycles[0].back; }],
+        ["do", function() { find_q = "waterfall"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("Colour cycling"); }]
+    ];
+}
+
+/// The disk's version, then its colour cycles' count and the first one's four words (for the test)
+function cyc_test_disk()
+{
+    var _r = adam_data_block(proj);
+    var _out = [(buffer_peek(_r.buf, 4, buffer_u8) << 8) | buffer_peek(_r.buf, 5, buffer_u8)];
+    if (_out[0] >= 33)
+    {
+        var _at = [116, 0];             // H_LOGIC, then LG_CYC
+        var _o = 0;
+        for (var i = 0; i < 2; i++)
+        {
+            _o = _at[i];
+            var _v = 0;
+            for (var b = 0; b < 4; b++) { _v = (_v << 8) | buffer_peek(_r.buf, _o + b, buffer_u8); }
+            if (i == 0) { _at[1] = _v + 84; }
+            _o = _v;
+        }
+        for (var w = 0; w < 5; w++) { array_push(_out, (buffer_peek(_r.buf, _o + w * 2, buffer_u8) << 8) | buffer_peek(_r.buf, _o + w * 2 + 1, buffer_u8)); }
+    }
+    buffer_delete(_r.buf);
+    return _out;
+}
+
+/// The steps of -adam_vartest 8: Home page 'High scores' (in.adam: a file from before it)
+function hi_test_steps()
+{
+    return [
+        ["check", "off, also in a new game", function() { return !proj.hiscore_on && !flag_on_disk(proj, 64) && !project_new().hiscore_on; }],
+        ["do", function() { shot_pages[0].ws = WS_HOME; }],
+        ["click", "home_hiscore"],
+        ["check", "switched on, and on the disk", function() { return proj.hiscore_on && flag_on_disk(proj, 64); }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return !proj.hiscore_on; }],
+        ["do", function() { redo_do(); proj = project_from_loaded(project_unpack(json_parse(project_to_json(proj)))); project_after_change(); }],
+        ["check", "Redo, save and load keep it", function() { return proj.hiscore_on; }],
+        ["do", function() { find_q = "leaderboard"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("High scores"); }]
+    ];
+}
+
+/// The steps of -adam_vartest 7: Build page 'P pauses the game' (in.adam: a file from before it)
+function pause_test_steps()
+{
+    return [
+        ["check", "an older game: off", function() { return !proj.pause_on && !flag_on_disk(proj, 32); }],
+        ["check", "a new game: on", function() { return project_new().pause_on; }],
+        ["do", function() { shot_pages[0].ws = WS_BUILD; }],
+        ["click", "build_pause"],
+        ["check", "switched on, and on the disk", function() { return proj.pause_on && flag_on_disk(proj, 32); }],
+        ["do", function() { var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "save and load keep it", function() { return proj.pause_on; }],
+        ["do", function() { var_test_keep = project_to_json(proj); proj = project_from_loaded(project_unpack(json_parse(var_test_keep))); project_after_change(); }],
+        ["check", "saved again: the same file", function() { return project_to_json(proj) == var_test_keep; }],
+        ["do", function() { proj.keys[9] = 0x19; }],
+        ["check", "P is a fire key: not on the disk", function() { return !flag_on_disk(proj, 32); }],
+        ["do", function() { proj.keys[9] = 0x60; find_q = "pause"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("P pauses the game"); }]
+    ];
+}
+
 /// The steps of -adam_vartest 6: DO 51 'Shake the screen' (in.adam as for 1)
 function shake_test_steps()
 {
@@ -912,6 +1033,10 @@ function var_test_frame()
     else if (var_test_spr) { _steps = spr16_test_steps(); }
     else if (var_test_btn) { _steps = btn2_test_steps(); }
     else if (var_test_shake) { _steps = shake_test_steps(); }
+    else if (var_test_keephud) { _steps = hudkeep_test_steps(); }
+    else if (var_test_cyc) { _steps = cyc_test_steps(); }
+    else if (var_test_hi) { _steps = hi_test_steps(); }
+    else if (var_test_pause) { _steps = pause_test_steps(); }
     else { _steps = var_test_steps(); }
     if (var_test_i == 0 && var_test_t == 0)
     {

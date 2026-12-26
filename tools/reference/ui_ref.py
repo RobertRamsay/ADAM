@@ -59,11 +59,16 @@ def frame_rgb(style, x, y):
         return None
     return None
 
-# nearest palette colour to $RRGGBB, never colour 0 (scr_adf pal_nearest)
+# the colour numbers that cycle (to_builder sets it): only used when there is nothing else
+CYCLING = set()
+
+# nearest palette colour to $RRGGBB, never colour 0, nor one that cycles (scr_adf pal_nearest)
 def pal_nearest(pal, rgb, ncol):
     best, bd = 1, -1
+    skip = CYCLING if len(CYCLING) < ncol - 1 else ()
     r, g, b = (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255
     for c in range(1, ncol):
+        if c in skip: continue
         q = pal[c]
         dd = (((q >> 16) & 255) - r) ** 2 * 3 + (((q >> 8) & 255) - g) ** 2 * 4 + ((q & 255) - b) ** 2 * 2
         if bd < 0 or dd < bd: bd, best = dd, c

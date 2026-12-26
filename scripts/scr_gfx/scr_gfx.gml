@@ -143,7 +143,7 @@ function backdrop_gfx_init()
 
 /// The 128 x 1 strip of palette colours the shader reads (one texel per colour
 /// number), redrawn only when a colour shown changes (palette edits, a named
-/// palette looked at, the machine).
+/// palette looked at, the machine). On the Cycling tab the cycles play in it.
 function pal_strip_surface()
 {
     var _redraw = false;
@@ -152,9 +152,11 @@ function pal_strip_surface()
         bd_pal_surf = surface_create(PAL_MAX, 1);
         _redraw = true;
     }
+    var _cyc = [];
+    if (ws == WS_BACKDROP && bd_panel == 3 && bd_cyc_play) { _cyc = cycles_used(proj, pal_count()); }
     for (var i = 0; i < PAL_MAX; i++)
     {
-        var _c = rgb_machine(pal_shown(i));
+        var _c = rgb_machine(pal_shown(cycles_source(_cyc, i)));
         if (_c != bd_pal_cols[i])
         {
             bd_pal_cols[i] = _c;

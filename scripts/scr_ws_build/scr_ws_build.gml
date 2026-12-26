@@ -287,6 +287,13 @@ function ws_build_draw(_x1, _y1, _x2, _y2)
         proj.steady25 = _s25;
         proj_dirty = true;
     }
+    _y += 32;
+    var _pz = ui_toggle("build_pause", _fx, _y, "P pauses the game", proj.pause_on, "P pauses the game|The player can press P on the Amiga's keyboard: the game, its music and its sounds stop, and PAUSED shows at the top or bottom, where the score is. P again carries on. On for new games. It does not work when P is one of the keys below.");
+    if (_pz != proj.pause_on)
+    {
+        proj.pause_on = _pz;
+        proj_dirty = true;
+    }
     _y += 36;
     _y += keys_panel(_fx, _y, _fw) + 6;
     // God mode: Build and play (F5) makes a test copy (build_tflags); Build always the real game
@@ -608,6 +615,16 @@ function key_name(_raw)
         if (global.KEY_TAB[_i][1] == _raw) { return global.KEY_TAB[_i][2]; }
     }
     return "-";
+}
+
+/// Is P, the pause key (engine.s PAUSE_KEY), one of game _p's own keys?
+function pause_key_taken(_p)
+{
+    for (var i = 0; i < array_length(_p.keys); i++)
+    {
+        if (_p.keys[i] == 0x19) { return true; }
+    }
+    return false;
 }
 
 /// The Keys panel of the Build page: up, down, left, right, fire and button 2, two keys each. Click a

@@ -281,7 +281,8 @@ function adf_sprite_half(_b, _s, _map, _sh)
     return _o;
 }
 
-/// Backdrop colour nearest to _rgb (never colour 0, the sky / background)
+/// Backdrop colour nearest to _rgb (never colour 0, the sky / background; nor one that cycles,
+/// unless there is no other)
 function pal_nearest(_p, _rgb, _ncol)
 {
     var _best = 1;
@@ -289,8 +290,13 @@ function pal_nearest(_p, _rgb, _ncol)
     var _r = (_rgb >> 16) & 255;
     var _g = (_rgb >> 8) & 255;
     var _bl = _rgb & 255;
+    var _cyc = cycles_used(_p, _ncol);
+    var _still = _ncol - 1;                 // colours that stay as they are
+    for (var cy = 0; cy < array_length(_cyc); cy++) { _still -= _cyc[cy].n; }
+    if (_still <= 0) { _cyc = []; }
     for (var c = 1; c < _ncol; c++)
     {
+        if (cycles_have(_cyc, c)) { continue; }
         var _q = _p.pal[c];
         var _dr = ((_q >> 16) & 255) - _r;
         var _dg = ((_q >> 8) & 255) - _g;
@@ -1948,7 +1954,10 @@ function adam_data_block_raw(_p, _measure = false)
     {
         if (_acts[b3].role == 6 && _acts[b3].jump_btn == 1) { _btn2 = true; }
     }
-    var _full = (_hud30 || _any16 || _btn2);
+    // version 33: colour cycling (LG_CYC); LG_KEY2 is then always there
+    var _cyc = cycles_used(_p, _ncol);
+    var _ncyc = array_length(_cyc);
+    var _full = (_hud30 || _any16 || _btn2 || _ncyc > 0);
     var _uses_vars = _full;
     for (var uv = 0; uv < _nr; uv++)
     {
@@ -1963,8 +1972,9 @@ function adam_data_block_raw(_p, _measure = false)
     // version 30: LG_BOSS = offset of the boss table (BO_*), 0 = none
     var _lg_boss = buffer_tell(_b);
     if (_full) { be32(_b, 0); }
-    // version 32: LG_KEY2 = the second button's two keys (raw codes, 255 = none), 2 bytes 0
-    if (_btn2)
+    // version 32: LG_KEY2 = the second button's two keys (raw codes, 255 = none), then a
+    // word: 1 = nothing uses the second button (engine v_btn2)
+    if (_btn2 || _ncyc > 0)
     {
         for (var kq2 = KEYS_COUNT - 2; kq2 < KEYS_COUNT; kq2++)
         {
@@ -1972,8 +1982,12 @@ function adam_data_block_raw(_p, _measure = false)
             if (_kc2 < 0 || _kc2 > 127) { _kc2 = 255; }
             buffer_write(_b, buffer_u8, _kc2);
         }
-        be16(_b, 0);
+        if (_btn2) { be16(_b, 0); }
+        else { be16(_b, 1); }
     }
+    // version 33: LG_CYC = offset of the colour cycles, below
+    var _lg_cyc = buffer_tell(_b);
+    if (_ncyc > 0) { be32(_b, 0); }
     if (_lvown)
     {
         poke32(_b, _lg_pos, buffer_tell(_b));
@@ -1993,6 +2007,22 @@ function adam_data_block_raw(_p, _measure = false)
         poke32(_b, _lg_spd, buffer_tell(_b));
         for (var lsw = 0; lsw < array_length(_lvspd); lsw++) { buffer_write(_b, buffer_u8, _lvspd[lsw]); }
     }
+    // the colour cycles (engine.s CY_*): a count, then { first colour, how many, frames a step, 1 = down }
+    if (_ncyc > 0)
+    {
+        buf_align(_b, 2);
+        poke32(_b, _lg_cyc, buffer_tell(_b));
+        be16(_b, _ncyc);
+        for (var cyw = 0; cyw < _ncyc; cyw++)
+        {
+            be16(_b, _cyc[cyw].lo);
+            be16(_b, _cyc[cyw].n);
+            be16(_b, _cyc[cyw].rate);
+            if (_cyc[cyw].back) { be16(_b, 1); }
+            else { be16(_b, 0); }
+        }
+    }
+    if (_ncyc < array_length(_p.cycles)) { array_push(_warn, "A colour cycle is left out: it needs two or more colours the backdrop has, and none that another cycle uses (Backdrop page, Cycling)."); }
     buf_align(_b, 8);
     // title / end screens (version 27, engine.s SS_* / SE_*; scr_screens screens_block): the
     // picture sheet and the four screens' parts; the screen buffer (SS_BUF) goes in cleared
@@ -2099,6 +2129,13 @@ function adam_data_block_raw(_p, _measure = false)
     if (_m.aga) { _flags = 1; }
     _flags |= build_tflags;             // a test copy: God mode bits 1 / 2, the start level in the high byte
     if (_p.steady25) { _flags |= 8; }   // bit 3: a steady 25 frames a second (engine mainloop)
+    if (_p.hud_keep && hud_shows(_p)) { _flags |= 128; }    // bit 7: actors keep out of the HUD (engine hud_area)
+    if (_p.hiscore_on) { _flags |= 64; } // bit 6: high scores after each game (engine hi_scores)
+    if (_p.pause_on)                    // bit 5: P pauses the game (engine pause_tick), unless P is one of its keys
+    {
+        if (pause_key_taken(_p)) { array_push(_warn, "P does not pause the game: it is one of the game's keys (Keys, on this page). Pick another key there, or switch 'P pauses the game' off."); }
+        else { _flags |= 32; }
+    }
     if (_any16) { _flags |= 16; }       // bit 4: 16-colour hardware sprites (H_SPRCOL has 15 colours)
     var _sc = 0;
     if (_p.show_score) { _sc = 1; }
@@ -2122,6 +2159,7 @@ function adam_data_block_raw(_p, _measure = false)
     if (_hud30) { poke16(_b, 4, 30); }          // 30: HUD fields 11 and 12, bars (F_BAR), UI_FLAGS bit 2, LG_BOSS
     if (_any16) { poke16(_b, 4, 31); }          // 31: 16-colour hardware sprites (A_CHAN bit 3, H_FLAGS bit 4)
     if (_btn2) { poke16(_b, 4, 32); }           // 32: the second button (LG_KEY2, WHEN 26, A_CARRY bit 6)
+    if (_ncyc > 0) { poke16(_b, 4, 33); }       // 33: colour cycling (LG_CYC)
     poke16(_b, 6, _flags);
     poke16(_b, 8, _depth);
     poke16(_b, 10, _na);
@@ -2823,6 +2861,26 @@ function dev_cli_shots()
                 {
                     var_test_btn = true;
                     shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_btn2" }, { ws : WS_BUILD, panel : 0, name : "build_btn2" }, { ws : WS_ACTORS, panel : 0, name : "actors_btn2" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 10)       // actors stay out of the HUD
+                {
+                    var_test_keephud = true;
+                    shot_pages = [{ ws : WS_HOME, panel : 0, name : "home_hudkeep" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 9)        // colour cycling
+                {
+                    var_test_cyc = true;
+                    shot_pages = [{ ws : WS_BACKDROP, panel : 3, name : "backdrop_cycling" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 8)        // high scores
+                {
+                    var_test_hi = true;
+                    shot_pages = [{ ws : WS_HOME, panel : 0, name : "home_hiscore" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 7)        // pause
+                {
+                    var_test_pause = true;
+                    shot_pages = [{ ws : WS_BUILD, panel : 0, name : "build_pause" }];
                 }
                 if (real(parameter_string(q2 + 1)) == 6)        // shaking the screen
                 {
