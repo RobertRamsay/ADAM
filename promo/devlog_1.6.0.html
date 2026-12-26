@@ -1,0 +1,33 @@
+<p>ADAM 1.6.0 is out, for Windows, macOS and Linux. Several of these came from requests in the comments. As always, everything is in ADAM Lite as well as Pro.</p>
+
+<img src="devlog_1.6.0.png" alt="Deep Dive on the Amiga 500 and on the Amiga 1200">
+
+<h2>16-colour sprites</h2>
+<p>On the Sprites page, set <strong>Colours</strong> to 16 and a sprite can use 15 colours and see-through instead of 3. It works by joining two of the Amiga's sprites, so up to 4 fit on the screen (3 in a tile world or a game that scrolls sideways), and they share one set of 15 colours. The picture importer can bring your art in that way too. It works on the A500 and the A1200.</p>
+
+<h2>Colour cycling</h2>
+<p>The Backdrop page has a new <strong>Cycling</strong> tab. Pick a run of colours and they move round by themselves, so water flows, lava glows and lights chase, with no extra drawing. You can have up to 4 runs, each at its own speed. The water in the Deep Dive example now moves this way.</p>
+
+<h2>A second button</h2>
+<p>There is a new rule, WHEN <strong>Second button is pressed</strong>. It is the second button of a 2-button joystick, the blue button of a CD32 pad, or X and Return on the keyboard. A platform player can jump with it, which leaves fire free for shooting or digging.</p>
+
+<h2>Also new</h2>
+<ul>
+<li><strong>Shake the screen</strong>: a new DO. Pick how far it moves across and up and down, and for how long.</li>
+<li><strong>High scores</strong> (Home page): the five best scores after each game, with three letters for your name. They last until the Amiga is switched off.</li>
+<li><strong>Pause</strong> (Build page): P stops the game, its music and its sounds until you press it again.</li>
+<li><strong>Actors stay out of the HUD</strong> (Home page): bouncers, patrols, chasers and the player stop or turn round at the edge of the score panel.</li>
+</ul>
+<p>Pause and staying out of the HUD are on for new games. Switch them on in the games you already have if you want them.</p>
+
+<h2>Fixed</h2>
+<ul>
+<li>On the A1200, a palette fade in a game with a copper sky made the whole picture jump down.</li>
+<li>In tile worlds and scrolling games, sprites at the top of the screen were drawn over the score. They now go behind it.</li>
+</ul>
+
+<h2>Getting it</h2>
+<p>Download the Windows installer or zip, the macOS <code>.dmg</code> or app zip, or the Linux build, from this page. Your projects open as they are. Build your game again to get the fixes. Games saved in 1.6.0 that use the new features will not open properly in an older ADAM.</p>
+
+<p>Thanks for the requests. Keep them coming.</p>
+<p>- Robert</p>
