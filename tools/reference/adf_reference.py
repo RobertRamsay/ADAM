@@ -637,15 +637,22 @@ def build(proj, aga):
     # (the engine goes by the version: every block from 30 on has LG_VARS and LG_BOSS, so 31 too)
     # version 32: + LG_KEY2 (2 key codes, 2 bytes 0) when a rule (WHEN 26) or a platform player uses the second button
     btn2=any(r['when']==26 for r in rules) or any(a['role']==6 and a.get('jump_btn') for a in actors)
-    full=bool(hud30 or proj.get('pal16') or btn2)
-    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or full)+4*full+4*btn2) if lvown else 0))
+    # version 33: + LG_CYC (long) = offset of the colour cycles (engine.s CY_*), proj['cycles'] =
+    # [(first colour, how many, frames a step, 1 = down the palette)]; LG_KEY2 is then always there,
+    # its last word 1 when nothing uses the second button
+    cyc=list(proj.get('cycles',[]))
+    key2=btn2 or bool(cyc)
+    full=bool(hud30 or proj.get('pal16') or key2)
+    blob.extend(struct.pack('>L',len(blob)+(8+16*(uses_vars or full)+4*full+4*key2+4*bool(cyc)) if lvown else 0))
     lgspd=len(blob); blob.extend(struct.pack('>L',0))
     # version 29: LG_VARS = each variable's start value (8 words), only with a rule that uses one
     # (version 30 always has them), then LG_BOSS = offset of the boss table (engine.s BO_*), 0 = none
     if uses_vars or full: blob.extend(struct.pack('>8H',*[num(v) for v in (list(proj.get('vars',[]))+[0]*8)[:8]]))
     lgboss=len(blob)
     if full: blob.extend(struct.pack('>L',0))
-    if btn2: blob.extend(bytes([k if 0<=k<=127 else 255 for k in (list(proj.get('keys',KEYS_DEFAULT))+[255]*12)[10:12]])+b'\0\0')
+    if key2: blob.extend(bytes([k if 0<=k<=127 else 255 for k in (list(proj.get('keys',KEYS_DEFAULT))+[255]*12)[10:12]])+struct.pack('>H',0 if btn2 else 1))
+    lgcyc=len(blob)
+    if cyc: blob.extend(struct.pack('>L',0))
     if lvown: blob.extend(struct.pack('>%dH'%len(lvpos),*lvpos))
     # version 26: LG_SPD = offset of the level speeds table (engine.s LSP_SIZE: per actor 10 bytes,
     # its speed on levels 1..10, 0 = A_SPD), 0 = every actor at A_SPD on every level
@@ -657,6 +664,11 @@ def build(proj, aga):
     if any(lvspd):
         blob[lgspd:lgspd+4]=struct.pack('>L',len(blob))
         blob.extend(bytes(lvspd))
+    if cyc:
+        if len(blob)&1: blob.append(0)
+        blob[lgcyc:lgcyc+4]=struct.pack('>L',len(blob))
+        blob.extend(struct.pack('>H',len(cyc)))
+        for c in cyc: blob.extend(struct.pack('>4H',*c))
     align(8)
     # title / end screens (H_SCREENS 120, version 27, engine.s SS_* / SE_*; scr_screens screens_block):
     # proj['screens'] = dict(w (a multiple of 16), h, depth, px (w*h colour numbers), pal ($RRGGBB,
@@ -760,8 +772,8 @@ def build(proj, aga):
         if a['role'] in (0,6): player=i; break
     # H_FLAGS: bit 0 AGA; a test copy (God mode, Test a level - ADAM only, proj['_test']) ORs in
     # bit 1 lives never run out, bit 2 F8 ends the level, and the level to start on << 8
-    flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)|(16 if proj.get('pal16') else 0)      # bit 3: a steady 25 frames a second, bit 4: 16-colour sprites
-    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',32 if btn2 else 31 if proj.get('pal16') else 30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
+    flags=(1 if aga else 0)|proj.get('_test',0)|(8 if proj.get('steady25') else 0)|(16 if proj.get('pal16') else 0)|(32 if proj.get('pause') else 0)|(64 if proj.get('hiscore') else 0)|(128 if proj.get('hudkeep') else 0)      # bit 3: a steady 25 frames a second, bit 4: 16-colour sprites, bit 5: P pauses, bit 6: high scores
+    hdr=struct.pack('>4sHHHHHHHHHHHH',b'ADAM',33 if cyc else 32 if btn2 else 31 if proj.get('pal16') else 30 if hud30 else 29 if uses_vars else 28,flags,depth,len(actors),len(rules),proj['lives'],
                     int(proj['show_score']),int(proj['show_lives']),proj['hud_row'],proj['hud_col'],proj['msg_col'],player & 0xffff)+struct.pack('>L',off_game)
     hdr+=struct.pack('>LLLLLLLLLLLLLLL',off_pal,off_planes,off_act,off_rules,off_sfx,off_over,off_win,off_sprcol,off_disp,off_grad,off_ground,off_work,off_music,off_disp2,off_back)
     hdr+=struct.pack('>LLLLLLLL',off_tiles,off_ui,off_scroll,off_pals,off_d2,off_items,off_logic,off_scr)

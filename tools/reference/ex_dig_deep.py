@@ -563,7 +563,7 @@ def dig_deep():
                       7: dict(name="Chime 2", wave=0, pitch=133, sweep=0, len=2, atk=0, dec=10, sus=0, rel=10),
                       5: dict(name="Thwack", wave=3, pitch=40, sweep=-3, len=3, atk=0, dec=4, sus=0, rel=3)})
     p = g.make_project("Dig Deep", PAL, img, sprites, actors, rules, [0x1850b0, 0x60a8ff, 0xc8e8ff, 120],
-                       hud_col=1, msg_col=11, sfx=sfx, win="ALL THE TREASURE! - PRESS FIRE", over="BURIED! - PRESS FIRE", songs=[])
+                       hud_col=1, msg_col=15, sfx=sfx, win="ALL THE TREASURE! - PRESS FIRE", over="BURIED! - PRESS FIRE", songs=[])
     p.update(goal_on=True, goal=12, goal_label="GOLD", title_on=True, title1="DIG DEEP", title2="PRESS FIRE TO START")
     p.update(tiles_on=True, tile_size=16, tiles=tl, map_w=W, map_h=H, map=m, tile_dig=True)
     # space opens the tool menu: the pickaxe digs, the hammer builds with the tile carried,

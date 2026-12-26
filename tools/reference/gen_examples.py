@@ -469,14 +469,24 @@ def gem_hunter():
 
 # ------------------------------------------------------------------ DEEP DIVE
 def deep_dive():
-    pal=[0x000000,0xffffff,0x204060,0xff9040,0x2a3a50,0x506070,0xc0f0ff,0x80e0ff,0x1a5a3a,0x2f8f4a,0x6acc6a,0x8a7040,0xd8c070,0xe04060,0xffe060,0xa0a8b0]
+    # the water moves by colour cycling (Backdrop page, Cycling tab): colours 4-7, light - mid - deep -
+    # mid, so the run has no seam; the A1200 has 8 finer shades of the same at 112-119
+    pal=[0x000000,0xffffff,0x204060,0xff9040,0xc8f4ff,0x80e0ff,0x48b4e8,0x80e0ff,0x506070,0x2f8f4a,0x6acc6a,0x8a7040,0xd8c070,0xe04060,0xffe060,0xa0a8b0]
     im=canvas(); d=ImageDraw.Draw(im); P=im.load()
-    # surface ripples, with a dithered shimmer under them
+    AGA['max']=112
+    # the water's colour number for a place along the run (1 = once round it)
+    def wat(t):
+        if AGA['on']: return 112+int(t*8)%8
+        return 4+int(t*4)%4
+    # surface ripples that run along it, with a dithered shimmer under them
     for x in range(320):
         y=14+round(math.sin(x/9)*2)
-        d.line([(x,12),(x,y)],fill=6)
-        for yy in range(y+1,y+7): P[x,yy]=skymix(7,(yy-y)/7,x,yy)
-    # light rays: slanted beams that fade out with depth (pattern dither over the copper water)
+        for yy in range(12,y+1): P[x,yy]=wat((x+3*(yy-12))/32)
+        for yy in range(y+1,y+7):
+            if AGA['on']: P[x,yy]=skymix(5,(yy-y)/7,x,yy)
+            elif (bayer(x,yy)+0.5)/64>=(yy-y)/7: P[x,yy]=wat((x+3*(yy-12))/32)
+    # light rays: slanted beams that fade out with depth (pattern dither over the copper water);
+    # the light runs down them
     for k in range(5):
         x0=30+k*70
         for y in range(16,180):
@@ -486,9 +496,9 @@ def deep_dive():
                 a=min(1,edge)*0.5*(1-(y-16)/164)
                 if AGA['on']:                                                # A1200: the beam's colour, no dither
                     if a<1/12: continue
-                    if P[x,y]==0: P[x,y]=skymix(7,1-a,x,y)
-                    elif P[x,y]<16: P[x,y]=dmix(P[x,y],7,a,x,y)
-                elif (bayer(x,y)+0.5)/64<a: P[x,y]=7
+                    if P[x,y]==0: P[x,y]=skymix(5,1-a,x,y)
+                    if (bayer(x,y)+0.5)/64<a*0.6: P[x,y]=wat(y/24)       # and glints that move
+                elif (bayer(x,y)+0.5)/64<a: P[x,y]=wat(y/24)
     # sand dunes: a lit crest blending down into darker sand
     for x in range(320):
         y=212+round(math.sin(x/29)*8+math.sin(x/11)*3)
@@ -502,7 +512,7 @@ def deep_dive():
         for yy in range(int(y-ry),int(y+ry)+1):
             for xx in range(x-r,x+r+1):
                 u=(xx-x)/r; v=(yy-y)/ry
-                if u*u+v*v<=1 and 0<=xx<W: P[xx,yy]=ramp([15,5,4],(u+v)*0.45+0.5,xx,yy)
+                if u*u+v*v<=1 and 0<=xx<W: P[xx,yy]=ramp([15,8,2],(u+v)*0.45+0.5,xx,yy)
     # seaweed
     for k,x0 in enumerate([18,70,95,190,230,300]):
         top=150+(k*13)%40
@@ -514,11 +524,14 @@ def deep_dive():
         for a in range(-60,61,30):
             ex=x+round(math.sin(math.radians(a))*16); ey=y-round(math.cos(math.radians(a))*20)
             d.line([(x,y),(ex,ey)],fill=13,width=3); d.ellipse([ex-3,ey-3,ex+3,ey+3],fill=3)
-    # bubbles
+    # bubbles: a glint goes round each
     rnd=random.Random(7)
     for i in range(18):
         x=rnd.randint(10,310); y=rnd.randint(30,190); r=rnd.randint(2,5)
-        d.ellipse([x-r,y-r,x+r,y+r],outline=6)
+        ring=Image.new('1',(W,H)); ImageDraw.Draw(ring).ellipse([x-r,y-r,x+r,y+r],outline=1); R1=ring.load()
+        for yy in range(y-r,y+r+1):
+            for xx in range(x-r,x+r+1):
+                if R1[xx,yy]: P[xx,yy]=wat(math.atan2(yy-y,xx-x)/math.tau+0.5)
     d.rectangle([0,0,319,11],fill=2)
     px=list(im.getdata()); text(px,"FIND THE PEARLS - MIND THE SHARK",28,246,1); im.putdata(px)
     diver=[0xffcc30,0x203040,0xc8f4ff]; jelly=[0xff80c0,0x8a1a5a,0xffd0f0]; shark=[0x000000,0x6a7a8a,0xe0e8f0]; pearl=[0xf0d8ec,0x8a5a8a,0xffffff]
@@ -541,6 +554,12 @@ def deep_dive():
         bars("",4,"Long notes",4,"Hook two",2,"Long notes",2,"Hook two",2,"Long notes",2)])
     p=make_project("Deep Dive",pal,im,sprites,actors,rules,[0x70d8f0,0x1868a8,0x021028,95],sfx=sfx,msg_col=14,
                         win="YOU FOUND THEM ALL!",over="OUT OF AIR - PRESS FIRE",songs=[tune])
+    AGA['max']=128
+    p['cycles']=[{'from':4,'to':7,'rate':8,'back':False}]
+    if AGA['on']:
+        for k in range(8):                  # 4, 5, 6 and 7 with a shade between each two
+            p['pal'][112+k]=rgb_mix(pal[4+k//2],pal[4+(k//2+1)%4],(k%2)/2)
+        p['cycles']=[{'from':112,'to':119,'rate':4,'back':False}]
     D=art.A['diver']; D2=art.A['diver2']; J=art.A['jelly']; SH=tf_hflip(art.A['shark']); SH2=tf_hflip(art.A['shark2']); P2=art.A['pearl2']
     pearl=lambda r: dict(anims={0:([3,7,("Pearl shine 2",tf_hflip(P2))],r,0)})
     animate(p,"dd",{0:dict(anims={0:([0,("Diver float",tf_shift(D,dy=-1)),("Diver float 2",tf_shift(D,dy=-2))],14,2),
@@ -638,6 +657,7 @@ def star_catcher():
         bars("",4,"Arp up",2,"Arp down",2,"Arp up",2,"Arp down",2,"Arp up",2,"Arp down",2)])
     p=make_project("Star Catcher",pal,im,sprites,actors,rules,[0x000000,0x1a0838,0x0a1840,140],msg_col=14,
                         win="GALAXY SAVED! - PRESS FIRE",over="SHIP LOST - PRESS FIRE",songs=[tune])
+    p['hud_keep']=True                      # the asteroids turn round under the score
     S1=art.A["ship"]; S2=art.A["ship2"]; RK=art.A["rock"]; RK2=art.A["rock2"]; U=art.A['ufo']; T2=art.A['star2']
     fl=("Rocket flicker",tf_flip_from(S2,16)); burn=[4,fl,("Rocket burn",tf_shift(S2,dy=-1))]
     # the rocket uses the 8 directions: it veers to the side and holds the lean (Once);
@@ -697,6 +717,7 @@ def dodge_ball():
         bars("",8,"Trill",2,"Hook two",2,"Trill",2,"Hook two",2)])
     p=make_project("Dodge Ball",pal,im,sprites,actors,rules,[0x300050,0xb02090,0xffa040,118],msg_col=14,
                         win="CHAMPION! - PRESS FIRE",over="KNOCKED OUT - PRESS FIRE",songs=[tune])
+    p['hud_keep']=True                      # the balls turn round under the score
     B=art.A['blob']; BA=art.A['ball']; BA2=art.A['ball2']; G2=art.A['gem2']
     # a ball's spin animation: its two frames, then both turned round
     def ball(si,s2,nm): return dict(anims={0:([si,s2,(nm+" 3",tf_hflip(BA)),(nm+" 4",tf_hflip(BA2))],8,0)})
@@ -773,6 +794,7 @@ def firefly_night():
     p=make_project("Firefly Night",pal,im,sprites,actors,rules,[0x02030c,0x101a48,0x34305e,165],hud_col=1,msg_col=14,sfx=sfx,
                    win="THE JAR IS FULL! - PRESS FIRE",over="THE BATS WIN - PRESS FIRE",songs=[tune])
     p.update(title_on=True,title1="FIREFLY NIGHT",title2="PRESS FIRE TO START")
+    p['hud_keep']=True                      # the fireflies turn round under the wooden panel
     # ADAM Pro: a carved wooden HUD panel, italic amber lettering with a dark shadow
     dress_ui(p,"Wood",3,2,[(1,"SCORE ",2,0,0xffd060,0x301808,5),(2,"LIVES ",29,0,0xffd060,0x301808,1),
                          (0,"FIREFLY NIGHT",14,1,0xf0e0b0,0x301808,0)])
@@ -848,13 +870,24 @@ def spr16_palette(p,att,owner):
     return pal
 
 def pal_nearest(p,rgb):
-    # as pal_nearest in scr_adf: nearest backdrop colour, never colour 0
-    best=1; bd=-1
-    for c in range(1,1<<p['depth']):
-        v=p['pal'][c]
-        d=(((v>>16)&255)-((rgb>>16)&255))**2*3+(((v>>8)&255)-((rgb>>8)&255))**2*4+((v&255)-(rgb&255))**2*2
-        if bd<0 or d<bd: bd=d; best=c
-    return best
+    # as pal_nearest in scr_adf: nearest backdrop colour, never colour 0, nor one that cycles
+    import ui_ref
+    ui_ref.CYCLING=cycling(p)
+    return ui_ref.pal_nearest(p['pal'],rgb,1<<p['depth'])
+
+def cycles_used(p):
+    # the colour cycles that go on the disk (scr_project cycles_used): [(first, how many, frames, down)]
+    n=1<<p['depth']; out=[]; taken=set()
+    for c in p.get('cycles',[])[:4]:
+        lo,hi=max(1,c['from']),min(n-1,c['to'])
+        run=set(range(lo,hi+1))
+        if hi<=lo or run&taken: continue
+        taken|=run
+        out.append((lo,hi-lo+1,max(3,min(50,c['rate'])),1 if c['back'] else 0))
+    return out
+
+def cycling(p):
+    return {k for lo,n,_,_ in cycles_used(p) for k in range(lo,lo+n)}
 
 def scroll_across(p):
     # the backdrop scrolls left or right (the fine scroll's early fetch takes sprite 7, as in a tile world)
@@ -1200,6 +1233,12 @@ def to_builder(p):
     bp['vars']=[v.get('start',0) for v in p.get('vars',[])[:8]]      # version 29: the variables' start values
     if p.get('levels_on'): bp['level_goal']=list(p.get('level_goal',[0]*10))[:10]   # version 23: a goal per level (0 = level 1's)
     if p.get('steady25'): bp['steady25']=True                  # H_FLAGS bit 3: every frame takes two
+    bp['cycles']=cycles_used(p)                                # version 33: colour cycling
+    import ui_ref
+    ui_ref.CYCLING=cycling(p)                                  # (the custom HUD's frame keeps off them)
+    if p.get('hud_keep'): bp['hudkeep']=True                   # H_FLAGS bit 7: actors keep out of the HUD
+    if p.get('hiscore_on'): bp['hiscore']=True                 # H_FLAGS bit 6: the high scores
+    if p.get('pause_on') and 0x19 not in p.get('keys',[]): bp['pause']=True   # H_FLAGS bit 5: P pauses the game
     if p.get('disk2_music'):
         # disk 2 (version 12): the songs levels start with that no 'play music' rule plays
         ns=min(4,len(p.get('songs',[])))

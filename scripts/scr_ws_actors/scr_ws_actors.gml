@@ -495,6 +495,41 @@ function col_floor()
     return 256;
 }
 
+/// Does game _p show a HUD at all?
+function hud_shows(_p)
+{
+    if (_p.ui.on) { return true; }
+    if (_p.show_score || _p.show_lives || _p.goal_on || _p.health > 0) { return true; }
+    for (var i = 0; i < array_length(_p.level_time); i++)
+    {
+        if (_p.level_time[i] > 0) { return true; }
+    }
+    return (boss_count(_p.actors, array_length(_p.actors)) > 0);
+}
+
+/// [first, last + 1]: the lines actors that keep out of the HUD have on the screen (engine hud_area)
+function hud_area()
+{
+    if (!proj.hud_keep || !hud_shows(proj)) { return [0, 256]; }
+    var _boss = 0;
+    if (boss_count(proj.actors, array_length(proj.actors)) > 0) { _boss = 1; }
+    var _own = (proj.ui.on && pro_on());
+    if (scroll_on_disk(proj))
+    {
+        if (_own) { return [proj.ui.rows * 8, 256]; }
+        return [8 + _boss * 8, 256];
+    }
+    if (proj.tiles_on) { return [0, 256]; }
+    if (_own)
+    {
+        if (proj.ui.bottom) { return [0, 256 - proj.ui.rows * 8]; }
+        return [proj.ui.rows * 8, 256];
+    }
+    if (proj.hud_row < 4) { return [(proj.hud_row + 1 + _boss) * 8, 256]; }
+    if (proj.hud_row >= 28) { return [0, (proj.hud_row - _boss) * 8]; }
+    return [0, 256];
+}
+
 /// The Amiga's 8 sprites are 4 pairs and each pair shares one set of 3 colours.
 /// Puts actors whose colours match on the same pair. Returns
 /// { chan[], conflict[], pair_cols[4], owner[4] }; chan is -1 for a BOB, owner[p] = the actor
@@ -1941,7 +1976,14 @@ function act_patrol_range(_a, _across)
         _back = _a.start_up;
         _max = world_h() - _d[1];
     }
-    var _lo = 0;
+    var _min = 0;
+    if (!_across && !_a.column)
+    {
+        var _ha = hud_area();           // (it turns at the HUD's edge)
+        _min = _ha[0];
+        _max -= 256 - _ha[1];
+    }
+    var _lo = _min;
     var _hi = _max;
     if (_a.patrol > 0)
     {
@@ -1956,6 +1998,8 @@ function act_patrol_range(_a, _across)
             _lo = _start;
             _hi = min(_start + _dist, _max);
         }
+        _lo = max(_lo, _min);
+        _hi = max(_hi, _min);
     }
     return [_lo, _hi];
 }
@@ -1968,7 +2012,9 @@ function act_diag_ends(_a)
 {
     var _d = actor_dims(_a);
     var _rg = act_patrol_range(_a, true);
-    var _ymax = world_h() - _d[1];
+    var _ha = hud_area();
+    var _ymin = _ha[0];
+    var _ymax = world_h() - _d[1] - 256 + _ha[1];
     var _k = -1;
     if (_a.start_left == _a.start_up) { _k = 1; }
     var _out = [];
@@ -1977,10 +2023,10 @@ function act_diag_ends(_a)
     {
         var _ex = _rg[e];
         var _ey = _axy[1] + _k * (_ex - _axy[0]);
-        if (_ey < 0)
+        if (_ey < _ymin)
         {
-            _ex += _k * (0 - _ey);
-            _ey = 0;
+            _ex += _k * (_ymin - _ey);
+            _ey = _ymin;
         }
         if (_ey > _ymax)
         {
@@ -2020,11 +2066,14 @@ function actor_bob_cols(_i)
 }
 
 /// pal_nearest for the editor's previews, which ask for the same colours every frame: the
-/// answers are kept until the backdrop palette or its number of colours changes
+/// answers are kept until the backdrop palette, its number of colours or its cycles change
 function pal_nearest_kept(_rgb, _ncol)
 {
-    if (near_ncol != _ncol || !array_equals(near_pal, proj.pal))
+    var _cyk = "";
+    for (var i = 0; i < array_length(proj.cycles); i++) { _cyk += string(proj.cycles[i].from) + "-" + string(proj.cycles[i].to) + " "; }
+    if (near_ncol != _ncol || near_cyc != _cyk || !array_equals(near_pal, proj.pal))
     {
+        near_cyc = _cyk;
         near_ncol = _ncol;
         near_pal = [];
         array_copy(near_pal, 0, proj.pal, 0, array_length(proj.pal));
