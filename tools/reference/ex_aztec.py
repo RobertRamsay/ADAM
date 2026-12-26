@@ -21,6 +21,7 @@ MW = COLS * 16
 CX = MW // 2
 MH = ROWS * 16
 TILE_LIMIT = 500
+JADE_COLS = 26             # the A1200 map's own colours beside the 16
 
 # 0 deepest shade, 1 cream, 2-5 jungle greens, 6-9 stone, 10-11 water / jade, 12 terracotta,
 # 13-14 gold, 15 crimson
@@ -164,6 +165,9 @@ def canopy(x, y):
 # ------------------------------------------------------------------ other textures
 def water(x, y, light=0.0):
     """deep jade water, periodic 32: slow ripples and a few glints"""
+    if g.AGA['on']:                                                   # the A1200: a net of light on the water
+        n = 1 - abs(2 * vnoise(x % 32, y % 32, 32, 32, 8, 61) - 1); n2 = vnoise(x % 32, y % 32, 32, 32, 4, 62)
+        return g.ramp([10, 11, 9], min(1.0, 0.12 + light + 0.24 * n2 + 0.30 * max(0.0, n - 0.62) / 0.38), x, y)
     r = 0.5 + 0.5 * math.sin(TAU * (x / 32 + 2 * y / 32)) * math.sin(TAU * (2 * x / 32 - y / 32))
     t = 0.16 + 0.3 * r + light
     if hsh(x % 32, y % 32, 9) < 0.014 and r > 0.55: return 1
@@ -619,7 +623,7 @@ def paint_courtyard(M):
 # ------------------------------------------------------------------ tiles
 def full_pal():
     """the 16 colours, then the A1200's in-between ones (in the order dmix made them)"""
-    pal = list(PAL) + [0] * 112
+    pal = list(PAL) + [0] * 240
     for i, (a, b, k) in enumerate(g.AGA['order']):
         t = k / g.AGA['steps']; ca = pal[a]; cb = pal[b]
         pal[16 + i] = sum(int(round(((ca >> s) & 255) * (1 - t) + ((cb >> s) & 255) * t)) << s for s in (16, 8, 0))
@@ -706,41 +710,10 @@ def map_png(M, fn, pal, scale=1):
 
 # ================================================================== the game
 # Sprites are drawn as 'L' images, 0 clear and 1..3 the sprite's colours (1 main, 2 dark, 3 light)
-from ex_shmup import new, rim, put, Bank, act, boom, blank, SFX, LASER, BOOM, BIGBOOM, POWER, WARNING, READY, LOSE
+import ships
+from ex_shmup import new, put, Bank, act, blank, SFX, LASER, BOOM, BIGBOOM, POWER, WARNING, READY, LOSE
 
-LETTER = {'P': ["1111.", "1...1", "1111.", "1....", "1...."],
-          'S': [".1111", "1....", ".111.", "....1", "1111."],
-          'O': [".111.", "1...1", "1...1", "1...1", ".111."],
-          'M': ["1...1", "11.11", "1.1.1", "1...1", "1...1"]}
 DIRS = "N NE E SE S SW W NW".split()
-
-
-# the points turned by ang radians round (cx, cy)
-def rot_poly(pts, ang, cx, cy):
-    ca, sa = math.cos(ang), math.sin(ang)
-    return [(cx + (px - cx) * ca - (py - cy) * sa, cy + (px - cx) * sa + (py - cy) * ca) for px, py in pts]
-
-
-def ship_img(flame, bank=0):
-    """the Quetzal: a jade glider with feathered wings, nose up (16 x 24 hardware sprite);
-    bank -1 / 1 = rolling left / right (that wing shortens)"""
-    im, d = new(16, 24)
-    wl = 7 - (2 if bank < 0 else 0)
-    wr = 7 - (2 if bank > 0 else 0)
-    d.polygon([(7.5, 1), (10, 7), (10, 16), (7.5, 19), (5, 16), (5, 7)], fill=1)                 # body
-    d.polygon([(5, 9), (7.5 - wl - 1, 14), (7.5 - wl, 17), (5, 15)], fill=1)                    # wings
-    d.polygon([(10, 9), (7.5 + wr + 1, 14), (7.5 + wr, 17), (10, 15)], fill=1)
-    rim(im, -1, -1)
-    for k in range(3):                                                                           # wing feathers
-        put(im, int(7.5 - wl + k), 16 - k % 2, 3)
-        put(im, int(7.5 + wr - k), 16 - k % 2, 3)
-    d.ellipse([6, 5, 9, 9], fill=3)                                                              # canopy
-    put(im, 7, 6, 2)
-    put(im, 7, 12, 3); put(im, 8, 12, 3)                                                         # jade gem
-    for k in range(flame):                                                                       # engine glow
-        put(im, 7, 19 + k, 3 if k < flame - 1 else 1)
-        put(im, 8, 19 + k, 3 if k < flame - 2 else 1)
-    return im
 
 
 def sun_orb(f):
@@ -757,29 +730,6 @@ def sun_orb(f):
     return im
 
 
-def jade_bolt(f):
-    """the ship's shot: twin jade darts (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    for x0 in (4, 10):
-        d.line([(x0, 2), (x0, 13)], fill=1)
-        d.line([(x0 + 1, 3), (x0 + 1, 12)], fill=2)
-        put(im, x0, 1 + f, 3); put(im, x0, 2 + f, 3); put(im, x0 + 1, 2, 3)
-    return im
-
-
-def missile_img(ang):
-    """a homing missile pointing at angle ang (0 = up, clockwise), with its flame (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    body = [(7.5, 1), (9.5, 5), (9.5, 11), (5.5, 11), (5.5, 5)]
-    d.polygon(rot_poly(body, ang, 7.5, 7.5), fill=1)
-    for fin in ([(5.5, 9), (3, 13), (5.5, 12)], [(9.5, 9), (12, 13), (9.5, 12)]):
-        d.polygon(rot_poly(fin, ang, 7.5, 7.5), fill=2)
-    for k, c in ((2, 3), (12.5, 3), (14, 3), (15, 2)):                                           # nose, flame
-        fx, fy = rot_poly([(7.5, k)], ang, 7.5, 7.5)[0]
-        put(im, int(round(fx)), int(round(fy)), c)
-    return im
-
-
 def plasma_img(f):
     """an enemy shot: a small crimson fireball (16 x 24 hardware sprite)"""
     im, _ = new(16, 24)
@@ -790,116 +740,6 @@ def plasma_img(f):
             if dd <= r * 0.45: put(im, px, py, 3)
             elif dd <= r * 0.8: put(im, px, py, 1)
             elif dd <= r: put(im, px, py, 2)
-    return im
-
-
-def glider_img(f):
-    """a stone-winged serpent bat, wings beating (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    up = (0, -3, 0, 3)[f]
-    d.ellipse([6, 3, 9, 13], fill=1)
-    d.polygon([(6, 6), (0, 6 + up), (1, 9 + up // 2), (6, 10)], fill=1)
-    d.polygon([(9, 6), (15, 6 + up), (14, 9 + up // 2), (9, 10)], fill=1)
-    rim(im, -1, -1)
-    put(im, 7, 5, 3); put(im, 8, 5, 3)                                                           # eyes
-    for k in range(3):
-        put(im, 2 + 2 * k, 8 + up // 2, 2)
-        put(im, 13 - 2 * k, 8 + up // 2, 2)
-    put(im, 7, 13, 2); put(im, 8, 14, 2)                                                         # tail
-    return im
-
-
-def scarab_img(f):
-    """a jade scarab drone with buzzing gold wings (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    d.ellipse([4, 4, 11, 14], fill=1)
-    rim(im, -1, -1)
-    d.line([(7.5, 5), (7.5, 13)], fill=2)
-    if f == 0:
-        d.ellipse([0, 2, 6, 8], fill=3); d.ellipse([9, 2, 15, 8], fill=3)
-    else:
-        d.ellipse([1, 5, 6, 9], fill=3); d.ellipse([9, 5, 14, 9], fill=3)
-    put(im, 6, 3, 2); put(im, 9, 3, 2); put(im, 5, 2, 2); put(im, 10, 2, 2)                      # feelers
-    put(im, 7, 11, 3); put(im, 8, 11, 3)
-    return im
-
-
-def idol_img(f):
-    """a stone idol head set in the ground, its eyes glowing (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    d.rounded_rectangle([1, 1, 14, 14], radius=3, fill=1)
-    rim(im, -1, -1)
-    d.rectangle([3, 3, 12, 4], fill=2)                                                           # brow
-    e = 3 if f else 2
-    d.rectangle([4, 6, 6, 7], fill=e); d.rectangle([9, 6, 11, 7], fill=e)                         # eyes
-    d.rectangle([5, 10, 10, 12], fill=2)
-    put(im, 7, 11, e); put(im, 8, 11, e)
-    return im
-
-
-def totem_img(f):
-    """a flying stone mask, 32 x 32: carved brow, glowing eyes and mouth, gold ear spools"""
-    im, d = new(32, 32)
-    d.rounded_rectangle([4, 2, 27, 29], radius=6, fill=1)
-    d.ellipse([0, 10, 6, 18], fill=1); d.ellipse([25, 10, 31, 18], fill=1)
-    rim(im, -1, -1)
-    d.ellipse([1, 12, 4, 16], fill=3); d.ellipse([27, 12, 30, 16], fill=3)                        # ear spools
-    d.rectangle([7, 7, 24, 9], fill=2)                                                           # brow
-    glow = 3 if f % 2 == 0 else 2
-    d.rectangle([9, 11, 13, 14], fill=glow); d.rectangle([18, 11, 22, 14], fill=glow)
-    d.line([(15, 12), (16, 20)], fill=2)                                                          # nose
-    d.rectangle([10, 22, 21, 25], fill=2); d.rectangle([12, 23, 19, 24], fill=glow)                 # mouth
-    for k in range(4):
-        put(im, 7 + k * 6, 4, 2); put(im, 8 + k * 6, 27, 2)
-    return im
-
-
-def shard_img(f):
-    """a broken piece of a totem with a glowing core, spinning (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    pts = [(7.5, 1), (13, 6), (11, 14), (4, 13), (2, 5)]
-    d.polygon(rot_poly(pts, f * TAU / 8, 7.5, 7.5), fill=1)
-    rim(im, -1, -1)
-    d.ellipse([6, 6, 9, 9], fill=3)
-    return im
-
-
-def serpent_img(f):
-    """Quetzalcoatl coming down out of the temple, 64 x 48: a crest of jade plumes,
-    a stone face, gold eyes, jaws that open on the fire inside"""
-    im, d = new(64, 48)
-    for k in range(9):                                                                           # the plumes, fanned out
-        a = math.pi * (0.1 + 0.8 * k / 8)
-        d.line([(32, 22), (32 + math.cos(a) * 31, 22 - math.sin(a) * 22)], fill=1, width=4)
-    rim(im, 0, -1)
-    for k in range(9):
-        a = math.pi * (0.1 + 0.8 * k / 8)
-        put(im, int(32 + math.cos(a) * 29), int(22 - math.sin(a) * 20), 3)
-    jaw = (0, 3, 6)[f]
-    d.polygon([(14, 14), (50, 14), (54, 26), (46, 34 + jaw // 2), (32, 37 + jaw), (18, 34 + jaw // 2), (10, 26)], fill=2)
-    d.polygon([(17, 16), (47, 16), (50, 25), (44, 31), (20, 31), (14, 25)], fill=1)
-    rim(im, -1, -1)
-    d.ellipse([20, 19, 27, 24], fill=3); d.ellipse([37, 19, 44, 24], fill=3)                     # eyes
-    put(im, 23, 21, 2); put(im, 40, 21, 2)
-    d.polygon([(20, 32), (44, 32), (40, 37 + jaw), (32, 40 + jaw), (24, 37 + jaw)], fill=2)        # jaws
-    if jaw:
-        d.polygon([(24, 33), (40, 33), (36, 35 + jaw), (28, 35 + jaw)], fill=3)
-    for k in range(4):                                                                           # fangs
-        put(im, 23 + k * 6, 33, 1); put(im, 24 + k * 6, 34, 1)
-    for k in range(5): put(im, 18 + k * 7, 15, 3)                                                 # gold studs
-    return im
-
-
-def gem_img(letter, shine):
-    """a power-up: a round gem with its letter (BOB 16 x 16)"""
-    im, d = new(16, 16)
-    d.ellipse([1, 1, 14, 14], fill=2)
-    d.ellipse([2, 2, 13, 13], fill=1)
-    for k in range(4, 12):
-        if (k - shine) % 8 in (0, 1): put(im, k, 2, 3)
-    for r, row in enumerate(LETTER[letter]):
-        for c, ch in enumerate(row):
-            if ch == '1': put(im, 5 + c, 5 + r, 3)
     return im
 
 
@@ -934,9 +774,9 @@ def group_key(names):
 # the Jade Serpent project (.adam dict), made by gen_examples.py
 def jade_serpent():
     sh.aga_cap()
+    if g.AGA['on']: g.AGA['max'] = 255                       # every in-between shade it asks for; cut to JADE_COLS below
     M = paint_map()
     pal = full_pal()
-    tiles, cells, unique = cut(M, pal)
     # the backdrop (title, level cards, the HUD strip): the temple courtyard, the map's last screen
     im = g.canvas(); P = im.load()
     x0 = (320 - MW) // 2                       # the map's top screen in the middle, jungle either side
@@ -944,41 +784,43 @@ def jade_serpent():
         for px in range(320):
             if x0 <= px < x0 + MW: P[px, py] = M.p[py * MW + px - x0]
             else: P[px, py] = canopy(px, py)
+    if g.AGA['on']:
+        # the A1200: all those shades cut down to JADE_COLS more colours than the first 16 (the cast has the
+        # rest of the 64), so the water and the leaves need no dither
+        from hd import quant, index_of, rgb, hexc
+        pal = full_pal(); cnt = {}
+        for v in M.p: cnt[v] = cnt.get(v, 0) + 1
+        base = [rgb(c) for c in PAL[1:]]
+        more = quant({rgb(pal[v]): k for v, k in cnt.items() if v > 15}, JADE_COLS, fixed=base)
+        to = [v if v < 16 else 1 + index_of(rgb(pal[v]), base + more) for v in range(256)]
+        M.p = bytearray(to[v] for v in M.p)
+        im = im.point(to)
+        pal = list(PAL) + [hexc(c) for c in more] + [0] * (112 - len(more))
+
+    tiles, cells, unique = cut(M, pal)
 
     # ---------------- sprites (BOBs take the nearest map colours; hardware sprites have their own)
     B = Bank()
-    shipc = [0x38c8a0, 0x104838, 0xffd860]
-    B.add("Quetzal", ship_img(3), shipc)
-    B.add("Quetzal glow", ship_img(4), shipc)
-    B.add("Quetzal glow 2", ship_img(2), shipc)
-    B.add("Quetzal left", ship_img(3, -1), shipc)
-    B.add("Quetzal right", ship_img(3, 1), shipc)
-    B.add("Quetzal boost", ship_img(5), shipc)
+    for nm, fl, bk in (("Quetzal", 0, 0), ("Quetzal glow", 1, 0), ("Quetzal glow 2", 2, 0), ("Quetzal left", 0, -1), ("Quetzal right", 0, 1), ("Quetzal boost", 3, 0)):
+        B.pic(nm, 16, 24, ships.quetzal(fl, bk), 'quetzal')                                      # a 16-colour hardware sprite
     sunc = [0xffc030, 0x904010, 0xfff8d0]
     for k in range(4): B.add("Sun %d" % (k + 1), sun_orb(k), sunc)
-    boltc = [PAL[11], PAL[10], PAL[1]]
-    B.add("Jade bolt", jade_bolt(0), boltc); B.add("Jade bolt 2", jade_bolt(1), boltc)
-    misc = [PAL[8], PAL[6], PAL[14]]
-    for k in range(8): B.add("Missile " + DIRS[k], missile_img(k * TAU / 8), misc)
     plc = [0xff4060, 0x801020, 0xfff0c0]
     B.add("Fireball", plasma_img(0), plc); B.add("Fireball 2", plasma_img(1), plc)
-    glc = [PAL[11], PAL[6], PAL[13]]
-    for k in range(4): B.add("Glider %d" % (k + 1), glider_img(k), glc)
-    scc = [PAL[4], PAL[2], PAL[13]]
-    B.add("Scarab", scarab_img(0), scc); B.add("Scarab buzz", scarab_img(1), scc)
-    idc = [PAL[8], PAL[6], PAL[15]]
-    B.add("Idol", idol_img(0), idc); B.add("Idol glow", idol_img(1), idc)
-    toc = [PAL[7], PAL[6], PAL[14]]
-    B.add("Totem", totem_img(0), toc); B.add("Totem glow", totem_img(1), toc)
-    shc = [PAL[7], PAL[6], PAL[11]]
-    for k in range(4): B.add("Shard %d" % (k + 1), shard_img(k), shc)
-    svc = [PAL[4], PAL[7], PAL[13]]
-    for k in range(3): B.add("Serpent %d" % (k + 1), serpent_img(k), svc)
-    bmc = [PAL[13], PAL[12], PAL[14]]
-    for k in range(6): B.add("Boom %d" % (k + 1), boom(16, 16, k, 6, 5), bmc)
-    for L, cc in (("P", [PAL[15], PAL[6], PAL[1]]), ("S", [PAL[11], PAL[10], PAL[1]]),
-                  ("O", [PAL[13], PAL[12], PAL[1]]), ("M", [PAL[4], PAL[2], PAL[1]])):
-        for k in range(2): B.add("Gem %s %d" % (L, k + 1), gem_img(L, k * 4), cc)
+    def seq(grp, w, h, names, pics):
+        for nm, q in zip(names, pics): B.pic(nm, w, h, q, grp)
+    n4 = lambda nm, n: ["%s %d" % (nm, k + 1) for k in range(n)]
+    seq('bolt', 16, 16, ("Jade bolt", "Jade bolt 2"), [ships.jadebolt(k) for k in (0, 1)])
+    seq('missile', 16, 16, ["Missile " + q for q in DIRS], [ships.missile(k * TAU / 8) for k in range(8)])
+    seq('glider', 16, 16, n4("Glider", 4), [ships.glider(k) for k in range(4)])
+    seq('scarab', 16, 16, ("Scarab", "Scarab buzz"), [ships.scarab(k) for k in (0, 1)])
+    seq('idol', 16, 16, ("Idol", "Idol glow"), [ships.idol(k) for k in (0, 1)])
+    seq('totem', 32, 32, ("Totem", "Totem glow"), [ships.totem(k) for k in (0, 1)])
+    seq('shard', 16, 16, n4("Shard", 4), [ships.shard(k * 2) for k in range(4)])
+    seq('serpent', 64, 48, n4("Serpent", 3), [ships.serpent(k) for k in range(3)])
+    seq('boom', 16, 16, n4("Boom", 6), [ships.boom(16, 16, k, 6, 5) for k in range(6)])
+    for L, mat in (("P", ships.CRIM), ("S", ships.JADE), ("O", ships.BRASS), ("M", ships.Mat(0x103888, 0x3888f8, 0xc0e8ff, 0.5))):
+        seq('gem ' + L, 16, 16, n4("Gem " + L, 2), [ships.powergem(L, k, mat) for k in (0, 1)])
 
     # ---------------- actors: one of each kind; copies make the pools (shots, waves, explosions)
     actors = []
@@ -1105,10 +947,13 @@ def jade_serpent():
     rules += [R(when=4, act=9), R(when=5, act=18, value=0), R(when=7, act=16, target=Q), R(when=7, act=2, value=READY),
               R(when=7, act=18, value=0)]
 
+    g.AGA['order'] = []; g.AGA['max'] = 128                  # (the colours are in pal already)
     p = g.make_project("Jade Serpent", PAL, im, [], actors, rules, [0, 0, 0, 128], msg_col=14, lives=3, sfx=g.sfx_list(SFX),
                        over="THE JUNGLE TAKES YOU - GAME OVER", win="THE SERPENT IS BROKEN! - PRESS FIRE")
     p['sky_on'] = False
     p['sprites'] = B.s + [blank(i) for i in range(len(B.s), 128)]
+    if p['machine'] == "A1200": p['pal'][16:128] = pal[16:128]; p['_used'] = 16 + len(more); p['depth'] = sh.AGA_DEPTH
+    B.dress(p, hw16=('quetzal',), pairs=(sunc, plc, plc))
     p['tiles'] = [dict(name="AIR" if i == 0 else "T%03d" % i, px=tp, solid=False, dig=False, hard=12, points=0, goal=False,
                        ladder=False, sound=-1, becomes=0) for i, tp in enumerate(tiles)]
     p.update(tiles_on=False, shmup_map=True, tile_size=16, map_w=COLS, map_h=ROWS, map=cells, tile_dig=False, tools=[],

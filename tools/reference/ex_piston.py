@@ -211,18 +211,33 @@ def piston_pass():
         g.bars("", 4, "Hook one", 2, "Hook two", 2, "Arp up", 2, "Arp down", 2, "Hook one", 2, "Hook two", 2)], loop_bar=0)
     p = g.make_project("Piston Pass", pal, im, sprites, actors, rules, [0x0a0a14, 0x2a1a2a, 0x100a0c, 128], hud_col=1, msg_col=14,
                        sfx=sfx, songs=[tune], win="THE FACTORY IS YOURS! - PRESS FIRE", over="THE PISTONS WIN - PRESS FIRE")
-    # the piston: a 32 x 32 picture in its own sprite slot (a BOB)
-    p['sprites'][6] = dict(name="Piston", px=pist_px, cols=piston_c, w=32, h=32)
     p['solid'] = solid
     p['level_song'] = [0] * 10
     levels = [dict(seed=1000 + i * 37, hilly=60, base=200, heights=[256] * 320) for i in range(8)]
     p.update(levels_on=True, levels=levels, hills_on=False, goal_on=True, goal=1, goal_label="EXIT",
              title_on=True, title1="PISTON PASS", title2="PRESS FIRE TO START", lev_text="FLOOR")
-    hero = dict(flip=True, anims={0: ([0, ("Worker breathe", idle[1]), 0, ("Worker blink", idle[3])], 14, 0),
-                                  1: ([4, ("Worker walk 2", walk[1]), ("Worker walk 3", walk[2]), ("Worker walk 4", walk[3])], 5, 0),
-                                  2: ([("Worker jump", jump[0]), ("Worker tuck", jump[1])], 6, 1),
-                                  3: ([("Worker fall", fall[0]), ("Worker fall 2", fall[1])], 8, 2)})
-    g.animate(p, "pp", {HERO: hero, BAT: dict(anims={0: ([3, 5], 6, 0)})})
+    # the painted A1200 works, and the modelled cast
+    import heroes, cast, scenes
+    from dress import Cast, scene
+    big = g.AGA['on']; w, h = (32, 32) if big else (16, 24)
+    if big:
+        where = scene(p, lambda: scenes.piston_pass([0x0a0a14, 0x2a1a2a, 0x100a0c, 128], PIT_X0, SHAFT, N_PISTON, LEFT_TOP, RIGHT_TOP), room=66,
+                      captions=[("FIRE STOPS EACH PISTON - THEN CROSS", 20, 40, 14), ("STUCK? HOLD FIRE TO TRY AGAIN", 44, 52, 1)])
+        for k in where['ground']: p['solid'][k] = 1
+    c = Cast(p)
+    # A500 / 600: the worker, the door, the cog and the bat are four 16-colour hardware sprites
+    for grp, kind in (('worker', 'hw16'), ('door', 'hw16'), ('cog', 'hw16'), ('bat', 'hw16'), ('piston', 'bob')): c.group(grp, 'bob' if big else kind)
+    F = heroes.frames('worker', big)
+    idle, run, jump, fall = [c.seq('worker', w, h, "Worker " + k, F[k]) for k in ('idle', 'run', 'jump', 'fall')]
+    c.add('door', 16, 24, {"Exit door": cast.exit_door(0), "Exit door lamp": cast.exit_door(1)})
+    cogs = c.seq('cog', 16, 24, "Cog", [cast.cog(k / 6) for k in range(6)])
+    bats = c.seq('bat', w, h, "Bat", [cast.bat(big, -math.cos(k / 6 * math.tau), cast.Mat(0x581830, 0xc04868, 0xffa8b0)) for k in range(6)])
+    c.add('piston', 32, 32, {"Piston": cast.piston()})
+    c.finish()
+    c.wear(HERO, {0: ([idle[0], idle[1], idle[2], idle[3]], 14, 0), 1: (run, 4, 0), 2: (jump, 6, 1), 3: (fall, 8, 2)}, box=(12, 22) if big else (10, 19), flip=True)
+    c.wear(PISTONS, {0: (["Piston"], 8, 0)}, move=False)
+    c.wear(EXIT, {0: (["Exit door", "Exit door lamp"], 20, 0)}); c.wear(COG, {0: (cogs, 5, 0)})
+    c.wear(BAT, {0: (bats, 4, 0)}, box=(16, 12) if big else (10, 8), stand=False)
 
     # the Logic page group of rule r
     def gk(r):

@@ -1,6 +1,6 @@
 {
-    "version" : "1.5.0",
+    "version" : "1.6.0",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "Messages and questions in your games, variables such as gold or keys, HUD bars, and bosses with a name, a health bar and their own music. Press Ctrl+F to find anything in ADAM. A1200 scrolling games with 64 colours are drawn correctly: build them again to get the fix."
+    "notes" : "16-colour sprites, colour cycling for moving water and lava, a second joystick button, screen shake, high scores and pause. Fixes sprites drawn over the score in tile worlds and scrolling games, and a palette fade that made the picture jump on the A1200: build your games again to get the fixes."
 }

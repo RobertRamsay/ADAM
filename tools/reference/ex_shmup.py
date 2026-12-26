@@ -5,6 +5,8 @@
 import math, random
 from PIL import Image, ImageDraw
 import gen_examples as g
+import ships, scenes
+from dress import Cast, scene
 
 TAU = 2 * math.pi
 
@@ -14,39 +16,6 @@ TAU = 2 * math.pi
 def new(w, h):
     im = Image.new('L', (w, h), 0)
     return im, ImageDraw.Draw(im)
-
-def rim(im, lx=-1, ly=-1, keep=(2, 3)):
-    """body pixels (1) on an edge facing the light (lx, ly) become 3, on the far edge 2"""
-    w, h = im.size
-    src = im.copy().load()
-    px = im.load()
-    # (x, y) is outside the picture or empty
-    def clear(x, y):
-        return not (0 <= x < w and 0 <= y < h) or src[x, y] == 0
-    for y in range(h):
-        for x in range(w):
-            if src[x, y] != 1: continue
-            if (lx and clear(x + lx, y)) or (ly and clear(x, y + ly)): px[x, y] = 3
-            elif (lx and clear(x - lx, y)) or (ly and clear(x, y - ly)): px[x, y] = 2
-    return im
-
-def outline(im, col=2):
-    """a dark edge round everything drawn"""
-    w, h = im.size
-    src = im.copy().load()
-    px = im.load()
-    for y in range(h):
-        for x in range(w):
-            if src[x, y] == 0: continue
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                xx, yy = x + dx, y + dy
-                if not (0 <= xx < w and 0 <= yy < h) or src[xx, yy] == 0:
-                    px[x, y] = col
-                    break
-    return im
-
-# the picture turned round left to right
-def flip_h(im): return im.transpose(Image.FLIP_LEFT_RIGHT)
 
 # an 'L' picture -> an ADAM sprite dict of its size
 def spr(name, im, cols):
@@ -59,112 +28,6 @@ def hash_bit(x, y): return ((x * 73856093) ^ (y * 19349663)) % 7 < 3
 # sets pixel (x, y), ignored outside the picture
 def put(im, x, y, v):
     if 0 <= x < im.size[0] and 0 <= y < im.size[1]: im.putpixel((x, y), v)
-
-# ------------------------------------------------------------------ shaded pictures
-# Bigger sprites are modelled as a relief (a height for every pixel: bevelled slabs and
-# domes) and lit from the upper left, which gives five tones from a sprite's three
-# colours: dark, dark / main dithered, main, main / light dithered, light.
-def edge_dist(mask):
-    """how far each set pixel of 'L' picture mask is from its edge (1 = on the edge)"""
-    w, h = mask.size
-    m = mask.load()
-    d = [[0.0] * w for _ in range(h)]
-    # the distance at (xx, yy), 0 outside
-    def at(xx, yy):
-        if 0 <= xx < w and 0 <= yy < h: return d[yy][xx]
-        return 0.0
-    for yy in range(h):
-        for xx in range(w):
-            if m[xx, yy]:
-                d[yy][xx] = min(at(xx - 1, yy) + 1, at(xx, yy - 1) + 1, at(xx - 1, yy - 1) + 1.4, at(xx + 1, yy - 1) + 1.4)
-    for yy in range(h - 1, -1, -1):
-        for xx in range(w - 1, -1, -1):
-            if m[xx, yy]:
-                d[yy][xx] = min(d[yy][xx], at(xx + 1, yy) + 1, at(xx, yy + 1) + 1, at(xx + 1, yy + 1) + 1.4, at(xx - 1, yy + 1) + 1.4)
-    return d
-
-class Relief:
-    """a height map built from slabs (crisp bevelled plates) and domes (soft, dithered shading),
-    rendered to sprite colours 1..3"""
-    # an empty w x h relief
-    def __init__(self, w, h):
-        self.w = w; self.h = h
-        self.z = [[None] * w for _ in range(h)]
-        self.soft = [[False] * w for _ in range(h)]
-    # raises pixel (x, y) to v
-    def _up(self, x, y, v, soft):
-        if self.z[y][x] is None or v > self.z[y][x]:
-            self.z[y][x] = v; self.soft[y][x] = soft
-    def slab(self, shape, top=1.5, slope=2.0, base=0.0):
-        """shape(d) draws the outline with fill=255 on an ImageDraw; the slab rises from base by slope
-        a pixel from its edge, up to base + top (the default: a plate with a one pixel bevel)"""
-        mask = Image.new('L', (self.w, self.h), 0)
-        shape(ImageDraw.Draw(mask))
-        d = edge_dist(mask)
-        m = mask.load()
-        for y in range(self.h):
-            for x in range(self.w):
-                if m[x, y]: self._up(x, y, base + min(top, d[y][x] * slope), slope < 1.5)
-        return self
-    # a slab from a polygon's corners
-    def poly(self, pts, top=1.5, slope=2.0, base=0.0):
-        return self.slab(lambda d: d.polygon(pts, fill=255), top, slope, base)
-    # a slab from a rectangle (x0, y0, x1, y1)
-    def box(self, x0, y0, x1, y1, top=1.5, slope=2.0, base=0.0):
-        return self.slab(lambda d: d.rectangle([x0, y0, x1, y1], fill=255), top, slope, base)
-    # half an ellipsoid, centre (cx, cy), radii rx / ry, top high
-    def dome(self, cx, cy, rx, ry, top, base=0.0):
-        for y in range(self.h):
-            for x in range(self.w):
-                dd = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-                if dd <= 1: self._up(x, y, base + top * math.sqrt(1 - dd), True)
-        return self
-    def render(self, out=-1.0):
-        """-> 'L' picture: 0 clear, 2 dark, 1 main, 3 light"""
-        im, _ = new(self.w, self.h)
-        # the height at (x, y), out outside the shape
-        def zz(x, y):
-            if 0 <= x < self.w and 0 <= y < self.h and self.z[y][x] is not None: return self.z[y][x]
-            return out
-        for y in range(self.h):
-            for x in range(self.w):
-                if self.z[y][x] is None: continue
-                gx = (zz(x + 1, y) - zz(x - 1, y)) / 2
-                gy = (zz(x, y + 1) - zz(x, y - 1)) / 2
-                lit = (gx * 0.5 + gy * 0.6 + 0.62) / math.sqrt(gx * gx + gy * gy + 1)
-                ch = (x + y) & 1
-                if not self.soft[y][x]:                       # a plate: a lit edge, a dark edge, flat between
-                    if lit < 0.36: v = 2
-                    elif lit < 0.72: v = 1
-                    else: v = 3
-                elif lit < 0.30: v = 2
-                elif lit < 0.46: v = 2 if ch else 1
-                elif lit < 0.76: v = 1
-                elif lit < 0.88: v = 3 if ch else 1
-                else: v = 3
-                im.putpixel((x, y), v)
-        return im
-
-# the picture with every pixel of colour a made colour b
-def recolour(im, a, b):
-    return im.point(lambda v: b if v == a else v)
-
-# 5 x 5 letters for the capsules
-LETTER = {'P': ["1111.", "1...1", "1111.", "1....", "1...."],
-          'S': [".1111", "1....", ".111.", "....1", "1111."],
-          'M': ["1...1", "11.11", "1.1.1", "1...1", "1...1"]}
-
-def capsule(letter, shine):
-    """16 x 24 hardware sprite: a rounded capsule with a letter, the shine moves along it"""
-    im, d = new(16, 24)
-    d.rounded_rectangle([1, 7, 14, 16], radius=4, fill=2)
-    d.rounded_rectangle([2, 8, 13, 15], radius=3, fill=1)
-    for k in range(3, 13):
-        if (k - shine) % 10 in (0, 1): put(im, k, 8, 3)
-    for r, row in enumerate(LETTER[letter]):
-        for c, ch in enumerate(row):
-            if ch == '1': put(im, 6 + c, 9 + r, 3)
-    return im
 
 def orb(r, pulse):
     """16 x 24: a glowing ball (an option / a plasma shot)"""
@@ -179,61 +42,6 @@ def orb(r, pulse):
             elif dd <= rr: put(im, x, y, 2)
     return im
 
-def boom(w, h, f, n, seed):
-    """explosion frame f of n: a white-hot flash that swells into balls of fire flying apart, which
-    cool and shrink to embers. 3 = brightest (yellow), 1 = fire, 2 = dark red embers"""
-    im, _ = new(w, h)
-    rnd = random.Random(seed)
-    cx, cy = (w - 1) / 2, (h - 1) / 2
-    R = min(w, h) / 2 - 1
-    wide = w / h if w > h else 1.0
-    t = f / max(1, n - 1)
-    # the puffs of fire: (direction, how far out it flies, size); the first is the middle
-    puffs = [(0.0, 0.0, 1.0)] + [(rnd.uniform(0, TAU), rnd.uniform(0.5, 0.8), rnd.uniform(0.42, 0.6)) for _ in range(6)]
-    sparks = [(rnd.uniform(0, TAU), rnd.uniform(0.6, 1.0)) for _ in range(6)]
-    spread = 1 - (1 - t) ** 2                              # they fly apart fast, then slow down
-    size = min(1.0, 0.45 + t * 2.2) * (1.0 - 0.55 * max(0.0, t - 0.45) / 0.55)
-    temp = 1.15 - 0.95 * t
-    for y in range(h):
-        for x in range(w):
-            heat = 0.0
-            for a, dist, sz in puffs:
-                px = cx + math.cos(a) * dist * R * spread * 0.5 * wide
-                py = cy + math.sin(a) * dist * R * spread * 0.5
-                rr = R * sz * size
-                v = 1 - math.hypot(x - px, y - py) / max(0.5, rr)
-                if dist == 0: v *= 1 - 0.75 * t            # the middle burns out first
-                if v > heat: heat = v
-            if heat <= 0: continue
-            nz = ((x * 73856093) ^ (y * 19349663) ^ ((f * 7 + seed) * 83492791)) % 997 / 997
-            v = heat * temp + (nz - 0.5) * 0.16
-            if v > 0.62: put(im, x, y, 3)
-            elif v > 0.34: put(im, x, y, 1)
-            elif v > 0.10: put(im, x, y, 2)
-    for a, far in sparks:                                  # sparks flying out
-        dist = (R - 1) * (0.25 + 0.75 * spread) * far
-        x = int(round(cx + math.cos(a) * dist * wide)); y = int(round(cy + math.sin(a) * dist))
-        if t < 0.85: put(im, x, y, 3 if t < 0.5 else 1)
-        if 0.2 < t < 0.95: put(im, x - int(round(math.cos(a))), y - int(round(math.sin(a))), 2)
-    return im
-
-def warp(w, f):
-    """a spinning ring portal"""
-    im, _ = new(w, w)
-    c = (w - 1) / 2
-    for y in range(w):
-        for x in range(w):
-            dd = math.hypot(x - c, y - c)
-            a = math.atan2(y - c, x - c)
-            if c - 5 <= dd <= c:
-                seg = int((a + TAU) / TAU * 12 + f) % 3
-                put(im, x, y, (1, 3, 2)[seg])
-            elif c - 8 <= dd < c - 5:
-                put(im, x, y, 2)
-            elif dd < c - 8 and ((int(dd) + f) % 4 == 0):
-                put(im, x, y, 1)
-    return im
-
 # ------------------------------------------------------------------ project helpers
 def blank(i): return dict(name="Sprite %d" % (i + 1), w=16, h=24, px=[0] * 384, cols=[0xffdd33, 0xdd3322, 0xffffff])
 
@@ -243,13 +51,30 @@ class Bank:
     def __init__(self):
         self.s = []
         self.idx = {}
+        self.pics = []
     # adds picture im as sprite name -> its slot
     def add(self, name, im, cols):
         self.idx[name] = len(self.s)
         self.s.append(spr(name, im, cols))
         return self.idx[name]
+    # a true-colour picture (ships.py); dress gives the group its colours when the palette is there
+    def pic(self, name, w, h, q, grp):
+        self.idx[name] = len(self.s)
+        self.s.append(dict(name=name, w=w, h=h, px=[0] * (w * h), cols=[0] * 15))
+        self.pics.append((name, w, h, q, grp))
+    def dress(self, p, hw16=(), pairs=()):
+        """hw16 = the groups that are 16-colour hardware sprites, pairs = the 3-colour pairs beside them"""
+        c = Cast(p)
+        for name, w, h, q, grp in self.pics:
+            c.group(grp, 'hw16' if grp in hw16 else 'bob'); c.add(grp, w, h, {name: q})
+        c.finish(slots=self.idx, pairs=pairs)
     # bank['name'] -> its slot
     def __getitem__(self, name): return self.idx[name]
+
+# the three power-up capsules, their shine moving along (BOBs)
+def capsules(B):
+    for L, mat in (("P", ships.CRIM), ("S", ships.BRASS), ("M", ships.Mat(0x103888, 0x3888f8, 0xc0e8ff, 0.5))):
+        for k in range(3): B.pic("Capsule %s %d" % (L, k + 1), 16, 16, ships.pill(L, k, mat, 16), 'capsule ' + L)
 
 def anims_of(entries):
     """entries: {anim number: (frames, rate, mode)} -> the 21 animations of an actor"""
@@ -416,7 +241,7 @@ def level_looks(p, looks):
 AGA_DEPTH = 6
 DARTS = 6                           # Nebula Strike's first wave
 NEBULA_DEPTH = 6                    # Nebula Strike's A1200 version: 64 colours
-STARFIRE_DEPTH = 5                  # Starfire's: 32 are all its picture uses, and a bitplane less is a sixth less to blit
+STARFIRE_DEPTH = 6                  # Starfire's (5 bitplanes were no faster on the A1200)
 
 def aga_cap(depth=AGA_DEPTH):
     # the A1200 versions use 64 colours (16 + 48 in-between shades), or 32 with depth 5: the
@@ -494,126 +319,23 @@ def nebula_strike():
 
     # ---------------- sprites
     B = Bank()
-    shipc = [pal[9], pal[8], pal[10]]                      # BOBs take the nearest backdrop colours: three steels
-    # the ship facing right; flame = the exhaust frame
-    def ship_img(flame):
-        r = Relief(32, 16)
-        r.poly([(7, 6), (11, 0), (17, 0), (16, 6)])                                          # tail fin
-        r.poly([(7, 9), (12, 15), (19, 15), (17, 9)])                                        # wing
-        r.poly([(4, 6), (14, 4), (24, 5), (31, 8), (24, 10), (14, 11), (4, 9)], 1.5, 2.0, 1.5)   # hull, nose to the right
-        im2 = r.render()
-        d = ImageDraw.Draw(im2)
-        d.ellipse([18, 5, 24, 8], fill=2)                                                    # canopy
-        put(im2, 20, 6, 3); put(im2, 21, 6, 3)
-        d.line([(9, 8), (16, 8)], fill=2)                                                    # a seam along the hull
-        for k in range(flame):                                                               # engine flame
-            put(im2, 3 - k, 7, 3); put(im2, 3 - k, 8, 3 if k < flame - 1 else 1)
-        put(im2, 0, 8, 0)
-        return im2
-    B.add("Ship", ship_img(3), shipc); B.add("Ship flame", ship_img(4), shipc); B.add("Ship flame 2", ship_img(2), shipc)
-    lasc = [pal[7], pal[9], pal[1]]
-    # a laser bolt; n = how far it has grown from the gun
-    def laser_img(n):
-        im2, d = new(16, 16)
-        d.line([(1 + n, 7), (15, 7)], fill=1); d.line([(1 + n, 8), (15, 8)], fill=1)
-        d.line([(4 + n, 7), (14, 7)], fill=3); d.line([(4 + n, 8), (14, 8)], fill=3)
-        put(im2, 0 + n, 7, 2); put(im2, 0 + n, 8, 2)
-        return im2
-    B.add("Laser", laser_img(0), lasc); B.add("Laser glint", laser_img(2), lasc)
+    def seq(grp, w, h, name, pics):
+        for k, q in enumerate(pics): B.pic(name + (" %d" % (k + 1) if len(pics) > 1 else ""), w, h, q, grp)
+    B.pic("Ship", 32, 16, ships.ship(0), 'ship'); B.pic("Ship flame", 32, 16, ships.ship(1), 'ship'); B.pic("Ship flame 2", 32, 16, ships.ship(2), 'ship')
+    B.pic("Laser", 16, 16, ships.bolt(0), 'laser'); B.pic("Laser glint", 16, 16, ships.bolt(2), 'laser')
     optc = [0xff9020, 0x903000, 0xfff080]
     for k, pz in enumerate((0, 1, 2, 1)): B.add("Option %d" % (k + 1), orb(5.6, pz), optc)
     plc = [0xff40a0, 0x701050, 0xffe0ff]
     B.add("Plasma", orb(3.2, 0), plc); B.add("Plasma flicker", orb(3.2, 1.2), plc)
-    capc = [0xe02828, 0x600808, 0xffffff]; capm = [0x2878ff, 0x081860, 0xffffff]
-    for L, cc in (("P", capc), ("S", capc), ("M", capm)):
-        for k in range(3): B.add("Capsule %s %d" % (L, k + 1), capsule(L, k * 4), cc)
-    dartc = [pal[12], pal[11], pal[13]]
-    # a dart fighter facing left, frame f
-    def dart_img(f):
-        r = Relief(32, 16)
-        r.poly([(14, 4), (24, 0), (29, 0), (23, 5)])                                         # fins
-        r.poly([(14, 11), (24, 15), (29, 15), (23, 10)])
-        r.poly([(0, 8), (10, 4), (22, 3), (30, 5), (30, 10), (22, 12), (10, 11), (0, 7)], 1.5, 2.0, 1.5)   # pointing left
-        im2 = r.render()
-        d = ImageDraw.Draw(im2)
-        d.ellipse([7, 6, 12, 9], fill=2)                                                     # canopy
-        put(im2, 8, 7, 3); put(im2, 9, 7, 3)
-        d.line([(15, 8), (27, 8)], fill=2)
-        for k in range(1 + f): put(im2, 31 - k, 7, 3); put(im2, 31 - k, 8, 3)                # the engine burns
-        return im2
-    B.add("Dart", dart_img(0), dartc); B.add("Dart burn", dart_img(1), dartc)
-    spinc = [pal[6], pal[5], pal[1]]
-    # a spinner saucer, frame f
-    def spin_img(f):
-        r = Relief(32, 16)
-        r.dome(15.5, 7.5, 13.4, 7.4, 3.0)
-        r.dome(15.5, 7.0, 4.6, 3.4, 3.0, 2.4)
-        im2 = r.render()
-        for k in range(6):                                  # lamps that go round the rim
-            a = TAU * (k + f / 4) / 6
-            xx = int(round(15.5 + math.cos(a) * 10.4)); yy = int(round(7.5 + math.sin(a) * 5.2))
-            put(im2, xx, yy, 3); put(im2, xx + 1, yy, 2)
-        return im2
-    for k in range(4): B.add("Spinner %d" % (k + 1), spin_img(k), spinc)
-    heavyc = [pal[15], pal[14], pal[1]]
-    # a heavy gunship, 32 x 32: armour plates, a cannon, a lamp that beats; frame f
-    def heavy_img(f):
-        r = Relief(32, 32)
-        r.box(0, 13, 10, 18)                                                                 # the cannon
-        r.slab(lambda d: d.rounded_rectangle([6, 4, 31, 27], radius=7, fill=255))
-        r.slab(lambda d: d.rounded_rectangle([10, 7, 28, 24], radius=4, fill=255), 1.5, 2.0, 1.5)
-        r.box(24, 1, 30, 5); r.box(24, 26, 30, 30)                                           # engine pods
-        r.dome(19, 15.5, 5.2, 5.2, 3.0, 3.0)
-        im2 = r.render()
-        d = ImageDraw.Draw(im2)
-        d.ellipse([17, 13, 21, 17], fill=2 if f else 3)                                      # the lamp
-        put(im2, 18, 14, 3 if f else 1)
-        for xx in (1, 3, 5): put(im2, xx, 15, 2); put(im2, xx, 16, 2)                        # the cannon's vents
-        for k in range(3): put(im2, 29, 9 + k * 6, 3 if (k + f) % 2 else 2)
-        return im2
-    B.add("Heavy", heavy_img(0), heavyc); B.add("Heavy glow", heavy_img(1), heavyc)
-    seekc = [pal[3], pal[11], pal[13]]
-    # a seeker mine: a ball with spikes, frame f
-    def seek_img(f):
-        r = Relief(16, 16)
-        r.dome(7.5, 7.5, 5.4, 5.4, 4.0)
-        im2 = r.render()
-        for k in range(8):
-            a = TAU * k / 8 + f * 0.4
-            put(im2, int(round(7.5 + math.cos(a) * 7)), int(round(7.5 + math.sin(a) * 7)), 1)
-            put(im2, int(round(7.5 + math.cos(a) * 6)), int(round(7.5 + math.sin(a) * 6)), 2)
-        for xx in (7, 8):
-            for yy in (7, 8): put(im2, xx, yy, 3 if f == 0 else 2)
-        return im2
-    B.add("Seeker", seek_img(0), seekc); B.add("Seeker blink", seek_img(1), seekc)
-    bossc = [pal[12], pal[11], pal[13]]
-    # the boss, 64 x 48: a crimson warship, nose left, its yellow core beats; frame f
-    def boss_img(f):
-        r = Relief(64, 48)
-        r.poly([(30, 5), (44, 0), (57, 0), (51, 7)])                                         # fins
-        r.poly([(30, 42), (44, 47), (57, 47), (51, 40)])
-        r.poly([(0, 24), (14, 10), (40, 4), (63, 8), (63, 39), (40, 43), (14, 37), (0, 23)])
-        r.poly([(12, 23), (20, 13), (42, 9), (58, 12), (58, 35), (42, 38), (20, 34)], 1.5, 2.0, 1.5)
-        r.box(1, 21, 13, 26, 1.5, 2.0, 1.0)                                                  # the big gun
-        r.box(52, 14, 62, 20, 1.5, 2.0, 2.0); r.box(52, 27, 62, 33, 1.5, 2.0, 2.0)          # engines
-        im2 = r.render()
-        d = ImageDraw.Draw(im2)
-        for k in range(3):                                                                   # ports along the top
-            d.rectangle([24 + k * 9, 12, 27 + k * 9, 13], fill=3 if (k + f) % 2 else 2)
-        d.line([(22, 30), (50, 30)], fill=2)
-        rr = 6 + f
-        d.ellipse([30 - rr - 2, 23 - rr - 2, 29 + rr + 2, 22 + rr + 2], fill=2)             # the core: shoot it
-        d.ellipse([30 - rr, 23 - rr, 29 + rr, 22 + rr], fill=3)
-        d.ellipse([27, 20, 32, 25], fill=1)
-        put(im2, 28, 21, 3); put(im2, 29, 21, 3)
-        for yy in (16, 17, 29, 30): put(im2, 63, yy, 3)                                      # the engines glow
-        return im2
-    B.add("Boss", boss_img(0), bossc); B.add("Boss pulse", boss_img(1), bossc)
-    warpc = [pal[7], pal[5], pal[1]]
-    for k in range(3): B.add("Warp %d" % (k + 1), warp(32, k), warpc)
-    boomc = [pal[3], pal[12], pal[13]]
-    for k in range(6): B.add("Boom %d" % (k + 1), boom(32, 32, k, 6, 3), boomc)
-    for k in range(8): B.add("Big boom %d" % (k + 1), boom(64, 48, k, 8, 11), boomc)
+    capsules(B)
+    B.pic("Dart", 32, 16, ships.dart(0), 'dart'); B.pic("Dart burn", 32, 16, ships.dart(1), 'dart')
+    seq('spinner', 32, 16, "Spinner", [ships.spinner(k / 4) for k in range(4)])
+    B.pic("Heavy", 32, 32, ships.heavy(0), 'heavy'); B.pic("Heavy glow", 32, 32, ships.heavy(1), 'heavy')
+    B.pic("Seeker", 16, 16, ships.seeker(0), 'seeker'); B.pic("Seeker blink", 16, 16, ships.seeker(1), 'seeker')
+    B.pic("Boss", 64, 48, ships.boss(0), 'boss'); B.pic("Boss pulse", 64, 48, ships.boss(1), 'boss')
+    seq('warp', 32, 32, "Warp", [ships.warp(k / 3) for k in range(3)])
+    seq('boom', 32, 32, "Boom", [ships.boom(32, 32, k, 6, 3) for k in range(6)])
+    seq('boom', 64, 48, "Big boom", [ships.boom(64, 48, k, 8, 11) for k in range(8)])
 
     # ---------------- actors (the backdrop flies left: flyers come in from the right, edge 1)
     actors = []
@@ -631,7 +353,7 @@ def nebula_strike():
     for k in range(2):
         add(act("Plasma %d" % (k + 1), B["Plasma"], 9, 3, 0, 0, vis=False, aim=5, anims={0: ([B["Plasma"], B["Plasma flicker"]], 3, 0)}))
     for L in "PSM":
-        add(act("Capsule " + L, B["Capsule %s 1" % L], 10, 1, 200, 120, vis=False, enter=1, comeback=False,
+        add(act("Capsule " + L, B["Capsule %s 1" % L], 10, 1, 200, 120, vis=False, bob=True, enter=1, comeback=False,
                 anims={0: ([B["Capsule %s %d" % (L, k + 1)] for k in range(3)], 6, 0)}))
     # one wave on the screen at a time (the A500 has to keep up): waves fly through once
     # (comeback=False) and a timed rule sends them in again (send_waves)
@@ -649,7 +371,7 @@ def nebula_strike():
             anims={0: ([B["Boss"], B["Boss pulse"]], 10, 2)}))
     add(act("Warp gate", B["Warp 1"], 10, 1, 230, 112, vis=False, bob=True, pattern=5, enter=1,
             anims={0: ([B["Warp %d" % (k + 1)] for k in range(3)], 4, 0)}))
-    for k in range(3):
+    for k in range(2):                                  # (32 actors with the big one)
         add(act("Boom %d" % (k + 1), B["Boom 1"], 12, 1, 0, 0, vis=False, bob=True,
                 anims={0: ([B["Boom %d" % (j + 1)] for j in range(6)], 4, 1)}))
     add(act("Big boom", B["Big boom 1"], 12, 1, 0, 0, vis=False, bob=True,
@@ -669,6 +391,8 @@ def nebula_strike():
     p = g.make_project("Nebula Strike", pal, im, [], actors, rules, sky, msg_col=13, lives=3, sfx=g.sfx_list(SFX),
                        over="SHIP LOST - GAME OVER", win="THE NEBULA IS FREE! - PRESS FIRE")
     p['sprites'] = B.s + [blank(i) for i in range(len(B.s), 128)]
+    if p_aga(): p['depth'] = NEBULA_DEPTH; scene(p, lambda: scenes.nebula_strike(sky), room=27, strip=8)      # the painted city; the rest of the 64 colours are the cast's
+    B.dress(p)
     p.update(scroll_dir=2, scroll_speed=4)
     lv = [periodic_hills(226, [(2, 6, 0.4), (5, 3, 1.1)]), periodic_hills(220, [(1, 7, 2.0), (3, 6, 0.3), (7, 2, 1.7)]),
           periodic_hills(216, [(2, 9, 1.4), (5, 5, 0.2), (11, 3, 2.5)])]
@@ -768,6 +492,7 @@ def starfire():
             dd = ((sx - cx) ** 2 + (y - cy) ** 2) / (r * r)
             if dd <= 1: z = max(z, 3.0 + r * 0.7 * math.sqrt(1 - dd))
         return z
+    shine = {}; metal = {}                                   # the light on each hull pixel, and its colour number
     # the hull's height at screen pixel (x, y), 0 in space
     def hz(x, y):
         v = hull(0, x, y) if x < 160 else hull(1, 319 - x, y)
@@ -783,7 +508,14 @@ def starfire():
             lit = (gx * 0.5 + gy * 0.6 + 0.62) / math.sqrt(gx * gx + gy * gy + 1)
             plate = (hsh(7, (sx - 7) // 14, (y + ((sx - 7) // 14) * 12 + side * 8) % 256 // 32) - 0.5) * 0.16
             P[x, y] = qramp([2, 4, 5, 6, 7], 0.5 + (lit - 0.62) * 1.25 + plate, x, y, 4)
+            shine[y * 320 + x] = max(0.0, min(1.0, 0.5 + (lit - 0.62) * 1.25 + plate)); metal[y * 320 + x] = P[x, y]
     # lights and paint on the hulls
+    # the A1200's true-colour version of the metal and the space behind it, except at the pixels in over
+    def painted(sky, over):
+        out, regions = scenes.starfire(sky, lambda x, y: shine.get(y * 320 + x), None)
+        for i in over: out[i] = None
+        return out, regions
+    over = set()
     # sets hull pixel (sx in from the edge of that side, y) to colour c
     def paint(side, sx, y, c):
         x = sx if side == 0 else 319 - sx
@@ -836,168 +568,25 @@ def starfire():
 
     # ---------------- sprites
     B = Bank()
-    shipc = [0x9ab8f0, 0x2848b0, 0xffffff]                    # hardware sprite: pale blue hull, deep blue, white
-    def ship_img(flame, bank=0):
-        """the fighter (16 x 24 hardware sprite), nose up; flame = exhaust frame, bank -1 rolling left, 1 right"""
-        r = Relief(16, 24)
-        xl = 2 if bank < 0 else 0                             # the wing it rolls onto is seen end on: shorter
-        xr = 13 if bank > 0 else 15
-        r.poly([(5, 9), (xl, 15), (xl, 19), (5, 17)])
-        r.poly([(10, 9), (xr, 15), (xr, 19), (10, 17)])
-        r.poly([(7, 1), (8, 1), (10, 8), (10, 17), (8, 20), (7, 20), (5, 17), (5, 8)], 1.5, 2.0, 1.5)
-        im2 = r.render()
-        for yy in range(7, 11):                               # canopy
-            put(im2, 7, yy, 2); put(im2, 8, yy, 2)
-        put(im2, 8 if bank > 0 else 7, 7, 3)
-        for xx in (xl, xr):                                   # guns on the wing tips
-            for yy in range(12, 16): put(im2, xx, yy, 2 if yy > 12 else 3)
-        if bank < 0:                                          # the far wing catches the light
-            for yy in range(10, 19):
-                for xx in range(11, 16):
-                    if im2.getpixel((xx, yy)) == 1 and (xx + yy) & 1: put(im2, xx, yy, 3)
-        if bank > 0:                                          # or lies in shadow
-            for yy in range(10, 19):
-                for xx in range(0, 5):
-                    if im2.getpixel((xx, yy)) == 1 and (xx + yy) & 1: put(im2, xx, yy, 2)
-        for k in range(flame):                                # the engine's flame
-            put(im2, 7, 21 + k, 3 if k < flame - 1 else 1); put(im2, 8, 21 + k, 3 if k < flame - 1 else 1)
-        return im2
+    def seq(grp, w, h, name, pics):
+        for k, q in enumerate(pics): B.pic("%s %d" % (name, k + 1), w, h, q, grp)
+    # the fighter: a 16-colour hardware sprite, its options and the plasma have 3 colours a pair
     for nm, bk in (("Fighter", 0), ("Fighter left", -1), ("Fighter right", 1)):
-        B.add(nm, ship_img(2, bk), shipc); B.add(nm + " flame", ship_img(3, bk), shipc); B.add(nm + " flame 2", ship_img(1, bk), shipc)
-    # the M capsule, in the fighter's colours (one sprite pair); shine = where the shine is
-    def capsule_m(shine):
-        im2, d = new(16, 24)
-        d.rounded_rectangle([1, 7, 14, 16], radius=4, fill=2)
-        for k in range(3, 13):
-            if (k - shine) % 10 in (0, 1): put(im2, k, 8, 1)
-        for r, row in enumerate(LETTER['M']):
-            for c, ch in enumerate(row):
-                if ch == '1': put(im2, 6 + c, 9 + r, 3)
-        return im2
-    for k in range(3): B.add("Capsule M %d" % (k + 1), capsule_m(k * 4), shipc)
+        for k, fl in enumerate(("", " flame", " flame 2")): B.pic(nm + fl, 16, 24, ships.fighter(k, bk), 'fighter')
     optc = [0xff9020, 0x903000, 0xfff080]
     for k, pz in enumerate((0, 1, 2, 1)): B.add("Option %d" % (k + 1), orb(5.6, pz), optc)
     plc = [0xff40a0, 0x701050, 0xffe0ff]
     B.add("Plasma", orb(3.2, 0), plc); B.add("Plasma flicker", orb(3.2, 1.2), plc)
-    capc = [0xe02828, 0x600808, 0xffffff]
-    for L in "PS":
-        for k in range(3): B.add("Capsule %s %d" % (L, k + 1), capsule(L, k * 4), capc)
-    lasc = [pal[8], pal[14], pal[1]]
-    # twin laser bolts from the wing guns, going up: white heads, cyan tails; n = how far they have grown.
-    # Cyan and white are each one bitplane, so the blitter draws two of the four planes the cheap way
-    def laser_img(n):
-        im2, _ = new(16, 16)
-        for x0 in (0, 14):
-            for yy in range(n, 12):
-                v = 3 if yy < 6 + n else 1
-                put(im2, x0, yy, v); put(im2, x0 + 1, yy, v)
-        return im2
-    B.add("Laser", laser_img(0), lasc); B.add("Laser glint", laser_img(2), lasc)
-    sauc = [pal[10], pal[9], pal[1]]
-    # a saucer, 32 x 24: a disc with a glass dome, lamps running round its rim; frame f of 4
-    def saucer_img(f):
-        r = Relief(32, 24)
-        r.dome(15.5, 13, 15.4, 9.4, 3.2)
-        r.dome(15.5, 11.5, 6.6, 5.6, 4.5, 2.0)
-        im2 = r.render()
-        for yy in range(24):
-            for xx in range(32):
-                dd = ((xx - 15.5) / 6.6) ** 2 + ((yy - 11.5) / 5.6) ** 2
-                v = im2.getpixel((xx, yy))
-                if dd <= 0.72:                                # the glass: a tone lighter
-                    if v == 2: put(im2, xx, yy, 1)
-                    elif v == 1 and (xx + yy) & 1: put(im2, xx, yy, 3)
-                elif dd <= 1.15 and v: put(im2, xx, yy, 2)   # its dark seat
-        for k in range(8):
-            a = TAU * (k + f / 4) / 8
-            xx = int(round(15.5 + math.cos(a) * 12.4)); yy = int(round(13 + math.sin(a) * 7.0))
-            put(im2, xx, yy, 3)
-        return im2
-    for k in range(4): B.add("Saucer %d" % (k + 1), saucer_img(k), sauc)
-    dartc = [pal[3], pal[11], pal[13]]
-    # a dart diving down, frame f
-    def dart_img(f):
-        r = Relief(16, 24)
-        r.poly([(7, 23), (8, 23), (11, 12), (15, 3), (11, 6), (8, 3), (7, 3), (4, 6), (0, 3), (4, 12)])
-        r.poly([(7, 21), (8, 21), (10, 11), (8, 5), (7, 5), (5, 11)], 1.5, 2.0, 1.5)
-        im2 = r.render()
-        for yy in range(11, 17): put(im2, 7, yy, 2); put(im2, 8, yy, 2)   # the canopy
-        put(im2, 7, 15, 3); put(im2, 7, 16, 3)
-        for k in range(1 + f): put(im2, 7, 2 - k, 3); put(im2, 8, 2 - k, 3)    # the engine burns at the back
-        return im2
-    B.add("Dart", dart_img(0), dartc); B.add("Dart burn", dart_img(1), dartc)
-    turc = [pal[12], pal[11], pal[13]]
-    # a gun turret on the hull, 16 x 16; its twin guns point across the lane (side 0: to the right), frame f
-    def turret_img(f, side):
-        r = Relief(16, 16)
-        r.poly([(4, 1), (11, 1), (14, 4), (14, 11), (11, 14), (4, 14), (1, 11), (1, 4)])
-        r.dome(6.5, 7.5, 4.6, 4.6, 3.0, 1.5)
-        im2 = r.render()
-        for yy in (5, 9):                                     # the guns
-            for xx in range(10, 16): put(im2, xx, yy, 3 if xx == 15 and f == 0 else 1); put(im2, xx, yy + 1, 2)
-        for xx in (6, 7):                                     # its eye blinks
-            for yy in (7, 8): put(im2, xx, yy, 3 if f == 0 else 2)
-        if side: im2 = flip_h(im2)
-        return im2
-    B.add("Turret", turret_img(0, 0), turc); B.add("Turret blink", turret_img(1, 0), turc)
-    B.add("Turret R", turret_img(0, 1), turc); B.add("Turret R blink", turret_img(1, 1), turc)
-    cruc = [pal[6], pal[4], pal[1]]
-    # a cruiser, 48 x 32, nose down: a spine, swept wings, an engine pod on each; frame f
-    def cruiser_img(f):
-        r = Relief(48, 32)
-        r.poly([(18, 5), (3, 8), (0, 17), (7, 23), (19, 21)])
-        r.poly([(29, 5), (44, 8), (47, 17), (40, 23), (28, 21)])
-        r.poly([(20, 0), (27, 0), (31, 9), (28, 25), (24, 31), (23, 31), (19, 25), (16, 9)], 1.5, 2.0, 1.5)
-        r.poly([(22, 3), (25, 3), (27, 10), (25, 15), (22, 15), (20, 10)], 1.5, 2.0, 3.0)
-        r.dome(8, 13, 4.6, 6.4, 3.4, 1.6)
-        r.dome(39, 13, 4.6, 6.4, 3.4, 1.6)
-        im2 = r.render()
-        d = ImageDraw.Draw(im2)
-        d.line([(23, 17), (23, 24)], fill=2); d.line([(24, 17), (24, 24)], fill=2)   # the bridge
-        put(im2, 23, 23, 3); put(im2, 23, 24, 3)
-        for cx in (8, 39):                                    # the pods' lamps beat
-            d.ellipse([cx - 2, 11, cx + 1, 14], fill=3 if f == 0 else 2)
-            put(im2, cx - 1, 12, 1 if f == 0 else 3)
-        for xx in (21, 26):                                   # the engines at the back
-            put(im2, xx, 0, 3); put(im2, xx, 1, 3 if f else 1)
-        for xx in (3, 44):                                    # wing guns
-            for yy in range(18, 24): put(im2, xx, yy, 2)
-        return im2
-    B.add("Cruiser", cruiser_img(0), cruc); B.add("Cruiser glow", cruiser_img(1), cruc)
-    bossc = [pal[12], pal[11], pal[13]]
-    # the boss, 64 x 48: a crimson dreadnought, nose down, its yellow core beats; frame f
-    def boss_img(f):
-        r = Relief(64, 48)
-        r.poly([(32, 47), (40, 38), (52, 34), (63, 26), (63, 12), (54, 5), (42, 3), (32, 0), (22, 3), (10, 5), (0, 12), (0, 26), (12, 34), (24, 38)])
-        r.poly([(23, 5), (40, 5), (46, 16), (40, 35), (32, 44), (31, 44), (23, 35), (17, 16)], 1.5, 2.0, 1.5)
-        r.poly([(27, 30), (36, 30), (36, 34), (32, 39), (31, 39), (27, 34)], 1.5, 2.0, 3.0)
-        r.box(1, 20, 14, 24, 1.5, 2.0, 1.0); r.box(49, 20, 62, 24, 1.5, 2.0, 1.0)
-        r.dome(9, 17, 7.5, 9, 4.0, 2.0)
-        r.dome(54.5, 17, 7.5, 9, 4.0, 2.0)
-        im2 = r.render()
-        d = ImageDraw.Draw(im2)
-        for xx in (5, 57):                                    # side guns
-            d.rectangle([xx, 27, xx + 2, 39], fill=2)
-            d.line([(xx, 27), (xx, 39)], fill=1)
-            put(im2, xx + 1, 39, 3)
-        for cx in (9, 54):                                    # lamps on the pods
-            d.ellipse([cx - 2, 14, cx + 2, 18], fill=2)
-            put(im2, cx, 16, 3); put(im2, cx - 1, 15, 3 if f else 1)
-        for k in range(4):                                    # a row of ports along the top
-            d.rectangle([22 + k * 6, 8, 24 + k * 6, 9], fill=3 if (k + f) % 2 else 2)
-        rr = 6 + f
-        d.ellipse([32 - rr - 2, 21 - rr - 2, 31 + rr + 2, 20 + rr + 2], fill=2)     # the core: shoot it
-        d.ellipse([32 - rr, 21 - rr, 31 + rr, 20 + rr], fill=3)
-        d.ellipse([29, 18, 34, 23], fill=1)
-        put(im2, 30, 19, 3); put(im2, 31, 19, 3)
-        d.line([(31, 34), (31, 41)], fill=2); d.line([(32, 34), (32, 41)], fill=1)  # the prow
-        return im2
-    B.add("Boss", boss_img(0), bossc); B.add("Boss pulse", boss_img(1), bossc)
-    warpc = [pal[8], pal[14], pal[1]]
-    for k in range(3): B.add("Warp %d" % (k + 1), warp(32, k), warpc)
-    boomc = [pal[3], pal[12], pal[13]]
-    for k in range(6): B.add("Boom %d" % (k + 1), boom(32, 32, k, 6, 5), boomc)
-    for k in range(8): B.add("Big boom %d" % (k + 1), boom(64, 48, k, 8, 17), boomc)
+    capsules(B)
+    B.pic("Laser", 16, 16, ships.bolt(0, True), 'laser'); B.pic("Laser glint", 16, 16, ships.bolt(2, True), 'laser')
+    seq('saucer', 32, 24, "Saucer", [ships.saucer(k / 2) for k in range(4)])
+    B.pic("Dart", 16, 24, ships.diver(0), 'dart'); B.pic("Dart burn", 16, 24, ships.diver(1), 'dart')
+    for nm, side in (("Turret", 0), ("Turret R", 1)): B.pic(nm, 16, 16, ships.turret(0, side), 'turret'); B.pic(nm + " blink", 16, 16, ships.turret(1, side), 'turret')
+    B.pic("Cruiser", 48, 32, ships.cruiser(0), 'cruiser'); B.pic("Cruiser glow", 48, 32, ships.cruiser(1), 'cruiser')
+    B.pic("Boss", 64, 48, ships.mother(0), 'boss'); B.pic("Boss pulse", 64, 48, ships.mother(1), 'boss')
+    seq('warp', 32, 32, "Warp", [ships.warp(k / 3) for k in range(3)])
+    seq('boom', 32, 32, "Boom", [ships.boom(32, 32, k, 6, 5) for k in range(6)])
+    seq('boom', 64, 48, "Big boom", [ships.boom(64, 48, k, 8, 17) for k in range(8)])
 
     # ---------------- actors (the backdrop moves down: flyers come in from the top, edge 0)
     actors = []
@@ -1013,7 +602,7 @@ def starfire():
     for k in (9, 10, 11): turn[k] = (burn("Fighter left"), 3, 0)
     ship = add(act("Ship", B["Fighter"], 0, 2, 152, 200, anims=turn))
     ship['anim_dirs'] = True
-    add(act("Capsule M", B["Capsule M 1"], 10, 1, 150, 40, vis=False, comeback=False,
+    add(act("Capsule M", B["Capsule M 1"], 10, 1, 150, 40, vis=False, bob=True, comeback=False,
             anims={0: ([B["Capsule M %d" % (k + 1)] for k in range(3)], 6, 0)}))
     for k in range(2):
         add(act("Option %d" % (k + 1), B["Option 1"], 11, 1, 152, 200, vis=False,
@@ -1021,7 +610,7 @@ def starfire():
     for k in range(2):
         add(act("Plasma %d" % (k + 1), B["Plasma"], 9, 3, 0, 0, vis=False, aim=5, anims={0: ([B["Plasma"], B["Plasma flicker"]], 3, 0)}))
     for L in "PS":
-        add(act("Capsule " + L, B["Capsule %s 1" % L], 10, 1, 150, 40, vis=False, comeback=False,
+        add(act("Capsule " + L, B["Capsule %s 1" % L], 10, 1, 150, 40, vis=False, bob=True, comeback=False,
                 anims={0: ([B["Capsule %s %d" % (L, k + 1)] for k in range(3)], 6, 0)}))
     for k in range(8):
         add(act("Laser %d" % (k + 1), B["Laser"], 9, 8, 0, 0, vis=False, bob=True, aim=1,
@@ -1065,6 +654,13 @@ def starfire():
     p = g.make_project("Starfire", pal, im, [], actors, rules, sky, msg_col=13, lives=3, sfx=g.sfx_list(SFX),
                        over="FIGHTER LOST - GAME OVER", win="THE STATION IS SAFE! - PRESS FIRE")
     p['sprites'] = B.s + [blank(i) for i in range(len(B.s), 128)]
+    if aga:
+        # the painted hulls and gas; lights, windows, pads and docking arms stay as drawn above
+        p['depth'] = STARFIRE_DEPTH
+        for i, v in enumerate(p['pixels']):
+            if v != metal.get(i, -1) and v not in (0, 14, 15) and v < 16: over.add(i)
+        where = scene(p, lambda: painted(sky, over), room=27, strip=0, under=True)
+    B.dress(p, hw16=('fighter',), pairs=(optc, plc))
     p.update(scroll_dir=1, scroll_speed=4)
     p.update(levels_on=True, levels=[dict(seed=3000 + i * 37, hilly=0, base=230, heights=[240] * 320) for i in range(3)],
              hills_on=False, terrain_cols=[4, 5, 4, 6])
@@ -1073,5 +669,12 @@ def starfire():
     # the second and third stations: other metal, another nebula (a named palette for each level)
     level_looks(p, [("Bronze dock", {2: 0x140c08, 4: 0x2a1c14, 5: 0x5a4028, 6: 0xa07848, 7: 0xe8c890, 14: 0x184888, 15: 0x40b8d8}),
                     ("Violet reach", {2: 0x100814, 4: 0x2a1424, 5: 0x583050, 6: 0x906090, 7: 0xd8a8d0, 14: 0x0c5a40, 15: 0x40d890})])
+    if aga:                                                  # the painted colours follow: metal, and gas
+        from hd import rgb, hexc
+        def lum(c): return (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255
+        for pl, m, s in ((p['palettes'][0], (0x100804, 0x503420, 0xa87c48, 0xffe8b0), (0x02081c, 0x103c78, 0x30a0c8, 0xc0ffff)),
+                         (p['palettes'][1], (0x100610, 0x4c2844, 0x9c6890, 0xffd8f8), (0x02100c, 0x0c5040, 0x38b880, 0xd8ffd0))):
+            for nums, r in ((where['hull'], m), (where[''], s)):
+                for n in nums: pl['cols'][n] = hexc(scenes.grad([(0, r[0]), (0.3, r[1]), (0.62, r[2]), (1, r[3])], lum(rgb(p['pal'][n]))))
     p['_gk'] = group_key(actors)
     return p
