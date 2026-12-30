@@ -457,7 +457,7 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
     var _tools_h = 6 + 120;
     if (bd_tool == 6) { _tools_h += 86; }
     else { _tools_h += 112; }
-    _tools_h += 28 + ceil(_pn0 / _pcols0) * (_pcell0 + 4) + 10 + 20 + 94 + 34 + 18 + 42 + 42 + 32;
+    _tools_h += 28 + ceil(_pn0 / _pcols0) * (_pcell0 + 4) + 10 + 20 + 94 + 34 + 44 + 18 + 42 + 42 + 32;
     if (proj.levels_on) { _tools_h += 32; }
     _tools_h += 24 + 8;
     var _toff = ui_scroll_begin("bd_tools", _px + 6, _y1 + 50, _x2 - 6, _y2 - 8, _tools_h);
@@ -563,6 +563,8 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
         ground_cache_time = -10000;     // forces the ground line (Actors page) to be worked out again
     }
     _y += 34;
+    palette_import_button("bd_palimport", _fx, _y, _fw, 0);
+    _y += 44;
 
     ui_heading(_fx, _y, "Picture");
     _y += 18;
@@ -587,6 +589,43 @@ function ws_backdrop_draw(_x1, _y1, _x2, _y2)
         bd_show_hills = ui_toggle("bd_hills", _fx, _y, "Show level hills", bd_show_hills, "Show hills|Draws the hills of the level selected on the Levels page over the backdrop, as the game will.");
     }
     ui_scroll_end("bd_tools", _px + 6, _y1 + 50, _x2 - 6, _y2 - 8, _tools_h);
+}
+
+/// The colours of file _path (palette_file_read) into palette _k: 0 = the main one, else that
+/// named one. Pictures keep their colour numbers. Returns true when done.
+function palette_import(_path, _k)
+{
+    var _r = palette_file_read(_path, pal_count());
+    if (_r.err != "")
+    {
+        toast(_r.err, 2);
+        return false;
+    }
+    undo_mark("palimport" + string(current_time));
+    var _n = array_length(_r.cols);
+    for (var i = 0; i < _n; i++)
+    {
+        var _c = rgb_machine(_r.cols[i]);
+        if (_k == 0) { proj.pal[i] = _c; }
+        else { proj.palettes[_k - 1].cols[i] = _c; }
+    }
+    proj_dirty = true;
+    var _t = "Palette imported: " + string(_n) + " colours";
+    if (_n == 1) { _t = "Palette imported: 1 colour"; }
+    if (_r.cut == 1) { _t = "The file has more colours than the backdrop: took the first " + string(_n); }
+    if (_r.cut == 2) { _t = "The picture has more colours than the backdrop: took the best " + string(_n); }
+    toast(_t, 0);
+    return true;
+}
+
+/// 'Import palette...' button for palette _k (as palette_import)
+function palette_import_button(_id, _x, _y, _w, _k)
+{
+    var _help = "Import palette|Takes only the colours from a file; what you painted stays, with the new colours in the same places. Palette files: .pal, .gpl, .hex, .act, .vpl or .txt. Pictures: a PNG, IFF, GIF or BMP with a palette gives that palette in its order; any other picture gives its colours row by row, so a strip of swatches works. The first colour becomes colour 0. At most " + string(pal_count()) + " are used: set the number of colours on the Paint tab first. You can Undo this.";
+    if (ui_button(_id, _x, _y, _w, 32, "Import palette...", _help, BTN_NORMAL))
+    {
+        file_pick(false, "Palettes and pictures|*.pal;*.gpl;*.hex;*.act;*.vpl;*.txt;*.png;*.iff;*.ilbm;*.lbm;*.bbm;*.gif;*.bmp;*.jpg;*.jpeg|All files|*.*", "", "Import a palette", palette_import, _k);
+    }
 }
 
 /// The steps a second of each speed in global.CYCLE_RATES
@@ -736,7 +775,7 @@ function backdrop_pals_panel(_px, _fx, _y, _fw, _x2, _y1, _y2)
     draw_set_font(global.f_small);
     var _ih = ceil(ui_sh_ext(_intro, _fw));
     var _content = _ih + 16 + (_np + 1) * 36 + 46 + 30;
-    if (bd_pview > 0) { _content += 62 + ceil(_n / _cols) * (_cell + 4) + 10 + 20 + 94 + 40 + 62 + 40; }
+    if (bd_pview > 0) { _content += 62 + ceil(_n / _cols) * (_cell + 4) + 10 + 20 + 94 + 40 + 62 + 42 + 40; }
     if (!proj.levels_on && _np > 0) { _content += 62; }
     var _off = ui_scroll_begin("bd_pals", _px + 6, _y1 + 50, _x2 - 6, _y2 - 8, _content);
     _y -= _off;
@@ -829,6 +868,8 @@ function backdrop_pals_panel(_px, _fx, _y, _fw, _x2, _y1, _y2)
             proj_dirty = true;
         }
         _y += 62;
+        palette_import_button("bd_pals_import", _fx, _y, _fw, bd_pview);
+        _y += 42;
         if (proj.sky_on)
         {
             ui_text_wrap(_fx, _y, "With the copper sky on, colour 0 is the sky: a palette doesn't change it.", global.TH.warn, _fw, global.f_small, 1);
