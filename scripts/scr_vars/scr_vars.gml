@@ -517,6 +517,7 @@ function vars_init()
     var_test_spr = false;       // -adam_vartest 4: spr16_test_steps
     var_test_btn = false;       // -adam_vartest 5: btn2_test_steps
     var_test_shake = false;     // -adam_vartest 6: shake_test_steps
+    var_test_palimp = false;    // -adam_vartest 11: palimp_test_steps
     var_test_keephud = false;   // -adam_vartest 10: hudkeep_test_steps
     var_test_cyc = false;       // -adam_vartest 9: cyc_test_steps
     var_test_hi = false;        // -adam_vartest 8: hi_test_steps
@@ -792,6 +793,50 @@ function flag_on_disk(_p, _bit)
     return _on;
 }
 
+/// The steps of -adam_vartest 11: 'Import palette...' (in.adam: a file with 16 colours; needs the
+/// pal_* files beside the .exe, 5 colours each: black, white, red, $00FF88, $0000AA)
+function palimp_test_steps()
+{
+    return [
+        ["do", function() { var_test_keep = json_stringify(proj.pixels); }],
+        ["check", "JASC .pal", function() { return palimp_test_file("pal_jasc.pal"); }],
+        ["check", "GIMP .gpl", function() { return palimp_test_file("pal_gimp.gpl"); }],
+        ["check", "Lospec .hex", function() { return palimp_test_file("pal_lospec.hex"); }],
+        ["check", "Paint.NET .txt", function() { return palimp_test_file("pal_pdn.txt"); }],
+        ["check", "VICE .vpl", function() { return palimp_test_file("pal_vice.vpl"); }],
+        ["check", "RIFF .pal", function() { return palimp_test_file("pal_riff.pal"); }],
+        ["check", "raw .pal, padded to 256", function() { return palimp_test_file("pal_raw.pal"); }],
+        ["check", "raw VGA .pal", function() { var _r = palette_file_read("pal_vga.pal", 16); return array_length(_r.cols) == 5 && _r.cols[1] == 0xffffff && _r.cols[3] == 0x00ff8a; }],
+        ["check", "Adobe .act", function() { return palimp_test_file("pal_adobe.act"); }],
+        ["check", "PNG with a palette", function() { return palimp_test_file("pal_ix.png"); }],
+        ["check", "true-colour PNG of swatches", function() { return palimp_test_file("pal_rgb.png"); }],
+        ["check", "IFF with only a palette", function() { return palimp_test_file("pal_cmap.iff"); }],
+        ["check", "an IFF picture (4-bit colours) reads as before", function() { var _r = iff_read("pal_pic.iff"); return _r.err == "" && array_equals(_r.pal, [0x000000, 0xff8800]) && array_equals(_r.idx, [1, 0, 1, 0, 0, 0, 0, 1]); }],
+        ["check", "grey PNG: its two greys", function() { var _r = palette_file_read("pal_grey.png", 16); return _r.err == "" && array_equals(_r.cols, [0x000000, 0x888888]); }],
+        ["check", "32 colours in a .pal: the first 16", function() { var _r = palette_file_read("pal_32.pal", 16); return _r.cut == 1 && array_length(_r.cols) == 16 && _r.cols[15] == 0x0f0f0f; }],
+        ["check", "a photo: the best 16", function() { var _r = palette_file_read("pal_photo.png", 16); return _r.cut == 2 && array_length(_r.cols) == 16; }],
+        ["check", "not a palette, no file: said so", function() { return palette_file_read("pal_bad.pal", 16).err != "" && palette_file_read("pal_none.pal", 16).err != ""; }],
+        ["check", "a bad file changes nothing", function() { var _p = json_stringify(proj.pal); return !palette_import("pal_bad.pal", 0) && json_stringify(proj.pal) == _p; }],
+        ["do", function() { proj.pal[2] = 0x123456; proj.pal[5] = 0x112233; palette_import("pal_jasc.pal", 0); }],
+        ["check", "imported; the colours after them and the picture stay", function() { return proj.pal[2] == 0xff0000 && proj.pal[5] == 0x112233 && json_stringify(proj.pixels) == var_test_keep; }],
+        ["do", function() { undo_do(); }],
+        ["check", "Undo", function() { return proj.pal[2] == rgb_machine(0x123456) || proj.pal[2] == 0x123456; }],
+        ["do", function() { redo_do(); bd_panel = 2; }],
+        ["click", "bd_pal_new"],
+        ["do", function() { palette_import("pal_rgb.png", bd_pview); }],
+        ["check", "into a named palette: 5 changed, the rest the main one's", function() { var _c = proj.palettes[bd_pview - 1].cols; return bd_pview > 0 && _c[4] == 0x0000aa && _c[5] == -1; }],
+        ["do", function() { find_q = "lospec"; find_refresh(); }],
+        ["check", "Find has it", function() { return find_test_has("Import a palette"); }]
+    ];
+}
+
+/// Does palette file _f read as the five test colours, and nothing else?
+function palimp_test_file(_f)
+{
+    var _r = palette_file_read(_f, 16);
+    return _r.err == "" && _r.cut == 0 && array_equals(_r.cols, [0x000000, 0xffffff, 0xff0000, 0x00ff88, 0x0000aa]);
+}
+
 /// The steps of -adam_vartest 10: Home page 'Actors stay out of the HUD' (in.adam: a file from before it)
 function hudkeep_test_steps()
 {
@@ -1033,6 +1078,7 @@ function var_test_frame()
     else if (var_test_spr) { _steps = spr16_test_steps(); }
     else if (var_test_btn) { _steps = btn2_test_steps(); }
     else if (var_test_shake) { _steps = shake_test_steps(); }
+    else if (var_test_palimp) { _steps = palimp_test_steps(); }
     else if (var_test_keephud) { _steps = hudkeep_test_steps(); }
     else if (var_test_cyc) { _steps = cyc_test_steps(); }
     else if (var_test_hi) { _steps = hi_test_steps(); }

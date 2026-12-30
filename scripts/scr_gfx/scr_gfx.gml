@@ -998,6 +998,17 @@ function iff_read(_path)
         }
         _o = _d + _sz + (_sz & 1);
     }
+    // old painting programs write 4-bit colours as $X0: make them full ($XX)
+    var _lownib = false;
+    for (var c = 0; c < array_length(_cmap); c++)
+    {
+        if ((_cmap[c] & 0x0f0f0f) != 0) { _lownib = true; }
+    }
+    if (!_lownib)
+    {
+        for (var c2 = 0; c2 < array_length(_cmap); c2++) { _cmap[c2] = _cmap[c2] | ((_cmap[c2] >> 4) & 0x0f0f0f); }
+    }
+    _res.pal = _cmap;       // (a file it refuses below still has its colours: palette_file_read)
     if (_w <= 0 || _h <= 0 || _body < 0)
     {
         buffer_delete(_b);
@@ -1021,16 +1032,6 @@ function iff_read(_path)
         buffer_delete(_b);
         _res.err = "That IFF picture is packed in a way ADAM does not know";
         return _res;
-    }
-    // old painting programs write 4-bit colours as $X0: make them full ($XX)
-    var _lownib = false;
-    for (var c = 0; c < array_length(_cmap); c++)
-    {
-        if ((_cmap[c] & 0x0f0f0f) != 0) { _lownib = true; }
-    }
-    if (!_lownib)
-    {
-        for (var c2 = 0; c2 < array_length(_cmap); c2++) { _cmap[c2] = _cmap[c2] | ((_cmap[c2] >> 4) & 0x0f0f0f); }
     }
     // Extra Half-Brite: colours 32..63 are 0..31 at half brightness
     if ((_camg & 0x80) != 0 && _np == 6 && array_length(_cmap) >= 32)
@@ -1803,4 +1804,358 @@ function gif_lzw(_d, _dl, _mcs, _count)
         _old = _in;
     }
     return _out;
+}
+
+// ---------------------------------------------------------------------------
+// Palette files (Backdrop page, 'Import palette...'): only the colours of a file.
+// palette_file_read goes by what is in the file, not its name:
+//   text     JASC-PAL (Paint Shop Pro, Aseprite), GIMP .gpl, VICE .vpl (hex guns), and lists
+//            of RRGGBB / #RRGGBB / AARRGGBB lines (Lospec .hex, Paint.NET .txt)
+//   binary   Microsoft RIFF .pal, and plain R, G, B bytes (.act too; all 0..63 = VGA guns)
+//   pictures with a palette (PNG, IFF, GIF, BMP): that palette, in its own order;
+//            others (a true-colour or grey PNG, a JPG): each colour met, row by row, so a
+//            strip of swatches comes in as it is drawn
+// ---------------------------------------------------------------------------
+
+/// The number in hex text _s, or -1 when it is not all hex digits
+function hex_value(_s)
+{
+    var _v = 0;
+    var _n = string_length(_s);
+    if (_n == 0) { return -1; }
+    _s = string_upper(_s);
+    for (var i = 1; i <= _n; i++)
+    {
+        var _d = string_pos(string_char_at(_s, i), "0123456789ABCDEF") - 1;
+        if (_d < 0) { return -1; }
+        _v = _v * 16 + _d;
+    }
+    return _v;
+}
+
+/// Reads the colours of file _path, at most _max of them: { cols ($RRGGBB, not yet the
+/// machine's), err ("" = fine), cut (0 = all of them, 1 = the first _max, 2 = the _max that
+/// suit the picture best, darkest first) }
+function palette_file_read(_path, _max)
+{
+    var _res = { cols : [], err : "", cut : 0 };
+    var _b = buffer_load(_path);
+    if (_b == -1)
+    {
+        _res.err = "Could not read that file";
+        return _res;
+    }
+    var _len = buffer_get_size(_b);
+    var _id = "";
+    if (_len >= 4) { _id = iff_id(_b, 0); }
+    var _png = (_len >= 26 && buffer_peek(_b, 0, buffer_u8) == 0x89 && string_copy(_id, 2, 3) == "PNG");
+    var _jpg = (_len >= 4 && buffer_peek(_b, 0, buffer_u8) == 0xff && buffer_peek(_b, 1, buffer_u8) == 0xd8);
+    if (_png || _jpg || _id == "FORM" || string_copy(_id, 1, 2) == "BM" || string_copy(_id, 1, 3) == "GIF")
+    {
+        // (a grey PNG has no palette of its own: take the greys that are in it)
+        var _grey = (_png && buffer_peek(_b, 25, buffer_u8) == 0);
+        buffer_delete(_b);
+        palette_picture_read(_path, _max, _grey, _res);
+        return _res;
+    }
+    var _cols = [];
+    if (_id == "RIFF") { _cols = palette_riff_read(_b); }
+    else
+    {
+        // text has no control characters but tabs and line ends
+        var _text = true;
+        var _high = false;      // bytes past 127: could still be plain R, G, B bytes
+        for (var i = 0; i < min(_len, 1024); i++)
+        {
+            var _c = buffer_peek(_b, i, buffer_u8);
+            if (_c < 32 && _c != 9 && _c != 10 && _c != 13) { _text = false; }
+            if (_c > 127) { _high = true; }
+        }
+        if (_text && _len > 0)
+        {
+            var _at = 0;
+            if (_len >= 3 && buffer_peek(_b, 0, buffer_u8) == 0xef && buffer_peek(_b, 1, buffer_u8) == 0xbb) { _at = 3; }     // (UTF-8 mark)
+            buffer_seek(_b, buffer_seek_start, _at);
+            _cols = palette_text_read(buffer_read(_b, buffer_text));
+        }
+        if (array_length(_cols) == 0 && (!_text || _high)) { _cols = palette_raw_read(_b); }
+    }
+    buffer_delete(_b);
+    _cols = palette_trim(_cols);
+    if (array_length(_cols) == 0)
+    {
+        _res.err = "There is no palette in that file that ADAM can read";
+        return _res;
+    }
+    if (array_length(_cols) > _max)
+    {
+        array_resize(_cols, _max);
+        _res.cut = 1;
+    }
+    _res.cols = _cols;
+    return _res;
+}
+
+/// The colours of a palette in text _t (see above); lines that are not a colour are skipped
+function palette_text_read(_t)
+{
+    var _out = [];
+    _t = string_replace_all(_t, chr(13), chr(10));
+    _t = string_replace_all(_t, chr(9), " ");
+    _t = string_replace_all(_t, ",", " ");
+    var _raw = string_split(_t, chr(10), true);
+    var _lines = [];
+    for (var i = 0; i < array_length(_raw); i++)
+    {
+        var _w = string_split(_raw[i], " ", true);
+        if (array_length(_w) > 0) { array_push(_lines, _w); }
+    }
+    if (array_length(_lines) == 0) { return _out; }
+    var _first = 0;
+    var _dec = false;
+    if (_lines[0][0] == "JASC-PAL")
+    {
+        _first = 3;         // its name, version and count
+        _dec = true;
+    }
+    else if (_lines[0][0] == "GIMP") { _dec = true; }
+    // VICE writes the three guns as two hex digits each: so does a file where all of them are
+    var _hex = !_dec;
+    for (var h = _first; h < array_length(_lines) && _hex; h++)
+    {
+        var _hw = _lines[h];
+        var _h0 = string_char_at(_hw[0], 1);
+        if (_h0 == "#" || _h0 == ";" || array_length(_hw) < 3) { continue; }
+        for (var g = 0; g < 3; g++)
+        {
+            if (string_length(_hw[g]) != 2 || hex_value(_hw[g]) < 0) { _hex = false; }
+        }
+    }
+    for (var l = _first; l < array_length(_lines); l++)
+    {
+        var _ws = _lines[l];
+        var _n = array_length(_ws);
+        var _c0 = string_char_at(_ws[0], 1);
+        if (_c0 == ";") { continue; }
+        if (_c0 == "#")
+        {
+            // #RRGGBB (or #RRGGBBAA) alone on the line, else a comment
+            var _s = string_delete(_ws[0], 1, 1);
+            var _sl = string_length(_s);
+            if (_n == 1 && (_sl == 6 || _sl == 8) && hex_value(_s) >= 0) { array_push(_out, hex_value(string_copy(_s, 1, 6))); }
+            continue;
+        }
+        if (_n >= 3)
+        {
+            var _gun = [-1, -1, -1];
+            for (var k = 0; k < 3; k++)
+            {
+                if (_hex) { _gun[k] = hex_value(_ws[k]); }
+                else if (string_length(_ws[k]) <= 3 && string_digits(_ws[k]) == _ws[k]) { _gun[k] = real(_ws[k]); }
+            }
+            if (min(_gun[0], _gun[1], _gun[2]) >= 0 && max(_gun[0], _gun[1], _gun[2]) <= 255)
+            {
+                array_push(_out, rgb_make(_gun[0], _gun[1], _gun[2]));
+                continue;
+            }
+        }
+        if (_dec) { continue; }
+        for (var q = 0; q < _n; q++)
+        {
+            // RRGGBB, or AARRGGBB as Paint.NET writes it
+            var _ql = string_length(_ws[q]);
+            if ((_ql == 6 || _ql == 8) && hex_value(_ws[q]) >= 0) { array_push(_out, hex_value(string_copy(_ws[q], _ql - 5, 6))); }
+        }
+    }
+    return _out;
+}
+
+/// The colours of a Microsoft RIFF palette in buffer _b (little-endian; 'data' = version,
+/// count, then R, G, B, flags), or []
+function palette_riff_read(_b)
+{
+    var _out = [];
+    var _len = buffer_get_size(_b);
+    if (_len < 24 || iff_id(_b, 8) != "PAL ") { return _out; }
+    var _o = 12;
+    while (_o + 12 <= _len)
+    {
+        var _sz = buffer_peek(_b, _o + 4, buffer_u8) | (buffer_peek(_b, _o + 5, buffer_u8) << 8) | (buffer_peek(_b, _o + 6, buffer_u8) << 16);
+        if (iff_id(_b, _o) == "data")
+        {
+            var _n = buffer_peek(_b, _o + 10, buffer_u8) | (buffer_peek(_b, _o + 11, buffer_u8) << 8);
+            for (var i = 0; i < min(_n, 256); i++)
+            {
+                var _e = _o + 12 + i * 4;
+                if (_e + 3 > _len) { break; }
+                array_push(_out, rgb_make(buffer_peek(_b, _e, buffer_u8), buffer_peek(_b, _e + 1, buffer_u8), buffer_peek(_b, _e + 2, buffer_u8)));
+            }
+            return _out;
+        }
+        _o += 8 + _sz + (_sz & 1);
+    }
+    return _out;
+}
+
+/// The colours of a file that is nothing but R, G, B bytes (up to 512 colours: the first 256),
+/// or an Adobe .act (772 bytes: 256 colours, then how many are used), or []
+function palette_raw_read(_b)
+{
+    var _out = [];
+    var _len = buffer_get_size(_b);
+    var _n = _len div 3;
+    if (_len == 772)
+    {
+        _n = iff_u16(_b, 768);
+        if (_n < 1 || _n > 256) { _n = 256; }
+    }
+    else if (_len < 3 || _len > 1536 || (_len mod 3) != 0) { return _out; }
+    _n = min(_n, 256);
+    var _top = 0;
+    for (var i = 0; i < _n * 3; i++) { _top = max(_top, buffer_peek(_b, i, buffer_u8)); }
+    var _k = 1;
+    if (_top <= 63) { _k = 255 / 63; }      // VGA guns
+    for (var c = 0; c < _n; c++)
+    {
+        array_push(_out, rgb_make(buffer_peek(_b, c * 3, buffer_u8) * _k, buffer_peek(_b, c * 3 + 1, buffer_u8) * _k, buffer_peek(_b, c * 3 + 2, buffer_u8) * _k));
+    }
+    return _out;
+}
+
+/// _cols without its filling: programs pad a palette to 16 or 256 places with one colour,
+/// so a run of three or more the same at the end goes
+function palette_trim(_cols)
+{
+    var _n = array_length(_cols);
+    if (_n < 4) { return _cols; }
+    var _r = 1;
+    while (_r < _n && _cols[_n - 1 - _r] == _cols[_n - 1]) { _r += 1; }
+    if (_r >= 3) { array_resize(_cols, max(1, _n - _r)); }
+    return _cols;
+}
+
+/// palette_file_read for a picture: fills _res. _grey = take the colours of its pixels even
+/// when it reads as indexed
+function palette_picture_read(_path, _max, _grey, _res)
+{
+    var _px = [];           // $RRGGBB of every pixel that is not see-through
+    var _iff = indexed_read(_path);
+    if (_iff.indexed)
+    {
+        var _np = array_length(_iff.pal);
+        if (_np == 0)
+        {
+            _res.err = _iff.err;
+            if (_res.err == "") { _res.err = "There are no colours in that picture"; }
+            return;
+        }
+        var _top = 0;
+        for (var i = 0; i < array_length(_iff.idx); i++)
+        {
+            var _ci = _iff.idx[i];
+            _top = max(_top, _ci);
+            if (_ci < _np && !_iff.clear[i]) { array_push(_px, _iff.pal[_ci]); }
+        }
+        if (!_grey)
+        {
+            var _own = palette_trim(_iff.pal);
+            // (no pixels: an IFF file with only a palette, or one iff_read can't show)
+            if (array_length(_own) <= _max || _top < _max || array_length(_px) == 0)
+            {
+                if (array_length(_own) > _max)
+                {
+                    array_resize(_own, _max);
+                    _res.cut = 1;
+                }
+                _res.cols = _own;
+                return;
+            }
+        }
+    }
+    else
+    {
+        var _spr = sprite_add(_path, 1, false, false, 0, 0);
+        if (_spr == -1)
+        {
+            _res.err = "Could not load that picture";
+            return;
+        }
+        // a big picture is made smaller by leaving pixels out, so no new colours come in
+        var _k = min(1, 1024 / sprite_get_width(_spr), 1024 / sprite_get_height(_spr));
+        var _w = max(1, floor(sprite_get_width(_spr) * _k));
+        var _h = max(1, floor(sprite_get_height(_spr) * _k));
+        var _surf = surface_create(_w, _h);
+        surface_set_target(_surf);
+        draw_clear_alpha(c_black, 0);
+        gpu_set_texfilter(false);
+        gpu_set_blendenable(false);
+        draw_sprite_ext(_spr, 0, 0, 0, _k, _k, 0, c_white, 1);
+        gpu_set_blendenable(true);
+        gpu_set_texfilter(true);
+        surface_reset_target();
+        sprite_delete(_spr);
+        var _buf = buffer_create(_w * _h * 4, buffer_fixed, 1);
+        buffer_get_surface(_buf, _surf, 0);
+        surface_free(_surf);
+        var _ord = surface_byte_order();
+        for (var p = 0; p < _w * _h; p++)
+        {
+            if (buffer_peek(_buf, p * 4 + 3, buffer_u8) < 128) { continue; }
+            array_push(_px, (buffer_peek(_buf, p * 4 + _ord[0], buffer_u8) << 16) | (buffer_peek(_buf, p * 4 + _ord[1], buffer_u8) << 8) | buffer_peek(_buf, p * 4 + _ord[2], buffer_u8));
+        }
+        buffer_delete(_buf);
+    }
+    if (array_length(_px) == 0)
+    {
+        _res.err = "There are no colours in that picture";
+        return;
+    }
+    // each colour as it is first met, as long as they fit
+    var _seen = ds_map_create();
+    var _cols = [];
+    var _last = -1;
+    for (var q = 0; q < array_length(_px) && array_length(_cols) <= _max; q++)
+    {
+        if (_px[q] == _last) { continue; }
+        _last = _px[q];
+        if (ds_map_exists(_seen, _last)) { continue; }
+        ds_map_add(_seen, _last, true);
+        array_push(_cols, _last);
+    }
+    ds_map_destroy(_seen);
+    if (array_length(_cols) > _max)
+    {
+        _cols = palette_best(_px, _max);
+        _res.cut = 2;
+    }
+    _res.cols = _cols;
+}
+
+/// The _max colours that suit pixels _px ($RRGGBB) best: median cut, darkest first (colour 0
+/// is the border), as picture_quantize
+function palette_best(_px, _max)
+{
+    var _cnt = array_create(4096, 0);
+    var _sr = array_create(4096, 0);
+    var _sg = array_create(4096, 0);
+    var _sb = array_create(4096, 0);
+    for (var i = 0; i < array_length(_px); i++)
+    {
+        var _r = rgb_r(_px[i]);
+        var _g = rgb_g(_px[i]);
+        var _b = rgb_b(_px[i]);
+        var _bin = ((_r >> 4) << 8) | ((_g >> 4) << 4) | (_b >> 4);
+        _cnt[_bin] += 1;
+        _sr[_bin] += _r;
+        _sg[_bin] += _g;
+        _sb[_bin] += _b;
+    }
+    var _used = [];
+    for (var q = 0; q < 4096; q++)
+    {
+        if (_cnt[q] > 0) { array_push(_used, q); }
+    }
+    var _cols = median_cut(_used, _cnt, _sr, _sg, _sb, _max);
+    array_sort(_cols, function(_a, _b2) { return (rgb_r(_a) * 3 + rgb_g(_a) * 6 + rgb_b(_a)) - (rgb_r(_b2) * 3 + rgb_g(_b2) * 6 + rgb_b(_b2)); });
+    return _cols;
 }

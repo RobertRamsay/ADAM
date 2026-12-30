@@ -84,6 +84,7 @@ function find_build_static()
     find_put(_l, "Machine", "switch between the Amiga 500/600 and the Amiga 1200", -2, "", 0, "top_machine", "amiga a500 a600 a1200 ocs ecs aga chip ram target");
     find_put(_l, "Backdrop page", "paint the 320 x 256 picture", WS_BACKDROP, "bd", 0, "bd_tab_paint", "background paint draw picture brush line box fill dither ground");
     find_put(_l, "Import a picture", "PNG, IFF, BMP or GIF for the backdrop", WS_BACKDROP, "bd", 0, "bd_import", "load image iff ilbm png bmp gif backdrop");
+    find_put(_l, "Import a palette", "the colours of a .pal file or a PNG", WS_BACKDROP, "bd", 0, "bd_palimport", "load colours colors pal png gpl hex act vpl jasc gimp lospec aseprite swatches");
     find_put(_l, "Gradient tool", "dithered blends", WS_BACKDROP, "bd", 0, "bd_tool_6", "dither bayer blend shade");
     find_put(_l, "Number of colours", "of the backdrop", WS_BACKDROP, "bd", 0, "bd_depth", "bitplanes depth 16 32 64 128 palette");
     find_put(_l, "Copper sky", "a smooth gradient behind the backdrop", WS_BACKDROP, "bd", 1, "bd_tab_sky", "sunset raster rainbow gradient color neon lava");
