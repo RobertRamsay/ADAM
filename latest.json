@@ -1,6 +1,6 @@
 {
-    "version" : "1.6.0",
+    "version" : "1.6.1",
     "lite_url" : "https://polytricity.itch.io/adam",
     "pro_url" : "https://polytricity.itch.io/adam",
-    "notes" : "16-colour sprites, colour cycling for moving water and lava, a second joystick button, screen shake, high scores and pause. Fixes sprites drawn over the score in tile worlds and scrolling games, and a palette fade that made the picture jump on the A1200: build your games again to get the fixes."
+    "notes" : "New graphics in all 11 example games: redrawn heroes, creatures and ships, and new painted backdrops for the Amiga 1200. Open an example again from the Home page to see them."
 }

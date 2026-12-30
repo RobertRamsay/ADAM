@@ -2782,7 +2782,7 @@ function dev_cli_build()
 
 /// Dev tool (ADAM_DEV_TOOLS): a PNG of every page, then quit.
 ///     Runner.exe -game data.win -adam_shots in.adam outdir [-adam_shots_w 1920 -adam_shots_h 1080] [-adam_shots_tut]
-///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_vartest 1 (scr_vars var_test_steps; 2: hud_test_steps, 3: find_test_steps -> outdir/vartest.txt)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
+///     [-adam_shots_lvl N (pages show level N's actor places)] [-adam_shots_actor N (actor N selected)] [-adam_shots_msg N (rule N's message box panel open)] [-adam_vartest 1 (scr_vars var_test_steps; 2: hud_test_steps, 3: find_test_steps, 11: palimp_test_steps -> outdir/vartest.txt)] [-adam_lvtest (lvl_places_selftest -> outdir/lvtest.txt)]
 /// -adam_shots_tut shoots shot_tut_pages instead: pages with one tutorial step showing.
 /// The window is set to that size at 100% scale, the mouse is ignored and nothing is
 /// saved (no autosave, settings or window place), so the session is unchanged.
@@ -2861,6 +2861,11 @@ function dev_cli_shots()
                 {
                     var_test_btn = true;
                     shot_pages = [{ ws : WS_LOGIC, panel : 0, name : "logic_btn2" }, { ws : WS_BUILD, panel : 0, name : "build_btn2" }, { ws : WS_ACTORS, panel : 0, name : "actors_btn2" }];
+                }
+                if (real(parameter_string(q2 + 1)) == 11)       // importing a palette
+                {
+                    var_test_palimp = true;
+                    shot_pages = [{ ws : WS_BACKDROP, panel : 2, name : "backdrop_pals" }, { ws : WS_BACKDROP, panel : 0, name : "backdrop_palimport" }];
                 }
                 if (real(parameter_string(q2 + 1)) == 10)       // actors stay out of the HUD
                 {
